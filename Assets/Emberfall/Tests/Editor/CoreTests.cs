@@ -203,5 +203,130 @@ namespace Emberfall.Tests
                 foreach (var o in a.Outputs) Assert.IsTrue(content.Items.Contains(o.ItemId), a.Id + " output " + o.ItemId);
             }
         }
+            [Test]
+        public void LevelUps_GrantSkillPoints_AndTalentsCostRankNumber()
+        {
+            var game = NewGame();
+            game.StartActivity("mine_copper");
+            game.Tick(600);
+            int levels = game.Skills.TotalLevel - SkillInfo.Count;
+            Assert.Greater(levels, 0);
+            Assert.AreEqual(levels, game.Talents.Points);
+
+            game.Talents.AddPoints(10);
+            int before = game.Talents.Points;
+            Assert.IsTrue(game.BuyTalent(TalentId.SwiftHands));
+            Assert.IsTrue(game.BuyTalent(TalentId.SwiftHands));
+            Assert.AreEqual(before - 3, game.Talents.Points);
+            Assert.AreEqual(2, game.Talents.Rank(TalentId.SwiftHands));
+        }
+
+        [Test]
+        public void Selling_AddsGold()
+        {
+            var game = NewGame();
+            game.Bank.Add("copper_ore", 10);
+            int earned = game.Sell(game.Bank.IndexOf("copper_ore"), 10);
+            Assert.Greater(earned, 0);
+            Assert.AreEqual(earned, (int)game.Gold);
+            Assert.AreEqual(0, game.Bank.Count("copper_ore"));
+        }
+
+        [Test]
+        public void OreBox_HoldsOreBeforeBackpack()
+        {
+            var game = NewGame();
+            game.Gold = 1000;
+            Assert.IsTrue(game.BuyContainer(SkillId.Mining));
+            game.StartActivity("mine_copper");
+            game.Tick(60);
+            var box = game.GetContainer(SkillId.Mining);
+            Assert.Greater(box.Count("copper_ore"), 0);
+            Assert.AreEqual(0, game.Backpack.Count("copper_ore"));
+        }
+
+        [Test]
+        public void Container_CraftsFromMaterials()
+        {
+            var game = NewGame();
+            game.Skills.AddXp(SkillId.Smithing, XpTable.XpForLevel(5));
+            game.Skills.AddXp(SkillId.Woodcutting, XpTable.XpForLevel(5));
+            game.Bank.Add("logs", 10);
+            game.Bank.Add("bronze_bar", 3);
+            Assert.IsTrue(game.CraftContainer(SkillId.Woodcutting));
+            Assert.AreEqual(1, game.GetContainer(SkillId.Woodcutting).Tier);
+            Assert.AreEqual(0, game.Bank.Count("logs"));
+        }
+
+        [Test]
+        public void Worker_GathersIntoBank_AndChargesWages()
+        {
+            var game = NewGame();
+            game.Gold = 1000;
+            Assert.IsTrue(game.HireWorker(SkillId.Mining));
+            game.Tick(600);
+            Assert.Greater(game.Bank.Count("copper_ore") + game.Bank.Count("tin_ore"), 0);
+            Assert.Less(game.Gold, 1000);
+        }
+
+        [Test]
+        public void Worker_StopsWhenGoldRunsOut()
+        {
+            var game = NewGame();
+            game.Gold = 120;
+            game.HireWorker(SkillId.Mining);
+            game.Tick(2 * 3600);
+            Assert.AreEqual(0, game.Gold, 0.001);
+            Assert.IsTrue(game.GetWorker(SkillId.Mining).Paused);
+        }
+
+        [Test]
+        public void Worker_UpgradesWithBetterTool()
+        {
+            var game = NewGame();
+            game.Gold = 1000;
+            game.HireWorker(SkillId.Mining);
+            game.Bank.Add("iron_pickaxe", 1);
+            Assert.IsTrue(game.UpgradeWorker(SkillId.Mining));
+            Assert.AreEqual(2, game.GetWorker(SkillId.Mining).ToolTier);
+            Assert.AreEqual(0, game.Bank.Count("iron_pickaxe"));
+        }
+
+        [Test]
+        public void Prestige_ResetsRunButKeepsCharacter()
+        {
+            var game = NewGame();
+            game.Skills.AddXp(SkillId.Mining, XpTable.XpForLevel(80));
+            Assert.IsTrue(game.CanPrestige);
+            game.Gold = 500;
+            game.Talents.AddPoints(5);
+            game.BuyTalent(TalentId.Scholar);
+            Assert.IsTrue(game.Prestige());
+            Assert.AreEqual(1, game.PrestigeLevel);
+            Assert.AreEqual(SkillInfo.Count, game.Skills.TotalLevel);
+            Assert.AreEqual(0, game.Talents.Rank(TalentId.Scholar));
+            Assert.AreEqual(EmberfallGame.PrestigePointsPerLevel, game.Talents.Points);
+            Assert.AreEqual(0, game.Gold);
+            Assert.IsTrue(game.Character.CreationComplete);
+        }
+
+        [Test]
+        public void SaveLoad_KeepsEconomyState()
+        {
+            var game = NewGame();
+            game.Gold = 2000;
+            game.BuyContainer(SkillId.Fishing);
+            game.HireWorker(SkillId.Woodcutting);
+            game.Talents.AddPoints(1);
+            game.BuyTalent(TalentId.Merchant);
+            var save = game.ToSave(System.DateTime.UtcNow);
+
+            var loaded = new EmberfallGame(GameContent.Create(), 1);
+            loaded.Load(save);
+            Assert.AreEqual(game.Gold, loaded.Gold, 0.001);
+            Assert.AreEqual(1, loaded.GetContainer(SkillId.Fishing).Tier);
+            Assert.IsTrue(loaded.GetWorker(SkillId.Woodcutting).Hired);
+            Assert.AreEqual(1, loaded.Talents.Rank(TalentId.Merchant));
+        }
     }
 }

@@ -5,7 +5,10 @@ A complete Unity rebuild of Emberfall: an idle RPG that combines a D&D-style cha
 - **Character:** six ability scores (STR, DEX, CON, INT, WIS, CHA). You create the character with D&D 5e point-buy: every score starts at 8, you get 27 points, and the maximum is 15. Each character level adds an ability point. Abilities affect both skilling and combat stats.
 - **Skills:** Mining, Woodcutting, Fishing, Smithing, Fletching and Cooking, levels 1 to 99 on the RS3 XP curve. Train them idly. Higher levels and better tools unlock better resources and recipes.
 - **Storage GUI:** a 28-slot backpack, bank storage and a worn-equipment panel. Items can be clicked or dragged between them.
-- **Idle:** the game autosaves every 30 seconds and simulates up to 8 hours of offline progress when you return.
+- **Skill points and prestige:** every skill level-up gives 1 skill point. Spend points on 8 permanent upgrades (5 ranks each; a rank costs its rank number in points). Prestige at total skill level 75 (+25 each time) to reset the run for permanent bonuses.
+- **Gold and storage:** sell items from the bank for gold (Charisma raises prices). Craft or buy an ore box, a log basket or a fish barrel. Each holds that skill's resources while you gather, and can be upgraded from 50 to 350 capacity.
+- **Workers:** hire an NPC miner, woodcutter or fisher who gathers into your bank at about a third of your speed, for an hourly gold wage. Give them better tools to unlock better resources.
+- **Idle:** the game autosaves every 30 seconds and simulates up to 8 hours of offline progress when you return. That includes workers and their wages.
 
 ## First-time setup (Unity 6.7)
 
@@ -39,6 +42,34 @@ This repo holds the game's code and UI (`Assets/Emberfall`). Create the Unity pr
 ### Progression path
 
 Mine copper and tin, smelt bronze bars, then forge a bronze pickaxe, hatchet, sword and armour. Iron opens coal, coal opens steel, and steel opens mithril. Woodcutting feeds Fletching (bows and the fly rod). The fly rod unlocks trout and salmon, the steel harpoon unlocks lobster, and Cooking turns fish into food.
+
+## Skill points (upgrades)
+
+| Upgrade | Per rank (max 5) |
+|---|---|
+| Swift Hands | +4% gathering speed |
+| Artisan | +4% production speed |
+| Scholar | +5% skill XP |
+| Prospector | +2% chance of double gathering yield |
+| Conservation | +4% chance production uses no materials |
+| Packrat | +20% storage container capacity |
+| Foreman | +10% worker speed |
+| Merchant | +5% sell prices, -5% worker wages |
+
+**Prestige** resets skills, upgrades, items, bank, gold, containers and workers, but keeps your character (name, abilities, character level). Each prestige permanently adds +10% skill XP, +5% sell prices and 3 starting skill points.
+
+## Storage containers
+
+| Tier | Holds | Craft with | Needs | Or buy |
+|---|---|---|---|---|
+| 1 Bronze-bound | 50 | 10 logs + 3 bronze bars | Smithing 5, Woodcutting 5 | 250 gold |
+| 2 Iron-bound | 100 | 15 oak logs + 5 iron bars | Smithing 20, Woodcutting 20 | 1,500 gold |
+| 3 Steel-bound | 200 | 20 willow logs + 5 steel bars | Smithing 35, Woodcutting 35 | 6,000 gold |
+| 4 Mithril-bound | 350 | 30 willow logs + 5 mithril bars | Smithing 55, Woodcutting 40 | 20,000 gold |
+
+## Workers
+
+Workers gather at 35% of base speed, deliver to the bank, and stop if you run out of gold or bank space. Wages depend on their tool tier: 120 / 300 / 700 / 1,500 gold per hour. To upgrade one, give them a better tool for their skill from your backpack or bank (the tool is used up). They can only gather what you're high enough level to show them.
 
 ## Ability effects
 

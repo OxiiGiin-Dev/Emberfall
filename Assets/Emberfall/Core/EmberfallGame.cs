@@ -6,8 +6,9 @@ namespace Emberfall.Core
     /// <summary>
     /// The whole game simulation: character, skills, storage and the idle activity loop.
     /// Engine-free so it can be unit tested and simulated offline.
+    /// Economy, talents, prestige, containers and workers live in EmberfallGame.Economy.cs.
     /// </summary>
-    public sealed class EmberfallGame
+    public sealed partial class EmberfallGame
     {
         /// <summary>Offline progress is capped so a long break doesn't break the economy.</summary>
         public const double MaxOfflineSeconds = 8 * 60 * 60;
@@ -15,15 +16,21 @@ namespace Emberfall.Core
         public readonly GameContent Content;
         public readonly CharacterSheet Character = new CharacterSheet();
         public readonly SkillSet Skills = new SkillSet();
+        public readonly TalentSet Talents = new TalentSet();
         public readonly Backpack Backpack;
         public readonly Bank Bank;
         public readonly Equipment Equipment;
+        public readonly GatherContainer[] Containers;
+        public readonly Worker[] Workers;
 
         /// <summary>
         /// Idle convenience: when on, production pulls missing inputs from the bank and
         /// output that doesn't fit in the backpack goes straight to the bank.
         /// </summary>
         public bool BankLink = true;
+
+        public double Gold;
+        public int PrestigeLevel;
 
         /// <summary>Bumped on every state change so the UI knows when to redraw.</summary>
         public int Revision { get; private set; }
@@ -43,6 +50,13 @@ namespace Emberfall.Core
             Backpack = new Backpack(content.Items);
             Bank = new Bank(content.Items);
             Equipment = new Equipment(content.Items);
+            Containers = new GatherContainer[ContainerInfo.Skills.Length];
+            Workers = new Worker[ContainerInfo.Skills.Length];
+            for (int i = 0; i < ContainerInfo.Skills.Length; i++)
+            {
+                Containers[i] = new GatherContainer(ContainerInfo.Skills[i]);
+                Workers[i] = new Worker(ContainerInfo.Skills[i]);
+            }
             _rng = seed == 0 ? new Random() : new Random(seed);
         }
 
@@ -51,14 +65,25 @@ namespace Emberfall.Core
         public void NewGame()
         {
             Character.ResetToCreation();
+            PrestigeLevel = 0;
+            ResetRun();
+            Say("Welcome to Emberfall. Spend your 27 ability points, then pick a skill to train.");
+        }
+
+        /// <summary>Resets everything a prestige resets: skills, talents, items, gold, containers, workers.</summary>
+        void ResetRun()
+        {
+            StopActivity(null);
             Skills.Reset();
+            Talents.Reset(PrestigeStartingPoints);
             Backpack.Clear();
             Bank.Clear();
             Equipment.Clear();
-            StopActivity(null);
+            foreach (var c in Containers) c.Reset();
+            foreach (var w in Workers) w.Reset();
+            Gold = 0;
             foreach (var item in Content.StarterBackpack) Backpack.Add(item.ItemId, item.Count);
             foreach (var item in Content.StarterBank) Bank.Add(item.ItemId, item.Count);
-            Say("Welcome to Emberfall. Spend your 27 ability points, then pick a skill to train.");
             Touch();
         }
 
@@ -70,6 +95,18 @@ namespace Emberfall.Core
         }
 
         ItemDef Def(string id) => Content.Items.Get(id);
+
+        public GatherContainer GetContainer(SkillId skill)
+        {
+            int i = ContainerInfo.IndexOf(skill);
+            return i < 0 ? null : Containers[i];
+        }
+
+        public Worker GetWorker(SkillId skill)
+        {
+            int i = ContainerInfo.IndexOf(skill);
+            return i < 0 ? null : Workers[i];
+        }
 
         // ------------------------------------------------------------------ derived stats
 
@@ -111,10 +148,14 @@ namespace Emberfall.Core
             }
         }
 
-        public double GatheringSpeed => Math.Max(0.5, 1 + 0.04 * Mod(Ability.Dexterity));
-        public double ProductionSpeed => Math.Max(0.5, 1 + 0.04 * Mod(Ability.Intelligence));
-        public double XpMultiplier => Math.Max(0.5, 1 + 0.03 * Mod(Ability.Wisdom));
-        public double BonusYieldChance => Math.Max(0, 0.02 * Mod(Ability.Charisma));
+        public double GatheringSpeed => Math.Max(0.5, 1 + 0.04 * Mod(Ability.Dexterity) + Talents.Value(TalentId.SwiftHands));
+        public double ProductionSpeed => Math.Max(0.5, 1 + 0.04 * Mod(Ability.Intelligence) + Talents.Value(TalentId.Artisan));
+
+        public double XpMultiplier => Math.Max(0.5, 1 + 0.03 * Mod(Ability.Wisdom) + Talents.Value(TalentId.Scholar)
+                                                     + PrestigeXpBonusPerLevel * PrestigeLevel);
+
+        public double BonusYieldChance => Math.Max(0, 0.02 * Mod(Ability.Charisma) + Talents.Value(TalentId.Prospector));
+        public double ConservationChance => Talents.Value(TalentId.Conservation);
 
         // ------------------------------------------------------------------ requirements
 
@@ -151,12 +192,34 @@ namespace Emberfall.Core
             return best;
         }
 
-        /// <summary>Items available to an activity: backpack, plus bank when Bank Link is on.</summary>
+        int ContainersCount(string itemId)
+        {
+            int n = 0;
+            foreach (var c in Containers) n += c.Count(itemId);
+            return n;
+        }
+
+        /// <summary>Items an activity can use: backpack, containers, plus the bank when Bank Link is on.</summary>
         public int AvailableInput(string itemId)
         {
-            int n = Backpack.Count(itemId);
+            int n = Backpack.Count(itemId) + ContainersCount(itemId);
             if (BankLink) n += Bank.Count(itemId);
             return n;
+        }
+
+        /// <summary>Everything you own of an item, wherever it is (used for crafting and upgrades).</summary>
+        public int CountAnywhere(string itemId) => Backpack.Count(itemId) + ContainersCount(itemId) + Bank.Count(itemId);
+
+        /// <summary>Removes items from the backpack first, then containers, then the bank.</summary>
+        void Consume(string itemId, int count)
+        {
+            int left = count - Backpack.Remove(itemId, count);
+            foreach (var c in Containers)
+            {
+                if (left <= 0) break;
+                left -= c.Remove(itemId, left);
+            }
+            if (left > 0) Bank.Remove(itemId, left);
         }
 
         public bool LevelMet(ActivityDef a) => Skills.Level(a.Skill) >= a.Level;
@@ -191,8 +254,23 @@ namespace Emberfall.Core
             return true;
         }
 
+        GatherContainer OutputContainer(ActivityDef a)
+        {
+            if (!a.IsGathering) return null;
+            var c = GetContainer(a.Skill);
+            return c != null && c.Owned ? c : null;
+        }
+
+        public int ContainerCapacity(GatherContainer c)
+        {
+            return (int)Math.Floor(c.BaseCapacity * (1 + Talents.Value(TalentId.Packrat)));
+        }
+
         bool HasRoomFor(ActivityDef a)
         {
+            var container = OutputContainer(a);
+            int containerSpace = container != null ? ContainerCapacity(container) - container.Total : 0;
+
             // Production frees backpack slots as it consumes inputs, so count those too.
             int freed = 0;
             foreach (var input in a.Inputs)
@@ -205,6 +283,11 @@ namespace Emberfall.Core
             {
                 var def = Def(output.ItemId);
                 if (def == null) continue;
+                if (containerSpace >= output.Count)
+                {
+                    containerSpace -= output.Count;
+                    continue;
+                }
                 if (def.Stackable)
                 {
                     if (Backpack.SpaceFor(output.ItemId) > 0) continue;
@@ -278,10 +361,17 @@ namespace Emberfall.Core
             Touch();
         }
 
-        /// <summary>Advances the idle loop by real <paramref name="deltaSeconds"/>.</summary>
+        /// <summary>Advances the player's activity and every hired worker by real <paramref name="deltaSeconds"/>.</summary>
         public void Tick(double deltaSeconds)
         {
-            if (CurrentActivity == null || deltaSeconds <= 0) return;
+            if (deltaSeconds <= 0) return;
+            TickPlayer(deltaSeconds);
+            TickWorkers(deltaSeconds);
+        }
+
+        void TickPlayer(double deltaSeconds)
+        {
+            if (CurrentActivity == null) return;
             _progressSeconds += deltaSeconds * SpeedMultiplier(CurrentActivity);
 
             int guard = 0;
@@ -301,21 +391,24 @@ namespace Emberfall.Core
                 return;
             }
 
-            foreach (var input in a.Inputs)
-            {
-                int fromPack = Backpack.Remove(input.ItemId, input.Count);
-                if (fromPack < input.Count) Bank.Remove(input.ItemId, input.Count - fromPack);
-            }
+            bool conserved = !a.IsGathering && a.Inputs.Length > 0 && _rng.NextDouble() < ConservationChance;
+            if (!conserved)
+                foreach (var input in a.Inputs) Consume(input.ItemId, input.Count);
 
             int batches = 1;
             if (a.IsGathering && _rng.NextDouble() < BonusYieldChance) batches = 2;
-            foreach (var output in a.Outputs) Store(output.ItemId, output.Count * batches);
+            var container = OutputContainer(a);
+            foreach (var output in a.Outputs) Store(output.ItemId, output.Count * batches, container);
 
             double xp = a.Xp * XpMultiplier;
             int skillLevels = Skills.AddXp(a.Skill, xp);
             XpGained?.Invoke(a.Skill, xp);
             if (skillLevels > 0)
-                Say("Level up! " + SkillInfo.Name(a.Skill) + " is now level " + Skills.Level(a.Skill) + ".");
+            {
+                Talents.AddPoints(skillLevels);
+                Say("Level up! " + SkillInfo.Name(a.Skill) + " is now level " + Skills.Level(a.Skill)
+                    + ". +" + skillLevels + " skill point" + (skillLevels > 1 ? "s" : "") + ".");
+            }
 
             int charLevels = Character.AddXp(xp * CharacterSheet.CharacterXpShare);
             if (charLevels > 0)
@@ -324,10 +417,17 @@ namespace Emberfall.Core
             Touch();
         }
 
-        void Store(string itemId, int amount)
+        /// <summary>Puts output in the container first (if any), then the backpack, then the bank when Bank Link is on.</summary>
+        void Store(string itemId, int amount, GatherContainer container)
         {
-            int added = Backpack.Add(itemId, amount);
-            int left = amount - added;
+            int left = amount;
+            if (container != null)
+            {
+                int put = Math.Min(left, Math.Max(0, ContainerCapacity(container) - container.Total));
+                container.Add(itemId, put);
+                left -= put;
+            }
+            if (left > 0) left -= Backpack.Add(itemId, left);
             if (left > 0 && BankLink) Bank.Add(itemId, left);
             if (amount > 0) ItemGained?.Invoke(itemId, amount);
         }
@@ -337,17 +437,20 @@ namespace Emberfall.Core
         /// </summary>
         public string ApplyOfflineProgress(double secondsAway)
         {
-            if (CurrentActivity == null || secondsAway < 5) return null;
-            double seconds = Math.Min(secondsAway, MaxOfflineSeconds);
-            var activity = CurrentActivity;
+            if (secondsAway < 5) return null;
+            bool anyWorker = false;
+            foreach (var w in Workers) if (w.Hired && !w.Paused && w.ActivityId != null) anyWorker = true;
+            if (CurrentActivity == null && !anyWorker) return null;
 
+            double seconds = Math.Min(secondsAway, MaxOfflineSeconds);
             var items = new Dictionary<string, int>();
             var xp = new Dictionary<SkillId, double>();
             Action<string, int> onItem = (id, n) => { int c; items.TryGetValue(id, out c); items[id] = c + n; };
             Action<SkillId, double> onXp = (s, x) => { double c; xp.TryGetValue(s, out c); xp[s] = c + x; };
             ItemGained += onItem;
             XpGained += onXp;
-            int levelBefore = Skills.Level(activity.Skill);
+            int totalBefore = Skills.TotalLevel;
+            double goldBefore = Gold;
             try
             {
                 Tick(seconds);
@@ -366,9 +469,11 @@ namespace Emberfall.Core
                 var def = Def(kv.Key);
                 parts.Add(kv.Value + " x " + (def != null ? def.Name : kv.Key));
             }
-            int levelsGained = Skills.Level(activity.Skill) - levelBefore;
+            double wages = goldBefore - Gold;
+            if (wages >= 1) parts.Add(Math.Round(wages).ToString("N0") + " gold paid in wages");
+            int levelsGained = Skills.TotalLevel - totalBefore;
             string head = "While you were away (" + FormatDuration(seconds) + "): ";
-            string tail = levelsGained > 0 ? " (+" + levelsGained + " " + SkillInfo.Name(activity.Skill) + " levels)" : "";
+            string tail = levelsGained > 0 ? " (+" + levelsGained + " skill levels)" : "";
             return head + string.Join(", ", parts) + tail;
         }
 
@@ -402,7 +507,6 @@ namespace Emberfall.Core
             var previous = Equipment.Get(def.Slot);
             if (def.Stackable && stack.count > 1)
             {
-                // Only one goes on; the rest stays in the backpack.
                 if (previous != null && Backpack.SpaceFor(previous) <= 0)
                 {
                     Say("You need a free backpack slot to swap that.");
@@ -487,6 +591,7 @@ namespace Emberfall.Core
             return true;
         }
 
+        /// <summary>Deposits the whole backpack and empties every storage container.</summary>
         public int DepositAll()
         {
             int moved = 0;
@@ -500,6 +605,7 @@ namespace Emberfall.Core
                     moved++;
                 }
             }
+            foreach (var c in Containers) moved += EmptyContainerToBank(c);
             if (moved > 0) Touch();
             return moved;
         }
@@ -579,12 +685,19 @@ namespace Emberfall.Core
             save.savedUtcTicks = utcNow.Ticks;
             Character.WriteTo(save);
             Skills.WriteTo(save);
+            Talents.WriteTo(save);
             save.backpack = Backpack.ToArray();
             save.bank = Bank.ToList();
             save.equipment = Equipment.ToArray();
             save.bankLink = BankLink;
             save.activityId = CurrentActivity != null ? CurrentActivity.Id : null;
             save.activityProgress = _progressSeconds;
+            save.gold = Gold;
+            save.prestigeLevel = PrestigeLevel;
+            save.containers = new List<ContainerSave>();
+            foreach (var c in Containers) save.containers.Add(c.ToSave());
+            save.workers = new List<WorkerSave>();
+            foreach (var w in Workers) save.workers.Add(w.ToSave());
             return save;
         }
 
@@ -592,13 +705,36 @@ namespace Emberfall.Core
         {
             Character.ReadFrom(save);
             Skills.ReadFrom(save);
+            Talents.ReadFrom(save);
             Backpack.Load(save.backpack);
             Bank.Load(save.bank);
             Equipment.Load(save.equipment);
             BankLink = save.bankLink;
             CurrentActivity = Content.Activities.Get(save.activityId);
             _progressSeconds = CurrentActivity != null ? Math.Max(0, save.activityProgress) : 0;
+            Gold = Math.Max(0, save.gold);
+            PrestigeLevel = Math.Max(0, save.prestigeLevel);
+
+            foreach (var c in Containers) c.Load(FindContainerSave(save, c.Skill), Content.Items);
+            foreach (var w in Workers) w.Load(FindWorkerSave(save, w.Skill));
+
+            // Saves from before skill points existed: award one point per level already earned.
+            if (save.version < 2) Talents.AddPoints(Skills.TotalLevel - SkillInfo.Count);
             Touch();
+        }
+
+        static ContainerSave FindContainerSave(SaveData save, SkillId skill)
+        {
+            if (save.containers == null) return null;
+            foreach (var c in save.containers) if (c != null && c.skill == (int)skill) return c;
+            return null;
+        }
+
+        static WorkerSave FindWorkerSave(SaveData save, SkillId skill)
+        {
+            if (save.workers == null) return null;
+            foreach (var w in save.workers) if (w != null && w.skill == (int)skill) return w;
+            return null;
         }
     }
 }

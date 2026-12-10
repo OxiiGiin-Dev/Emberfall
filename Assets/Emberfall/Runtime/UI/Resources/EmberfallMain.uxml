@@ -11,6 +11,7 @@
                 <ui:Label name="activityLabel" class="activity-label" />
                 <ui:ProgressBar name="activityBar" class="activity-bar" />
             </ui:VisualElement>
+            <ui:Label name="goldLabel" class="gold-label" />
             <ui:Button name="stopButton" text="Stop" class="btn btn-danger" />
             <ui:Toggle name="bankLinkToggle" label="Bank link" class="bank-link" />
             <ui:Button name="saveButton" text="Save" class="btn" />
@@ -20,6 +21,9 @@
             <ui:VisualElement name="nav" class="nav">
                 <ui:Button name="tabCharacter" text="Character" class="nav-tab" />
                 <ui:Button name="tabSkills" text="Skills" class="nav-tab" />
+                <ui:Button name="tabTalents" text="Skill points" class="nav-tab" />
+                <ui:Button name="tabStorage" text="Storage" class="nav-tab" />
+                <ui:Button name="tabWorkers" text="Workers" class="nav-tab" />
                 <ui:Button name="tabBank" text="Bank" class="nav-tab" />
                 <ui:VisualElement name="itemInfo" class="item-info">
                     <ui:Label name="itemInfoTitle" class="item-info-title" />
@@ -64,6 +68,32 @@
                     </ui:VisualElement>
                 </ui:VisualElement>
 
+                <ui:ScrollView name="talentsPanel" class="panel">
+                    <ui:VisualElement class="panel-header">
+                        <ui:Label text="Skill points" class="panel-title" />
+                        <ui:Label name="talentPointsLabel" class="points-label" />
+                    </ui:VisualElement>
+                    <ui:Label text="You earn 1 skill point every time any skill levels up. Upgrades are permanent until you prestige. Each rank costs its rank number in points (1, 2, 3, 4, 5)." class="mode-label" />
+                    <ui:VisualElement name="talentList" class="card-list" />
+                    <ui:Label text="Prestige" class="section-title" />
+                    <ui:Label name="prestigeInfo" class="mode-label" />
+                    <ui:VisualElement class="button-row">
+                        <ui:Button name="prestigeButton" text="Prestige" class="btn btn-primary" />
+                    </ui:VisualElement>
+                </ui:ScrollView>
+
+                <ui:ScrollView name="storagePanel" class="panel">
+                    <ui:Label text="Storage" class="panel-title" />
+                    <ui:Label text="Gathering containers hold that skill's resources while you gather, so your backpack fills much slower. Production can use what's inside. Craft them with logs and metal bars (Smithing and Woodcutting levels), or buy them with gold. Deposit backpack in the Bank also empties them." class="mode-label" />
+                    <ui:VisualElement name="storageList" class="card-list" />
+                </ui:ScrollView>
+
+                <ui:ScrollView name="workersPanel" class="panel">
+                    <ui:Label text="Workers" class="panel-title" />
+                    <ui:Label text="Hire NPCs to gather for you, even while you're away. They work at about a third of your base speed, deliver straight to your bank and are paid an hourly wage in gold. Give them a better tool for their skill (from your backpack or bank) to unlock better resources. Better-equipped workers cost more." class="mode-label" />
+                    <ui:VisualElement name="workerList" class="card-list" />
+                </ui:ScrollView>
+
                 <ui:VisualElement name="bankPanel" class="panel bank-panel">
                     <ui:VisualElement class="panel-header">
                         <ui:Label text="Bank" class="panel-title" />
@@ -74,9 +104,10 @@
                         <ui:Button name="withdraw5" text="5" class="btn btn-small withdraw-btn" />
                         <ui:Button name="withdraw10" text="10" class="btn btn-small withdraw-btn" />
                         <ui:Button name="withdrawAll" text="All" class="btn btn-small withdraw-btn" />
+                        <ui:Button name="sellModeButton" text="Sell mode" class="btn btn-small" />
                         <ui:Button name="depositAllButton" text="Deposit backpack" class="btn" />
                     </ui:VisualElement>
-                    <ui:Label text="Click to withdraw. Drag to rearrange, or onto your backpack or equipment." class="muted hint" />
+                    <ui:Label name="bankHint" class="muted hint" />
                     <ui:ScrollView name="bankScroll" class="bank-scroll">
                         <ui:VisualElement name="bankGrid" class="grid bank-grid" />
                     </ui:ScrollView>

@@ -640,3 +640,78 @@ Label {
 .log-line--new {
     color: var(--text);
 }
+
+/* ---------- gold, cards (skill points, storage, workers) ---------- */
+
+.gold-label {
+    color: #f2d36b;
+    -unity-font-style: bold;
+    font-size: 15px;
+    margin-right: 12px;
+}
+
+.card-list {
+    margin-top: 8px;
+}
+
+.card {
+    flex-direction: row;
+    align-items: center;
+    padding: 8px 10px;
+    margin-bottom: 6px;
+    background-color: var(--panel-light);
+    border-width: 1px;
+    border-color: var(--border);
+    border-radius: 4px;
+}
+
+.card--active {
+    border-color: var(--ember);
+}
+
+.card-info {
+    flex-grow: 1;
+    flex-shrink: 1;
+}
+
+.card-title {
+    font-size: 15px;
+    -unity-font-style: bold;
+}
+
+.card-line {
+    color: var(--muted);
+    font-size: 12px;
+    white-space: normal;
+}
+
+.card-warning {
+    color: var(--bad);
+    font-size: 12px;
+    white-space: normal;
+}
+
+.card-buttons {
+    align-items: stretch;
+    margin-left: 8px;
+}
+
+.card-buttons .btn {
+    margin: 2px 0;
+    min-width: 120px;
+}
+
+.card-bar {
+    height: 14px;
+    margin: 4px 0;
+}
+
+.job-row {
+    flex-direction: row;
+    flex-wrap: wrap;
+    margin-top: 4px;
+}
+
+.job-row .btn {
+    margin: 2px 4px 2px 0;
+}

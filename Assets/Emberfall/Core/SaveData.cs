@@ -10,7 +10,8 @@ namespace Emberfall.Core
     [Serializable]
     public class SaveData
     {
-        public const int CurrentVersion = 1;
+        /// <summary>2: gold, skill points, talents, prestige, containers, workers.</summary>
+        public const int CurrentVersion = 2;
 
         public int version = CurrentVersion;
         public long savedUtcTicks;
@@ -30,5 +31,31 @@ namespace Emberfall.Core
         public bool bankLink = true;
         public string activityId;
         public double activityProgress;
+
+        public double gold;
+        public int prestigeLevel;
+        public int skillPoints;
+        public int[] talentRanks;
+        public List<ContainerSave> containers = new List<ContainerSave>();
+        public List<WorkerSave> workers = new List<WorkerSave>();
+    }
+
+    [Serializable]
+    public class ContainerSave
+    {
+        public int skill;
+        public int tier;
+        public List<ItemStack> items = new List<ItemStack>();
+    }
+
+    [Serializable]
+    public class WorkerSave
+    {
+        public int skill;
+        public bool hired;
+        public int toolTier = 1;
+        public string activityId;
+        public double progress;
+        public bool paused;
     }
 }

@@ -12,12 +12,15 @@ namespace Emberfall.UI
     /// backpack and worn equipment. Redraws only when the game's Revision changes,
     /// except the activity progress bar which animates every frame.
     /// </summary>
-    public sealed class GameUI : IDisposable
+    public sealed partial class GameUI : IDisposable
     {
         public enum Tab
         {
             Character,
             Skills,
+            Talents,
+            Storage,
+            Workers,
             Bank
         }
 
@@ -60,6 +63,7 @@ namespace Emberfall.UI
         readonly ProgressBar _activityBar;
         readonly Button _stopButton;
         readonly Toggle _bankLinkToggle;
+        readonly Label _goldLabel;
 
         // tabs
         readonly Dictionary<Tab, Button> _tabButtons = new Dictionary<Tab, Button>();
@@ -94,6 +98,9 @@ namespace Emberfall.UI
         readonly VisualElement _bankGrid;
         readonly Label _bankCountLabel;
         readonly Dictionary<int, Button> _withdrawButtons = new Dictionary<int, Button>();
+        readonly Button _sellModeButton;
+        readonly Label _bankHint;
+        bool _sellMode;
         readonly List<SlotView> _bankSlots = new List<SlotView>();
         readonly VisualElement _backpackGrid;
         readonly Label _backpackTitle;
@@ -118,6 +125,7 @@ namespace Emberfall.UI
             _activityBar = root.Q<ProgressBar>("activityBar");
             _stopButton = root.Q<Button>("stopButton");
             _bankLinkToggle = root.Q<Toggle>("bankLinkToggle");
+            _goldLabel = root.Q<Label>("goldLabel");
             InitBar(_charXpBar);
             InitBar(_activityBar);
 
@@ -136,6 +144,9 @@ namespace Emberfall.UI
 
             BindTab(Tab.Character, "tabCharacter", "characterPanel");
             BindTab(Tab.Skills, "tabSkills", "skillsPanel");
+            BindTab(Tab.Talents, "tabTalents", "talentsPanel");
+            BindTab(Tab.Storage, "tabStorage", "storagePanel");
+            BindTab(Tab.Workers, "tabWorkers", "workersPanel");
             BindTab(Tab.Bank, "tabBank", "bankPanel");
 
             // character
@@ -173,6 +184,13 @@ namespace Emberfall.UI
             BindWithdraw("withdraw5", 5);
             BindWithdraw("withdraw10", 10);
             BindWithdraw("withdrawAll", int.MaxValue);
+            _bankHint = root.Q<Label>("bankHint");
+            _sellModeButton = root.Q<Button>("sellModeButton");
+            _sellModeButton.clicked += () =>
+            {
+                _sellMode = !_sellMode;
+                RefreshBankHint();
+            };
             root.Q<Button>("depositAllButton").clicked += () =>
             {
                 if (_game.DepositAll() == 0) Log("Nothing to deposit.");
@@ -195,6 +213,7 @@ namespace Emberfall.UI
             _log = root.Q<ScrollView>("log");
 
             _game.Message += Log;
+            BuildProgressionPanels();
 
             SelectSkill(_selectedSkill);
             ShowTab(_tab);
@@ -467,11 +486,13 @@ namespace Emberfall.UI
             RefreshBank();
             RefreshBackpack();
             RefreshEquipment();
+            RefreshProgression();
             ShowInfo(_hovered);
         }
 
         void RefreshActivityBar()
         {
+            RefreshProgressionPerFrame();
             var a = _game.CurrentActivity;
             if (a == null)
             {
@@ -646,11 +667,21 @@ namespace Emberfall.UI
                 SetSlot(view, i < bank.UsedSlots ? bank.Get(i) : ItemStack.Empty);
             }
             RefreshWithdrawButtons();
+            RefreshBankHint();
         }
 
         void RefreshWithdrawButtons()
         {
             foreach (var kv in _withdrawButtons) kv.Value.EnableInClassList("btn-selected", kv.Key == _withdrawAmount);
+        }
+
+        void RefreshBankHint()
+        {
+            _sellModeButton.EnableInClassList("btn-selected", _sellMode);
+            _sellModeButton.text = _sellMode ? "Selling" : "Sell mode";
+            _bankHint.text = _sellMode
+                ? "Sell mode: click an item to sell the amount selected above. Hover to see its price."
+                : "Click to withdraw. Drag to rearrange, or onto your backpack or equipment.";
         }
 
         void RefreshBackpack()
@@ -746,6 +777,7 @@ namespace Emberfall.UI
             if (def.HasSkillRequirement) sb.Append("Requires ").Append(SkillInfo.Name(def.RequiredSkill)).Append(' ').Append(def.RequiredSkillLevel).Append('\n');
             string reason;
             if ((def.IsEquippable || def.Tool != ToolType.None) && !_game.MeetsRequirements(def, out reason)) sb.Append("(You don't meet the requirements yet.)\n");
+            sb.Append("Sells for ").Append(_game.SellPrice(def)).Append(" gold each.\n");
             sb.Append(def.Description);
             _itemInfoBody.text = sb.ToString();
         }
@@ -769,7 +801,8 @@ namespace Emberfall.UI
                     break;
                 }
                 case SlotArea.Bank:
-                    _game.Withdraw(slot.Index, _withdrawAmount);
+                    if (_sellMode) _game.Sell(slot.Index, _withdrawAmount);
+                    else _game.Withdraw(slot.Index, _withdrawAmount);
                     break;
                 case SlotArea.Equipment:
                     _game.Unequip((EquipSlot)slot.Index, _tab == Tab.Bank);
