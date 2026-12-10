@@ -375,7 +375,7 @@ namespace Emberfall.Core
                 Say("Level up! " + SkillInfo.Name(a.Skill) + " is now level " + Skills.Level(a.Skill)
                     + ". +" + skillLevels + " skill point" + (skillLevels > 1 ? "s" : "") + ".");
                 if (Skills.Level(a.Skill) >= XpTable.MaxLevel)
-                    Say("You've mastered " + SkillInfo.Name(a.Skill) + "! Claim its skillcape on the Skills tab.");
+                    Say("You've mastered " + SkillInfo.Name(a.Skill) + "! Claim its mastery cloak on the Skills tab.");
             }
 
             int charLevels = Character.AddXp(xp * CharacterSheet.CharacterXpShare);

@@ -67,7 +67,7 @@ namespace Emberfall.Core
                 case SkillId.Mining: return "Mine ore and coal for smithing. Better pickaxes open richer rocks, and you'll sometimes find uncut gems.";
                 case SkillId.Woodcutting: return "Chop logs for fletching. Better hatchets fell tougher trees.";
                 case SkillId.Fishing: return "Catch fish to cook. Better gear reaches deeper water.";
-                case SkillId.Smithing: return "Smelt bars and forge tools, weapons and armour.";
+                case SkillId.Smithing: return "Smelt ingots and forge tools, weapons and armour.";
                 case SkillId.Fletching: return "Carve logs into bows, arrows and fishing rods.";
                 case SkillId.Cooking: return "Cook raw fish into food.";
                 case SkillId.Crafting: return "Cut gems found while mining and set them in gold to make enchanted rings and amulets.";

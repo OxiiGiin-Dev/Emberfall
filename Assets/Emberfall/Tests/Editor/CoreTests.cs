@@ -14,7 +14,7 @@ namespace Emberfall.Tests
         }
 
         [Test]
-        public void XpCurve_MatchesRuneScape()
+        public void XpCurve_MatchesClassicCurve()
         {
             Assert.AreEqual(83, XpTable.XpForLevel(2));
             Assert.AreEqual(1154, XpTable.XpForLevel(10));
@@ -95,10 +95,10 @@ namespace Emberfall.Tests
         {
             var game = NewGame();
             game.BankLink = true;
-            game.StartActivity("chop_tree");
+            game.StartActivity("chop_birch");
             game.Tick(60 * 60);
             Assert.AreEqual(0, game.Backpack.FreeSlots);
-            Assert.Greater(game.Bank.Count("logs"), 0);
+            Assert.Greater(game.Bank.Count("birch_logs"), 0);
             Assert.IsNotNull(game.CurrentActivity);
         }
 
@@ -107,10 +107,10 @@ namespace Emberfall.Tests
         {
             var game = NewGame();
             game.BankLink = false;
-            game.StartActivity("chop_tree");
+            game.StartActivity("chop_birch");
             game.Tick(60 * 60);
             Assert.IsNull(game.CurrentActivity);
-            Assert.AreEqual(0, game.Bank.Count("logs"));
+            Assert.AreEqual(0, game.Bank.Count("birch_logs"));
         }
 
         [Test]
@@ -121,7 +121,7 @@ namespace Emberfall.Tests
             game.Bank.Add("tin_ore", 5);
             Assert.IsTrue(game.StartActivity("smelt_bronze"));
             game.Tick(600);
-            Assert.AreEqual(5, game.Backpack.Count("bronze_bar") + game.Bank.Count("bronze_bar"));
+            Assert.AreEqual(5, game.Backpack.Count("bronze_ingot") + game.Bank.Count("bronze_ingot"));
             Assert.AreEqual(0, game.Bank.Count("copper_ore"));
             Assert.IsNull(game.CurrentActivity);
         }
@@ -144,10 +144,10 @@ namespace Emberfall.Tests
         public void Equip_RespectsLevelRequirement()
         {
             var game = NewGame();
-            game.Backpack.Add("mithril_platebody", 1);
+            game.Backpack.Add("moonsilver_breastplate", 1);
             int index = -1;
             for (int i = 0; i < game.Backpack.Size; i++)
-                if (game.Backpack.Get(i).itemId == "mithril_platebody") index = i;
+                if (game.Backpack.Get(i).itemId == "moonsilver_breastplate") index = i;
             Assert.IsFalse(game.Equip(index));
         }
 
@@ -155,16 +155,16 @@ namespace Emberfall.Tests
         public void DepositAndWithdraw_RoundTrip()
         {
             var game = NewGame();
-            game.Backpack.Add("logs", 5);
+            game.Backpack.Add("birch_logs", 5);
             int index = -1;
             for (int i = 0; i < game.Backpack.Size; i++)
-                if (game.Backpack.Get(i).itemId == "logs") { index = i; break; }
+                if (game.Backpack.Get(i).itemId == "birch_logs") { index = i; break; }
             Assert.IsTrue(game.Deposit(index));
-            Assert.AreEqual(0, game.Backpack.Count("logs"));
-            Assert.AreEqual(5, game.Bank.Count("logs"));
-            int bankIndex = game.Bank.IndexOf("logs");
+            Assert.AreEqual(0, game.Backpack.Count("birch_logs"));
+            Assert.AreEqual(5, game.Bank.Count("birch_logs"));
+            int bankIndex = game.Bank.IndexOf("birch_logs");
             Assert.AreEqual(3, game.Withdraw(bankIndex, 3));
-            Assert.AreEqual(2, game.Bank.Count("logs"));
+            Assert.AreEqual(2, game.Bank.Count("birch_logs"));
         }
 
         [Test]
@@ -187,7 +187,7 @@ namespace Emberfall.Tests
         public void OfflineProgress_ReturnsSummary()
         {
             var game = NewGame();
-            game.StartActivity("fish_shrimp");
+            game.StartActivity("fish_minnow");
             string summary = game.ApplyOfflineProgress(600);
             Assert.IsNotNull(summary);
             StringAssert.Contains("Fishing", summary);
@@ -251,11 +251,11 @@ namespace Emberfall.Tests
             var game = NewGame();
             game.Skills.AddXp(SkillId.Smithing, XpTable.XpForLevel(5));
             game.Skills.AddXp(SkillId.Woodcutting, XpTable.XpForLevel(5));
-            game.Bank.Add("logs", 10);
-            game.Bank.Add("bronze_bar", 3);
+            game.Bank.Add("birch_logs", 10);
+            game.Bank.Add("bronze_ingot", 3);
             Assert.IsTrue(game.CraftContainer(SkillId.Woodcutting));
             Assert.AreEqual(1, game.GetContainer(SkillId.Woodcutting).Tier);
-            Assert.AreEqual(0, game.Bank.Count("logs"));
+            Assert.AreEqual(0, game.Bank.Count("birch_logs"));
         }
 
         [Test]
@@ -360,17 +360,17 @@ namespace Emberfall.Tests
         public void TwoHandedBow_RemovesShield()
         {
             var game = NewGame();
-            game.Backpack.Add("bronze_kiteshield", 1);
-            game.Backpack.Add("shortbow", 1);
-            Assert.IsTrue(game.Equip(IndexOf(game, "bronze_kiteshield")));
-            Assert.IsTrue(game.Equip(IndexOf(game, "shortbow")));
-            Assert.AreEqual("shortbow", game.Equipment.Get(EquipSlot.MainHand));
+            game.Backpack.Add("bronze_shield", 1);
+            game.Backpack.Add("birch_shortbow", 1);
+            Assert.IsTrue(game.Equip(IndexOf(game, "bronze_shield")));
+            Assert.IsTrue(game.Equip(IndexOf(game, "birch_shortbow")));
+            Assert.AreEqual("birch_shortbow", game.Equipment.Get(EquipSlot.MainHand));
             Assert.IsTrue(game.Equipment.IsEmpty(EquipSlot.OffHand));
-            Assert.AreEqual(1, game.Backpack.Count("bronze_kiteshield"));
+            Assert.AreEqual(1, game.Backpack.Count("bronze_shield"));
 
-            Assert.IsTrue(game.Equip(IndexOf(game, "bronze_kiteshield")));
+            Assert.IsTrue(game.Equip(IndexOf(game, "bronze_shield")));
             Assert.IsTrue(game.Equipment.IsEmpty(EquipSlot.MainHand));
-            Assert.AreEqual(1, game.Backpack.Count("shortbow"));
+            Assert.AreEqual(1, game.Backpack.Count("birch_shortbow"));
         }
 
         [Test]
@@ -404,11 +404,11 @@ namespace Emberfall.Tests
         public void Sort_GroupsAndPacksTheBackpack()
         {
             var game = NewGame();
-            game.Backpack.Set(10, new ItemStack("logs", 1));
+            game.Backpack.Set(10, new ItemStack("birch_logs", 1));
             game.Backpack.Set(3, new ItemStack("bronze_sword", 1));
             game.SortBackpack();
             Assert.AreEqual("bronze_sword", game.Backpack.Get(0).itemId);
-            Assert.AreEqual("logs", game.Backpack.Get(1).itemId);
+            Assert.AreEqual("birch_logs", game.Backpack.Get(1).itemId);
             Assert.IsTrue(game.Backpack.Get(2).IsEmpty);
         }
 
@@ -446,15 +446,15 @@ namespace Emberfall.Tests
         {
             var game = NewGame();
             game.Skills.AddXp(SkillId.Crafting, XpTable.XpForLevel(6));
-            game.Bank.Add("uncut_sapphire", 1);
-            game.Bank.Add("gold_bar", 1);
-            Assert.IsTrue(game.StartActivity("cut_sapphire"));
+            game.Bank.Add("uncut_lapis", 1);
+            game.Bank.Add("gold_ingot", 1);
+            Assert.IsTrue(game.StartActivity("cut_lapis"));
             game.Tick(10);
-            Assert.AreEqual(1, game.CountAnywhere("sapphire"));
-            Assert.IsTrue(game.StartActivity("craft_sapphire_ring"));
+            Assert.AreEqual(1, game.CountAnywhere("lapis"));
+            Assert.IsTrue(game.StartActivity("craft_lapis_ring"));
             game.Tick(10);
-            Assert.AreEqual(1, game.CountAnywhere("sapphire_ring"));
-            Assert.AreEqual(1, game.Content.Items.Get("sapphire_ring").Bonus(Ability.Wisdom));
+            Assert.AreEqual(1, game.CountAnywhere("lapis_ring"));
+            Assert.AreEqual(1, game.Content.Items.Get("lapis_ring").Bonus(Ability.Wisdom));
         }
 
         [Test]
@@ -467,6 +467,31 @@ namespace Emberfall.Tests
                 foreach (var a in content.Activities.ForSkill(skill)) highest = System.Math.Max(highest, a.Level);
                 Assert.GreaterOrEqual(highest, 70, SkillInfo.Name(skill) + " tops out too early");
             }
+        }
+            [Test]
+        public void OldItemIds_MigrateToEmberfallNames()
+        {
+            Assert.AreEqual("moonsilver_ingot", GameContent.MigrateItemId("mithril_bar"));
+            Assert.AreEqual("emberheart_breastplate", GameContent.MigrateItemId("rune_platebody"));
+            Assert.AreEqual("cindersteel_helm", GameContent.MigrateItemId("steel_full_helm"));
+            Assert.AreEqual("bronze_ingot", GameContent.MigrateItemId("bronze_bar"));
+            Assert.AreEqual("birch_logs", GameContent.MigrateItemId("logs"));
+            Assert.AreEqual("garnet_amulet", GameContent.MigrateItemId("ruby_amulet"));
+            Assert.AreEqual("iron_pickaxe", GameContent.MigrateItemId("iron_pickaxe"));
+
+            var save = new SaveData
+            {
+                version = 3, creationComplete = true, baseScores = new int[AbilityInfo.Count],
+                backpack = new[] { new ItemStack("bronze_bar", 1) },
+                bank = new System.Collections.Generic.List<ItemStack> { new ItemStack("cooked_shrimp", 4), new ItemStack("mithril_ore", 2) },
+                toolbelt = new[] { null, "bronze_pickaxe", "bronze_hatchet", "small_net" }
+            };
+            for (int i = 0; i < AbilityInfo.Count; i++) save.baseScores[i] = 10;
+            var game = new EmberfallGame(GameContent.Create(), 1);
+            game.Load(save);
+            Assert.AreEqual(1, game.Backpack.Count("bronze_ingot"));
+            Assert.AreEqual(4, game.Bank.Count("cooked_minnow"));
+            Assert.AreEqual(2, game.Bank.Count("moonsilver_ore"));
         }
     }
 }

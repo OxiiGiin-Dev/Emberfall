@@ -1,12 +1,12 @@
 # Emberfall (V2)
 
-A complete Unity rebuild of Emberfall: an idle RPG that combines a D&D-style character sheet with RuneScape 3-style idle skilling.
+A complete Unity rebuild of Emberfall: an idle RPG that combines a D&D-style character sheet with deep, RuneScape-inspired idle skilling, set in its own world.
 
 - **Character:** ten ability scores (STR, DEX, AGI, CON, END, INT, WIS, PER, CHA, LCK). You create the character with D&D-style point-buy: every score starts at 8, you get 45 points, and the maximum is 15. Each character level adds an ability point, up to 30. Every +1 modifier gives one combat stat and one idle/skilling stat.
-- **Skills:** Mining, Woodcutting, Fishing, Smithing, Fletching, Cooking and Crafting, levels 1 to 99 on the RS3 XP curve, with content up to about level 92. Train them idly. Higher levels and better tools unlock better resources and recipes. The Skills tab shows items/hour, XP/hour, the next unlock and time to the next level.
-- **Backpack and equipment:** a fixed 28-slot RuneScape-style backpack with sorting and RS stack colours. There's an RS3-style worn-equipment paper doll with 12 slots (including Cape, Ammo and Pocket), two-handed weapons, and a toolbelt so tools don't use backpack slots. Right-click any item for options (wear, toolbelt, deposit, sell, examine, drop), or click or drag it between the backpack, bank, equipment and toolbelt.
+- **Skills:** Mining, Woodcutting, Fishing, Smithing, Fletching, Cooking and Crafting, levels 1 to 99 on a classic idle-MMO XP curve, with content up to about level 90. Train them idly. Higher levels and better tools unlock better resources and recipes. The Skills tab shows items/hour, XP/hour, the next unlock and time to the next level.
+- **Backpack and equipment:** a fixed 28-slot backpack with sorting and RS stack colours. There's a worn-equipment paper doll with 12 slots (including Cape, Ammo and Pocket), two-handed weapons, and a toolbelt so tools don't use backpack slots. Right-click any item for options (wear, toolbelt, deposit, sell, examine, drop), or click or drag it between the backpack, bank, equipment and toolbelt.
 - **Skill points and prestige:** every skill level-up gives 1 skill point. Spend points on 8 permanent upgrades (5 ranks each; a rank costs its rank number in points). Prestige at total skill level 75 (+25 each time) to reset the run for permanent bonuses.
-- **Gold and storage:** sell items from the bank for gold (Charisma raises prices). Craft or buy an ore box, a log basket or a fish barrel. Each holds that skill's resources while you gather, and can be upgraded from 50 to 350 capacity.
+- **Gold and storage:** sell items from the bank for gold (Charisma raises prices). Craft or buy an ore cart, a timber rack or a fish creel. Each holds that skill's resources while you gather, and can be upgraded from 50 to 350 capacity.
 - **Workers:** hire an NPC miner, woodcutter or fisher who gathers into your bank at about a third of your speed, for an hourly gold wage. Give them better tools to unlock better resources.
 - **Idle:** the game autosaves every 30 seconds and simulates up to 8 hours of offline progress when you return. That includes workers and their wages.
 
@@ -41,11 +41,16 @@ This repo holds the game's code and UI (`Assets/Emberfall`). Create the Unity pr
 
 ### Progression path
 
-- **Metals:** bronze, iron, steel, mithril, adamant and rune. Each tier of pickaxe and hatchet opens the next rocks and trees, and coal is needed from steel up.
-- **Mining:** copper/tin (1), iron (10), coal (20), gold (25), mithril (30), adamantite (55), runite (75). About 1 action in 60 also finds an uncut gem.
-- **Woodcutting:** trees (1), oak (15), willow (30), maple (45), yew (60), magic (75). Logs feed Fletching: arrow shafts, shortbows up to magic (80), and arrows from 7 up to rune (92).
-- **Fishing:** shrimp (1), trout and salmon with a fly rod (20/30), lobster and swordfish with a steel harpoon (40/50), shark with a mithril harpoon (76). Cooking goes up to shark (80).
-- **Crafting:** cut sapphires (1), emeralds (20), rubies (35), diamonds (50) and dragonstones (65), then set them in gold bars as rings and amulets for the empty Neck and Ring slots. Each gem gives different ability bonuses; for example, a sapphire ring gives +1 WIS and a ruby amulet +1 STR and +1 END.
+Emberfall uses its own materials. The XP curve is the classic 1-99 curve, but the names, tiers and level gates are our own.
+
+- **Metals:** bronze, iron, cindersteel, moonsilver, starmetal and emberheart, smelted into ingots. Each tier of pickaxe and hatchet opens the next rocks and trees, and coal is needed from cindersteel up.
+- **Mining:** copper and tin (1), iron (12), coal (22), gold (28), moonsilver (35), starmetal (55), emberheart (75). About 1 action in 60 also finds an uncut gem.
+- **Woodcutting:** birch (1), ash (12), cedar (28), ironwood (44), duskwood (60), glimmerwood (78). Logs feed Fletching: arrow shafts, shortbows from birch to glimmerwood (82), arrows from 7 up to emberheart (89), and the ash fishing rod.
+- **Fishing:** minnows with a net (1), perch and pike with a rod (18/30), glowfin and sailfish with a cindersteel harpoon (42/55), ember eels with a moonsilver harpoon (72). Cooking goes up to ember eel (72).
+- **Gear:** sword, helm, breastplate, greaves, shield, boots and gauntlets in every metal.
+- **Crafting:** cut lapis (1), jade (20), garnet (35), opal (50) and sunstone (65), then set them in gold ingots as rings and amulets for the Neck and Ring slots. Each gem gives different ability bonuses; for example, a lapis ring gives +1 WIS and a garnet amulet +1 STR and +1 END.
+
+Saves from before the rename are migrated automatically (old item ids map to the new ones).
 
 ## Skill points (upgrades)
 
@@ -66,10 +71,10 @@ This repo holds the game's code and UI (`Assets/Emberfall`). Create the Unity pr
 
 | Tier | Holds | Craft with | Needs | Or buy |
 |---|---|---|---|---|
-| 1 Bronze-bound | 50 | 10 logs + 3 bronze bars | Smithing 5, Woodcutting 5 | 250 gold |
-| 2 Iron-bound | 100 | 15 oak logs + 5 iron bars | Smithing 20, Woodcutting 20 | 1,500 gold |
-| 3 Steel-bound | 200 | 20 willow logs + 5 steel bars | Smithing 35, Woodcutting 35 | 6,000 gold |
-| 4 Mithril-bound | 350 | 30 willow logs + 5 mithril bars | Smithing 55, Woodcutting 40 | 20,000 gold |
+| 1 Bronze-bound | 50 | 10 birch logs + 3 bronze ingots | Smithing 5, Woodcutting 5 | 250 gold |
+| 2 Iron-bound | 100 | 15 ash logs + 5 iron ingots | Smithing 20, Woodcutting 20 | 1,500 gold |
+| 3 Cindersteel-bound | 200 | 20 cedar logs + 5 cindersteel ingots | Smithing 35, Woodcutting 35 | 6,000 gold |
+| 4 Moonsilver-bound | 350 | 25 ironwood logs + 5 moonsilver ingots | Smithing 55, Woodcutting 40 | 20,000 gold |
 
 ## Workers
 
@@ -100,7 +105,7 @@ Combat stats are shown on the Character tab now and will drive the combat module
 - **Worn equipment:** Head, Cape, Neck, Ammo, Weapon, Body, Off-hand, Legs, Hands, Feet, Ring and Pocket. Bows are two-handed and block the off-hand. Arrows are worn as a whole stack.
 - **Toolbelt:** one pickaxe, hatchet and fishing tool. Tools on the belt count for gathering without using backpack slots, and adding a better tool returns the old one.
 - **Rare finds:** gathering can turn up a lucky nugget (pocket, +1 LCK), a woodland cloak (cape, +1 AGI) or a pearl charm (pocket, +1 PER).
-- **Skillcapes:** reach 99 in a skill to claim its cape (+2 to that skill's ability) from the Skills tab.
+- **Mastery cloaks:** reach 99 in a skill to claim its cloak (+2 to that skill's ability) from the Skills tab.
 
 ## Code layout
 

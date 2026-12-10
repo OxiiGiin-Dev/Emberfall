@@ -34,12 +34,12 @@ namespace Emberfall.Core
         // A property (not a static field) keeps Unity 6.7's statics analyzer quiet in this engine-free assembly.
         static Metal[] Metals => new[]
         {
-            new Metal { Key = "bronze", Name = "Bronze", Icon = "Br", Tier = 1, SmithLevel = 1, WearLevel = 1, ToolLevel = 1, XpPerBar = 12.5 },
-            new Metal { Key = "iron", Name = "Iron", Icon = "Fe", Tier = 2, SmithLevel = 15, WearLevel = 5, ToolLevel = 10, XpPerBar = 25 },
-            new Metal { Key = "steel", Name = "Steel", Icon = "St", Tier = 3, SmithLevel = 30, WearLevel = 10, ToolLevel = 20, XpPerBar = 37.5 },
-            new Metal { Key = "mithril", Name = "Mithril", Icon = "Mi", Tier = 4, SmithLevel = 50, WearLevel = 20, ToolLevel = 30, XpPerBar = 50 },
-            new Metal { Key = "adamant", Name = "Adamant", Icon = "Ad", Tier = 5, SmithLevel = 70, WearLevel = 30, ToolLevel = 40, XpPerBar = 62.5 },
-            new Metal { Key = "rune", Name = "Rune", Icon = "Ru", Tier = 6, SmithLevel = 85, WearLevel = 40, ToolLevel = 50, XpPerBar = 75 },
+            new Metal { Key = "bronze", Name = "Bronze", Icon = "Br", Tier = 1, SmithLevel = 1, WearLevel = 1, ToolLevel = 1, XpPerBar = 12 },
+            new Metal { Key = "iron", Name = "Iron", Icon = "Fe", Tier = 2, SmithLevel = 14, WearLevel = 5, ToolLevel = 10, XpPerBar = 24 },
+            new Metal { Key = "cindersteel", Name = "Cindersteel", Icon = "Cs", Tier = 3, SmithLevel = 30, WearLevel = 12, ToolLevel = 22, XpPerBar = 36 },
+            new Metal { Key = "moonsilver", Name = "Moonsilver", Icon = "Ms", Tier = 4, SmithLevel = 48, WearLevel = 22, ToolLevel = 35, XpPerBar = 50 },
+            new Metal { Key = "starmetal", Name = "Starmetal", Icon = "Sm", Tier = 5, SmithLevel = 66, WearLevel = 32, ToolLevel = 52, XpPerBar = 64 },
+            new Metal { Key = "emberheart", Name = "Emberheart", Icon = "Eh", Tier = 6, SmithLevel = 82, WearLevel = 42, ToolLevel = 70, XpPerBar = 80 },
         };
 
         public static GameContent Create()
@@ -59,7 +59,7 @@ namespace Emberfall.Core
             c.StarterToolbelt.Add("bronze_pickaxe");
             c.StarterToolbelt.Add("bronze_hatchet");
             c.StarterToolbelt.Add("small_net");
-            c.StarterBank.Add(new ItemAmount("cooked_shrimp", 10));
+            c.StarterBank.Add(new ItemAmount("cooked_minnow", 10));
             return c;
         }
 
@@ -105,101 +105,101 @@ namespace Emberfall.Core
         {
             Resource("copper_ore", "Copper ore", "Cu", 3, "Smelt with tin to make bronze.");
             Resource("tin_ore", "Tin ore", "Sn", 3, "Smelt with copper to make bronze.");
-            Resource("iron_ore", "Iron ore", "Fe", 8, "Smelts into iron, or steel with coal.");
-            Resource("coal", "Coal", "C", 12, "Fuel for smelting steel and mithril.");
-            Resource("mithril_ore", "Mithril ore", "Mi", 30, "A light, blue-tinged ore.");
-            Resource("gold_ore", "Gold ore", "Au", 40, "Smelts into gold bars for jewellery.");
-            Resource("adamantite_ore", "Adamantite ore", "Ad", 80, "A hard, green-sheened ore.");
-            Resource("runite_ore", "Runite ore", "Ru", 200, "The rarest ore. Faintly hums.");
+            Resource("iron_ore", "Iron ore", "Fe", 8, "Smelts into iron, or cindersteel with coal.");
+            Resource("coal", "Coal", "C", 12, "Fuel for the hotter forges: cindersteel and beyond.");
+            Resource("gold_ore", "Gold ore", "Au", 40, "Smelts into gold ingots for jewellery.");
+            Resource("moonsilver_ore", "Moonsilver ore", "Ms", 30, "Pale ore that glows faintly at night.");
+            Resource("starmetal_ore", "Starmetal ore", "Sm", 80, "Fragments of a fallen star, still warm.");
+            Resource("emberheart_ore", "Emberheart ore", "Eh", 200, "A deep-red ore that never quite cools. Found only near Emberfall's old vents.");
 
-            Resource("logs", "Logs", "Log", 2, "Plain logs.");
-            Resource("oak_logs", "Oak logs", "Oak", 6, "Sturdy oak.");
-            Resource("willow_logs", "Willow logs", "Wil", 12, "Flexible willow.");
-            Resource("maple_logs", "Maple logs", "Map", 25, "Dense, straight-grained maple.");
-            Resource("yew_logs", "Yew logs", "Yew", 60, "Prized by bowyers.");
-            Resource("magic_logs", "Magic logs", "Mag", 150, "They shimmer faintly.");
+            Resource("birch_logs", "Birch logs", "Bir", 2, "Pale, papery birch.");
+            Resource("ash_logs", "Ash logs", "Ash", 6, "Tough, springy ash.");
+            Resource("cedar_logs", "Cedar logs", "Ced", 12, "Fragrant cedar.");
+            Resource("ironwood_logs", "Ironwood logs", "Irw", 25, "Dense enough to blunt a cheap hatchet.");
+            Resource("duskwood_logs", "Duskwood logs", "Dsk", 60, "Dark wood prized by bowyers.");
+            Resource("glimmerwood_logs", "Glimmerwood logs", "Glm", 150, "The grain shimmers with tiny sparks.");
 
-            Resource("raw_shrimp", "Raw shrimp", "Shr", 2, "Needs cooking.");
-            Resource("raw_trout", "Raw trout", "Tro", 6, "Needs cooking.");
-            Resource("raw_salmon", "Raw salmon", "Sal", 10, "Needs cooking.");
-            Resource("raw_lobster", "Raw lobster", "Lob", 20, "Needs cooking.");
-            Resource("raw_swordfish", "Raw swordfish", "Swd", 40, "Needs cooking.");
-            Resource("raw_shark", "Raw shark", "Shk", 90, "Needs cooking.");
+            Resource("raw_minnow", "Raw minnows", "Min", 2, "Needs cooking.");
+            Resource("raw_perch", "Raw perch", "Per", 6, "Needs cooking.");
+            Resource("raw_pike", "Raw pike", "Pik", 10, "Needs cooking.");
+            Resource("raw_glowfin", "Raw glowfin", "Glw", 20, "A cave fish with luminous fins. Needs cooking.");
+            Resource("raw_sailfish", "Raw sailfish", "Sai", 40, "Needs cooking.");
+            Resource("raw_ember_eel", "Raw ember eel", "Eel", 90, "Lives in the hot springs below Emberfall. Needs cooking.");
 
             Items.Add(new ItemDef
             {
                 Id = "arrow_shafts", Name = "Arrow shafts", Icon = "/", Type = ItemType.Material, Stackable = true, Value = 1,
-                Description = "Will become arrows once fletching gets feathers and arrowheads."
+                Description = "Combine with ingots in Fletching to make arrows."
             });
 
             Items.Add(new ItemDef
             {
                 Id = "small_net", Name = "Small fishing net", Icon = "Net", Type = ItemType.Tool, Value = 5,
-                Tool = ToolType.FishingGear, ToolTier = 1, Description = "Catches shrimp in shallow water."
+                Tool = ToolType.FishingGear, ToolTier = 1, Description = "Catches minnows in shallow water."
             });
             Items.Add(new ItemDef
             {
-                Id = "fly_rod", Name = "Fly fishing rod", Icon = "Rod", Type = ItemType.Tool, Tier = 2, Value = 40,
+                Id = "fishing_rod", Name = "Ash fishing rod", Icon = "Rod", Type = ItemType.Tool, Tier = 2, Value = 40,
                 Tool = ToolType.FishingGear, ToolTier = 2,
-                HasSkillRequirement = true, RequiredSkill = SkillId.Fishing, RequiredSkillLevel = 20,
-                Description = "Reaches trout and salmon."
+                HasSkillRequirement = true, RequiredSkill = SkillId.Fishing, RequiredSkillLevel = 18,
+                Description = "Reaches perch and pike."
             });
             Items.Add(new ItemDef
             {
-                Id = "steel_harpoon", Name = "Steel harpoon", Icon = "Hrp", Type = ItemType.Tool, Tier = 3, Value = 120,
+                Id = "cindersteel_harpoon", Name = "Cindersteel harpoon", Icon = "Hrp", Type = ItemType.Tool, Tier = 3, Value = 120,
                 Tool = ToolType.FishingGear, ToolTier = 3,
                 HasSkillRequirement = true, RequiredSkill = SkillId.Fishing, RequiredSkillLevel = 35,
-                Description = "Heavy enough for lobster and swordfish."
+                Description = "Heavy enough for glowfin and sailfish."
             });
             Items.Add(new ItemDef
             {
-                Id = "mithril_harpoon", Name = "Mithril harpoon", Icon = "Hrp", Type = ItemType.Tool, Tier = 4, Value = 400,
+                Id = "moonsilver_harpoon", Name = "Moonsilver harpoon", Icon = "Hrp", Type = ItemType.Tool, Tier = 4, Value = 400,
                 Tool = ToolType.FishingGear, ToolTier = 4,
-                HasSkillRequirement = true, RequiredSkill = SkillId.Fishing, RequiredSkillLevel = 70,
-                Description = "Light and strong enough to land sharks."
+                HasSkillRequirement = true, RequiredSkill = SkillId.Fishing, RequiredSkillLevel = 65,
+                Description = "Light and strong enough to spear ember eels."
             });
         }
 
         void AddMining()
         {
-            Activity("mine_copper", "Mine copper", SkillId.Mining, 1, 3.0, 17.5, null, Amounts("copper_ore", 1), ToolType.Pickaxe, 1);
-            Activity("mine_tin", "Mine tin", SkillId.Mining, 1, 3.0, 17.5, null, Amounts("tin_ore", 1), ToolType.Pickaxe, 1);
-            Activity("mine_iron", "Mine iron", SkillId.Mining, 10, 3.6, 35, null, Amounts("iron_ore", 1), ToolType.Pickaxe, 1);
-            Activity("mine_coal", "Mine coal", SkillId.Mining, 20, 4.2, 50, null, Amounts("coal", 1), ToolType.Pickaxe, 2);
-            Activity("mine_mithril", "Mine mithril", SkillId.Mining, 30, 5.0, 80, null, Amounts("mithril_ore", 1), ToolType.Pickaxe, 3);
-            Activity("mine_gold", "Mine gold", SkillId.Mining, 25, 5.0, 65, null, Amounts("gold_ore", 1), ToolType.Pickaxe, 2);
-            Activity("mine_adamantite", "Mine adamantite", SkillId.Mining, 55, 6.0, 95, null, Amounts("adamantite_ore", 1), ToolType.Pickaxe, 4);
-            Activity("mine_runite", "Mine runite", SkillId.Mining, 75, 7.5, 125, null, Amounts("runite_ore", 1), ToolType.Pickaxe, 5);
+            Activity("mine_copper", "Mine copper", SkillId.Mining, 1, 3.0, 15, null, Amounts("copper_ore", 1), ToolType.Pickaxe, 1);
+            Activity("mine_tin", "Mine tin", SkillId.Mining, 1, 3.0, 15, null, Amounts("tin_ore", 1), ToolType.Pickaxe, 1);
+            Activity("mine_iron", "Mine iron", SkillId.Mining, 12, 3.6, 32, null, Amounts("iron_ore", 1), ToolType.Pickaxe, 1);
+            Activity("mine_coal", "Mine coal", SkillId.Mining, 22, 4.2, 45, null, Amounts("coal", 1), ToolType.Pickaxe, 2);
+            Activity("mine_gold", "Mine gold", SkillId.Mining, 28, 5.0, 60, null, Amounts("gold_ore", 1), ToolType.Pickaxe, 2);
+            Activity("mine_moonsilver", "Mine moonsilver", SkillId.Mining, 35, 5.0, 75, null, Amounts("moonsilver_ore", 1), ToolType.Pickaxe, 3);
+            Activity("mine_starmetal", "Mine starmetal", SkillId.Mining, 55, 6.0, 100, null, Amounts("starmetal_ore", 1), ToolType.Pickaxe, 4);
+            Activity("mine_emberheart", "Mine emberheart", SkillId.Mining, 75, 7.5, 135, null, Amounts("emberheart_ore", 1), ToolType.Pickaxe, 5);
         }
 
         void AddWoodcutting()
         {
-            Activity("chop_tree", "Chop trees", SkillId.Woodcutting, 1, 3.0, 25, null, Amounts("logs", 1), ToolType.Hatchet, 1);
-            Activity("chop_oak", "Chop oaks", SkillId.Woodcutting, 15, 3.8, 37.5, null, Amounts("oak_logs", 1), ToolType.Hatchet, 1);
-            Activity("chop_willow", "Chop willows", SkillId.Woodcutting, 30, 4.4, 67.5, null, Amounts("willow_logs", 1), ToolType.Hatchet, 2);
-            Activity("chop_maple", "Chop maples", SkillId.Woodcutting, 45, 5.0, 100, null, Amounts("maple_logs", 1), ToolType.Hatchet, 3);
-            Activity("chop_yew", "Chop yews", SkillId.Woodcutting, 60, 6.0, 175, null, Amounts("yew_logs", 1), ToolType.Hatchet, 4);
-            Activity("chop_magic", "Chop magic trees", SkillId.Woodcutting, 75, 7.0, 250, null, Amounts("magic_logs", 1), ToolType.Hatchet, 5);
+            Activity("chop_birch", "Chop birches", SkillId.Woodcutting, 1, 3.0, 22, null, Amounts("birch_logs", 1), ToolType.Hatchet, 1);
+            Activity("chop_ash", "Chop ash trees", SkillId.Woodcutting, 12, 3.8, 36, null, Amounts("ash_logs", 1), ToolType.Hatchet, 1);
+            Activity("chop_cedar", "Chop cedars", SkillId.Woodcutting, 28, 4.4, 62, null, Amounts("cedar_logs", 1), ToolType.Hatchet, 2);
+            Activity("chop_ironwood", "Chop ironwoods", SkillId.Woodcutting, 44, 5.0, 95, null, Amounts("ironwood_logs", 1), ToolType.Hatchet, 3);
+            Activity("chop_duskwood", "Chop duskwoods", SkillId.Woodcutting, 60, 6.0, 160, null, Amounts("duskwood_logs", 1), ToolType.Hatchet, 4);
+            Activity("chop_glimmerwood", "Chop glimmerwoods", SkillId.Woodcutting, 78, 7.0, 240, null, Amounts("glimmerwood_logs", 1), ToolType.Hatchet, 5);
         }
 
         void AddFishing()
         {
-            Activity("fish_shrimp", "Net shrimp", SkillId.Fishing, 1, 3.0, 10, null, Amounts("raw_shrimp", 1), ToolType.FishingGear, 1);
-            Activity("fish_trout", "Fly-fish trout", SkillId.Fishing, 20, 3.6, 50, null, Amounts("raw_trout", 1), ToolType.FishingGear, 2);
-            Activity("fish_salmon", "Fly-fish salmon", SkillId.Fishing, 30, 4.0, 70, null, Amounts("raw_salmon", 1), ToolType.FishingGear, 2);
-            Activity("fish_lobster", "Harpoon lobster", SkillId.Fishing, 40, 4.8, 90, null, Amounts("raw_lobster", 1), ToolType.FishingGear, 3);
-            Activity("fish_swordfish", "Harpoon swordfish", SkillId.Fishing, 50, 5.4, 100, null, Amounts("raw_swordfish", 1), ToolType.FishingGear, 3);
-            Activity("fish_shark", "Harpoon sharks", SkillId.Fishing, 76, 6.0, 110, null, Amounts("raw_shark", 1), ToolType.FishingGear, 4);
+            Activity("fish_minnow", "Net minnows", SkillId.Fishing, 1, 3.0, 10, null, Amounts("raw_minnow", 1), ToolType.FishingGear, 1);
+            Activity("fish_perch", "Fish for perch", SkillId.Fishing, 18, 3.6, 45, null, Amounts("raw_perch", 1), ToolType.FishingGear, 2);
+            Activity("fish_pike", "Fish for pike", SkillId.Fishing, 30, 4.0, 65, null, Amounts("raw_pike", 1), ToolType.FishingGear, 2);
+            Activity("fish_glowfin", "Harpoon glowfin", SkillId.Fishing, 42, 4.8, 85, null, Amounts("raw_glowfin", 1), ToolType.FishingGear, 3);
+            Activity("fish_sailfish", "Harpoon sailfish", SkillId.Fishing, 55, 5.4, 105, null, Amounts("raw_sailfish", 1), ToolType.FishingGear, 3);
+            Activity("fish_ember_eel", "Spear ember eels", SkillId.Fishing, 72, 6.0, 120, null, Amounts("raw_ember_eel", 1), ToolType.FishingGear, 4);
         }
 
         void AddCooking()
         {
-            AddFood("shrimp", "Shrimp", "Shr", 1, 30, 3, 5);
-            AddFood("trout", "Trout", "Tro", 15, 70, 7, 15);
-            AddFood("salmon", "Salmon", "Sal", 25, 90, 9, 25);
-            AddFood("lobster", "Lobster", "Lob", 40, 120, 12, 50);
-            AddFood("swordfish", "Swordfish", "Swd", 45, 140, 14, 90);
-            AddFood("shark", "Shark", "Shk", 80, 210, 20, 180);
+            AddFood("minnow", "Minnows", "Min", 1, 28, 3, 5);
+            AddFood("perch", "Perch", "Per", 12, 65, 7, 15);
+            AddFood("pike", "Pike", "Pik", 24, 85, 9, 25);
+            AddFood("glowfin", "Glowfin", "Glw", 38, 115, 12, 50);
+            AddFood("sailfish", "Sailfish", "Sai", 50, 140, 14, 90);
+            AddFood("ember_eel", "Ember eel", "Eel", 72, 200, 20, 180);
         }
 
         void AddFood(string key, string name, string icon, int level, double xp, int heals, int value)
@@ -215,28 +215,28 @@ namespace Emberfall.Core
 
         void AddSmithing()
         {
-            Resource("bronze_bar", "Bronze bar", "Bar", 8, "Copper and tin, smelted together.", ItemType.Material, 1);
-            Resource("iron_bar", "Iron bar", "Bar", 20, "A bar of iron.", ItemType.Material, 2);
-            Resource("steel_bar", "Steel bar", "Bar", 50, "Iron hardened with coal.", ItemType.Material, 3);
-            Resource("mithril_bar", "Mithril bar", "Bar", 120, "Light and strong.", ItemType.Material, 4);
-            Resource("gold_bar", "Gold bar", "Bar", 100, "Soft, gleaming gold for jewellery.", ItemType.Material, 3);
-            Resource("adamant_bar", "Adamant bar", "Bar", 300, "Adamantite smelted with plenty of coal.", ItemType.Material, 5);
-            Resource("rune_bar", "Rune bar", "Bar", 800, "Runite smelted with a great deal of coal.", ItemType.Material, 6);
+            Resource("bronze_ingot", "Bronze ingot", "Ing", 8, "Copper and tin, smelted together.", ItemType.Material, 1);
+            Resource("iron_ingot", "Iron ingot", "Ing", 20, "An ingot of iron.", ItemType.Material, 2);
+            Resource("cindersteel_ingot", "Cindersteel ingot", "Ing", 50, "Iron folded in a coal fire until it glows ember-red.", ItemType.Material, 3);
+            Resource("moonsilver_ingot", "Moonsilver ingot", "Ing", 120, "Light, bright and very hard to tarnish.", ItemType.Material, 4);
+            Resource("gold_ingot", "Gold ingot", "Ing", 100, "Soft, gleaming gold for jewellery.", ItemType.Material, 3);
+            Resource("starmetal_ingot", "Starmetal ingot", "Ing", 300, "Starmetal smelted with plenty of coal.", ItemType.Material, 5);
+            Resource("emberheart_ingot", "Emberheart ingot", "Ing", 800, "Warm to the touch, forever.", ItemType.Material, 6);
 
-            Activity("smelt_bronze", "Smelt bronze bar", SkillId.Smithing, 1, 2.4, 6.2, Amounts("copper_ore", 1, "tin_ore", 1), Amounts("bronze_bar", 1));
-            Activity("smelt_iron", "Smelt iron bar", SkillId.Smithing, 15, 2.4, 12.5, Amounts("iron_ore", 1), Amounts("iron_bar", 1));
-            Activity("smelt_steel", "Smelt steel bar", SkillId.Smithing, 30, 2.4, 17.5, Amounts("iron_ore", 1, "coal", 2), Amounts("steel_bar", 1));
-            Activity("smelt_mithril", "Smelt mithril bar", SkillId.Smithing, 50, 2.4, 30, Amounts("mithril_ore", 1, "coal", 4), Amounts("mithril_bar", 1));
-            Activity("smelt_gold", "Smelt gold bar", SkillId.Smithing, 25, 2.4, 22.5, Amounts("gold_ore", 1), Amounts("gold_bar", 1));
-            Activity("smelt_adamant", "Smelt adamant bar", SkillId.Smithing, 70, 2.4, 37.5, Amounts("adamantite_ore", 1, "coal", 6), Amounts("adamant_bar", 1));
-            Activity("smelt_rune", "Smelt rune bar", SkillId.Smithing, 85, 2.4, 50, Amounts("runite_ore", 1, "coal", 8), Amounts("rune_bar", 1));
+            Activity("smelt_bronze", "Smelt bronze ingot", SkillId.Smithing, 1, 2.4, 6, Amounts("copper_ore", 1, "tin_ore", 1), Amounts("bronze_ingot", 1));
+            Activity("smelt_iron", "Smelt iron ingot", SkillId.Smithing, 14, 2.4, 12, Amounts("iron_ore", 1), Amounts("iron_ingot", 1));
+            Activity("smelt_cindersteel", "Smelt cindersteel ingot", SkillId.Smithing, 30, 2.4, 18, Amounts("iron_ore", 1, "coal", 2), Amounts("cindersteel_ingot", 1));
+            Activity("smelt_gold", "Smelt gold ingot", SkillId.Smithing, 28, 2.4, 22, Amounts("gold_ore", 1), Amounts("gold_ingot", 1));
+            Activity("smelt_moonsilver", "Smelt moonsilver ingot", SkillId.Smithing, 48, 2.4, 30, Amounts("moonsilver_ore", 1, "coal", 3), Amounts("moonsilver_ingot", 1));
+            Activity("smelt_starmetal", "Smelt starmetal ingot", SkillId.Smithing, 66, 2.4, 40, Amounts("starmetal_ore", 1, "coal", 5), Amounts("starmetal_ingot", 1));
+            Activity("smelt_emberheart", "Smelt emberheart ingot", SkillId.Smithing, 82, 2.4, 52, Amounts("emberheart_ore", 1, "coal", 7), Amounts("emberheart_ingot", 1));
 
             foreach (var m in Metals) AddMetalGear(m);
 
-            Activity("smith_steel_harpoon", "Forge steel harpoon", SkillId.Smithing, 35, 3.0, 2 * 37.5,
-                Amounts("steel_bar", 2), Amounts("steel_harpoon", 1));
-            Activity("smith_mithril_harpoon", "Forge mithril harpoon", SkillId.Smithing, 60, 3.0, 2 * 50,
-                Amounts("mithril_bar", 2), Amounts("mithril_harpoon", 1));
+            Activity("smith_cindersteel_harpoon", "Forge cindersteel harpoon", SkillId.Smithing, 34, 3.0, 2 * 36,
+                Amounts("cindersteel_ingot", 2), Amounts("cindersteel_harpoon", 1));
+            Activity("smith_moonsilver_harpoon", "Forge moonsilver harpoon", SkillId.Smithing, 58, 3.0, 2 * 50,
+                Amounts("moonsilver_ingot", 2), Amounts("moonsilver_harpoon", 1));
         }
 
         void AddMetalGear(Metal m)
@@ -247,10 +247,10 @@ namespace Emberfall.Core
             AddForged(m, "boots", "boots", "Bt", EquipSlot.Feet, 1, 2, 0, 1 * m.Tier, ToolType.None);
             AddForged(m, "gauntlets", "gauntlets", "Gl", EquipSlot.Hands, 1, 3, 0, 1 * m.Tier, ToolType.None);
             AddForged(m, "sword", "sword", "Sw", EquipSlot.MainHand, 2, 4, 6 * m.Tier, 0, ToolType.None);
-            AddForged(m, "full_helm", "full helm", "Hm", EquipSlot.Head, 2, 6, 0, 2 * m.Tier, ToolType.None);
-            AddForged(m, "kiteshield", "kiteshield", "Sh", EquipSlot.OffHand, 3, 8, 0, 3 * m.Tier, ToolType.None);
-            AddForged(m, "platelegs", "platelegs", "Lg", EquipSlot.Legs, 3, 10, 0, 4 * m.Tier, ToolType.None);
-            AddForged(m, "platebody", "platebody", "Pb", EquipSlot.Body, 5, 12, 0, 5 * m.Tier, ToolType.None);
+            AddForged(m, "helm", "helm", "Hm", EquipSlot.Head, 2, 6, 0, 2 * m.Tier, ToolType.None);
+            AddForged(m, "shield", "shield", "Sh", EquipSlot.OffHand, 3, 8, 0, 3 * m.Tier, ToolType.None);
+            AddForged(m, "greaves", "greaves", "Gv", EquipSlot.Legs, 3, 10, 0, 4 * m.Tier, ToolType.None);
+            AddForged(m, "breastplate", "breastplate", "Bp", EquipSlot.Body, 5, 12, 0, 5 * m.Tier, ToolType.None);
         }
 
         void AddForged(Metal m, string key, string name, string icon, EquipSlot slot, int bars, int levelOffset,
@@ -285,7 +285,7 @@ namespace Emberfall.Core
             }
 
             // Higher tiers carry small ability bonuses, D&D magic-item style.
-            if (m.Tier >= 3 && (key == "platebody" || key == "sword"))
+            if (m.Tier >= 3 && (key == "breastplate" || key == "sword"))
             {
                 def.AbilityBonus = new int[AbilityInfo.Count];
                 def.AbilityBonus[(int)(key == "sword" ? Ability.Strength : Ability.Constitution)] = m.Tier - 2;
@@ -294,22 +294,22 @@ namespace Emberfall.Core
             Items.Add(def);
             Activity("smith_" + def.Id, "Forge " + def.Name.ToLowerInvariant(), SkillId.Smithing,
                 m.SmithLevel + levelOffset, 3.0, bars * m.XpPerBar,
-                Amounts(m.Key + "_bar", bars), Amounts(def.Id, 1));
+                Amounts(m.Key + "_ingot", bars), Amounts(def.Id, 1));
         }
 
         void AddFletching()
         {
-            Activity("fletch_shafts", "Carve arrow shafts", SkillId.Fletching, 1, 2.4, 5, Amounts("logs", 1), Amounts("arrow_shafts", 15));
+            Activity("fletch_shafts", "Carve arrow shafts", SkillId.Fletching, 1, 2.4, 5, Amounts("birch_logs", 1), Amounts("arrow_shafts", 15));
 
-            AddBow("shortbow", "Shortbow", "Bow", "logs", 5, 10, 1, 6, 0);
-            AddBow("oak_shortbow", "Oak shortbow", "Bow", "oak_logs", 20, 33, 2, 12, 1);
-            AddBow("willow_shortbow", "Willow shortbow", "Bow", "willow_logs", 35, 66, 3, 18, 2);
-            AddBow("maple_shortbow", "Maple shortbow", "Bow", "maple_logs", 50, 100, 4, 24, 2);
-            AddBow("yew_shortbow", "Yew shortbow", "Bow", "yew_logs", 65, 135, 5, 30, 3);
-            AddBow("magic_shortbow", "Magic shortbow", "Bow", "magic_logs", 80, 166, 6, 38, 4);
+            AddBow("birch_shortbow", "Birch shortbow", "Bow", "birch_logs", 5, 10, 1, 6, 0);
+            AddBow("ash_shortbow", "Ash shortbow", "Bow", "ash_logs", 18, 32, 2, 12, 1);
+            AddBow("cedar_shortbow", "Cedar shortbow", "Bow", "cedar_logs", 33, 62, 3, 18, 2);
+            AddBow("ironwood_shortbow", "Ironwood shortbow", "Bow", "ironwood_logs", 48, 95, 4, 24, 2);
+            AddBow("duskwood_shortbow", "Duskwood shortbow", "Bow", "duskwood_logs", 64, 130, 5, 30, 3);
+            AddBow("glimmerwood_shortbow", "Glimmerwood shortbow", "Bow", "glimmerwood_logs", 82, 170, 6, 38, 4);
 
-            Activity("fletch_fly_rod", "Carve fly fishing rod", SkillId.Fletching, 20, 3.0, 30,
-                Amounts("oak_logs", 2), Amounts("fly_rod", 1));
+            Activity("fletch_fishing_rod", "Carve ash fishing rod", SkillId.Fletching, 18, 3.0, 30,
+                Amounts("ash_logs", 2), Amounts("fishing_rod", 1));
 
             foreach (var m in Metals) AddArrows(m);
         }
@@ -326,7 +326,7 @@ namespace Emberfall.Core
             });
             int level = m.Tier == 1 ? 7 : m.SmithLevel + 7;
             Activity("fletch_" + id, "Fletch " + m.Name.ToLowerInvariant() + " arrows", SkillId.Fletching, level, 3.0, 20 * m.Tier,
-                Amounts("arrow_shafts", 15, m.Key + "_bar", 1), Amounts(id, 15));
+                Amounts("arrow_shafts", 15, m.Key + "_ingot", 1), Amounts(id, 15));
         }
 
         // ------------------------------------------------------------------ crafting: gems and jewellery
@@ -348,15 +348,15 @@ namespace Emberfall.Core
 
         static Gem[] Gems => new[]
         {
-            new Gem { Key = "sapphire", Name = "Sapphire", Tier = 3, CutLevel = 1, CutXp = 50, Value = 60, Weight = 50,
+            new Gem { Key = "lapis", Name = "Lapis", Tier = 3, CutLevel = 1, CutXp = 48, Value = 60, Weight = 50,
                       RingAbility = Ability.Wisdom, RingBonus = 1, AmuletAbilityA = Ability.Intelligence, AmuletAbilityB = Ability.Wisdom },
-            new Gem { Key = "emerald", Name = "Emerald", Tier = 4, CutLevel = 20, CutXp = 67.5, Value = 120, Weight = 30,
+            new Gem { Key = "jade", Name = "Jade", Tier = 4, CutLevel = 20, CutXp = 66, Value = 120, Weight = 30,
                       RingAbility = Ability.Perception, RingBonus = 1, AmuletAbilityA = Ability.Dexterity, AmuletAbilityB = Ability.Agility },
-            new Gem { Key = "ruby", Name = "Ruby", Tier = 5, CutLevel = 35, CutXp = 85, Value = 250, Weight = 15,
+            new Gem { Key = "garnet", Name = "Garnet", Tier = 5, CutLevel = 35, CutXp = 84, Value = 250, Weight = 15,
                       RingAbility = Ability.Strength, RingBonus = 1, AmuletAbilityA = Ability.Strength, AmuletAbilityB = Ability.Endurance },
-            new Gem { Key = "diamond", Name = "Diamond", Tier = 6, CutLevel = 50, CutXp = 107.5, Value = 600, Weight = 5,
+            new Gem { Key = "opal", Name = "Opal", Tier = 6, CutLevel = 50, CutXp = 105, Value = 600, Weight = 5,
                       RingAbility = Ability.Luck, RingBonus = 2, AmuletAbilityA = Ability.Constitution, AmuletAbilityB = Ability.Luck },
-            new Gem { Key = "dragonstone", Name = "Dragonstone", Tier = 7, CutLevel = 65, CutXp = 137.5, Value = 1500, Weight = 2,
+            new Gem { Key = "sunstone", Name = "Sunstone", Tier = 7, CutLevel = 65, CutXp = 135, Value = 1500, Weight = 2,
                       RingAbility = Ability.Strength, RingBonus = 2, AmuletAbilityA = Ability.Agility, AmuletAbilityB = Ability.Perception },
         };
 
@@ -371,9 +371,9 @@ namespace Emberfall.Core
         void AddCrafting()
         {
             // Plain gold jewellery.
-            AddJewellery("gold_ring", "Gold ring", "Rg", EquipSlot.Ring, 2, 5, 15, "gold_bar", null, 1,
+            AddJewellery("gold_ring", "Gold ring", "Rg", EquipSlot.Ring, 2, 5, 15, "gold_ingot", null, 1,
                 Ability.Charisma, 1, Ability.Charisma, 0, 0);
-            AddJewellery("gold_amulet", "Gold amulet", "Am", EquipSlot.Neck, 2, 8, 25, "gold_bar", null, 1,
+            AddJewellery("gold_amulet", "Gold amulet", "Am", EquipSlot.Neck, 2, 8, 25, "gold_ingot", null, 1,
                 Ability.Constitution, 1, Ability.Constitution, 0, 1);
 
             foreach (var g in Gems)
@@ -386,9 +386,9 @@ namespace Emberfall.Core
 
                 int wear = 10 * (g.Tier - 2);
                 AddJewellery(g.Key + "_ring", g.Name + " ring", "Rg", EquipSlot.Ring, g.Tier, g.CutLevel + 5, g.CutXp + 15,
-                    "gold_bar", g.Key, wear, g.RingAbility, g.RingBonus, g.RingAbility, 0, 0);
+                    "gold_ingot", g.Key, wear, g.RingAbility, g.RingBonus, g.RingAbility, 0, 0);
                 AddJewellery(g.Key + "_amulet", g.Name + " amulet", "Am", EquipSlot.Neck, g.Tier, g.CutLevel + 10, g.CutXp + 30,
-                    "gold_bar", g.Key, wear, g.AmuletAbilityA, 1, g.AmuletAbilityB, 1, g.Tier - 2);
+                    "gold_ingot", g.Key, wear, g.AmuletAbilityA, 1, g.AmuletAbilityB, 1, g.Tier - 2);
             }
         }
 
@@ -410,6 +410,51 @@ namespace Emberfall.Core
         }
 
         // ------------------------------------------------------------------ rare finds and skillcapes
+
+        /// <summary>
+        /// Item ids from saves made before Emberfall got its own names (v1-v3). Loaders translate them.
+        /// </summary>
+        public static Dictionary<string, string> LegacyItemIds() => new Dictionary<string, string>
+        {
+            { "mithril_ore", "moonsilver_ore" }, { "adamantite_ore", "starmetal_ore" }, { "runite_ore", "emberheart_ore" },
+            { "logs", "birch_logs" }, { "oak_logs", "ash_logs" }, { "willow_logs", "cedar_logs" },
+            { "maple_logs", "ironwood_logs" }, { "yew_logs", "duskwood_logs" }, { "magic_logs", "glimmerwood_logs" },
+            { "raw_shrimp", "raw_minnow" }, { "raw_trout", "raw_perch" }, { "raw_salmon", "raw_pike" },
+            { "raw_lobster", "raw_glowfin" }, { "raw_swordfish", "raw_sailfish" }, { "raw_shark", "raw_ember_eel" },
+            { "cooked_shrimp", "cooked_minnow" }, { "cooked_trout", "cooked_perch" }, { "cooked_salmon", "cooked_pike" },
+            { "cooked_lobster", "cooked_glowfin" }, { "cooked_swordfish", "cooked_sailfish" }, { "cooked_shark", "cooked_ember_eel" },
+            { "fly_rod", "fishing_rod" }, { "steel_harpoon", "cindersteel_harpoon" }, { "mithril_harpoon", "moonsilver_harpoon" },
+            { "shortbow", "birch_shortbow" }, { "oak_shortbow", "ash_shortbow" }, { "willow_shortbow", "cedar_shortbow" },
+            { "maple_shortbow", "ironwood_shortbow" }, { "yew_shortbow", "duskwood_shortbow" }, { "magic_shortbow", "glimmerwood_shortbow" },
+            { "uncut_sapphire", "uncut_lapis" }, { "uncut_emerald", "uncut_jade" }, { "uncut_ruby", "uncut_garnet" },
+            { "uncut_diamond", "uncut_opal" }, { "uncut_dragonstone", "uncut_sunstone" },
+            { "sapphire", "lapis" }, { "emerald", "jade" }, { "ruby", "garnet" }, { "diamond", "opal" }, { "dragonstone", "sunstone" },
+        };
+
+        /// <summary>Maps an old id to its current one, including metal, ingot and gear renames.</summary>
+        public static string MigrateItemId(string id)
+        {
+            if (string.IsNullOrEmpty(id)) return id;
+            var legacy = LegacyItemIds();
+            string mapped;
+            if (legacy.TryGetValue(id, out mapped)) return mapped;
+            foreach (var g in new[] { "sapphire", "emerald", "ruby", "diamond", "dragonstone" })
+            {
+                if (id.StartsWith(g + "_") && legacy.TryGetValue(g, out mapped)) return mapped + id.Substring(g.Length);
+            }
+            var oldMetals = new[] { "steel", "mithril", "adamant", "rune" };
+            var newMetals = new[] { "cindersteel", "moonsilver", "starmetal", "emberheart" };
+            string result = id;
+            for (int i = 0; i < oldMetals.Length; i++)
+            {
+                if (!result.StartsWith(oldMetals[i] + "_")) continue;
+                result = newMetals[i] + result.Substring(oldMetals[i].Length);
+                break;
+            }
+            if (result.EndsWith("_bar")) result = result.Substring(0, result.Length - 4) + "_ingot";
+            return result.Replace("_full_helm", "_helm").Replace("_kiteshield", "_shield")
+                         .Replace("_platelegs", "_greaves").Replace("_platebody", "_breastplate");
+        }
 
         /// <summary>The trinket a gathering skill can rarely turn up (chance rises with Perception).</summary>
         public string RareFind(SkillId skill)
@@ -454,11 +499,11 @@ namespace Emberfall.Core
                 var ability = SkillInfo.GoverningAbility(skill);
                 var def = new ItemDef
                 {
-                    Id = SkillcapeId(skill), Name = SkillInfo.Name(skill) + " cape", Icon = "Cp", Type = ItemType.Armour,
+                    Id = SkillcapeId(skill), Name = SkillInfo.Name(skill) + " mastery cloak", Icon = "Cp", Type = ItemType.Armour,
                     Tier = 7, Value = 9900, Slot = EquipSlot.Cape, Defense = 6,
                     HasSkillRequirement = true, RequiredSkill = skill, RequiredSkillLevel = XpTable.MaxLevel,
                     AbilityBonus = new int[AbilityInfo.Count],
-                    Description = "Proof of mastering " + SkillInfo.Name(skill) + ". +2 " + AbilityInfo.ShortName(ability) + "."
+                    Description = "Woven for those who reach 99 " + SkillInfo.Name(skill) + ". +2 " + AbilityInfo.ShortName(ability) + "."
                 };
                 def.AbilityBonus[(int)ability] = 2;
                 Items.Add(def);

@@ -146,7 +146,7 @@ namespace Emberfall.UI
             silhouette.AddToClassList("equip-silhouette");
             _equipmentGrid.Add(silhouette);
 
-            // RuneScape 3-style worn equipment layout.
+            // Paper-doll worn equipment layout.
             var layout = new[]
             {
                 new[] { EquipSlot.None, EquipSlot.Head, EquipSlot.None },

@@ -43,25 +43,25 @@ namespace Emberfall.Core
                     return new ContainerTierDef
                     {
                         Tier = 1, Capacity = Capacity(1), GoldCost = 250, SmithingLevel = 5, WoodcuttingLevel = 5,
-                        Materials = new[] { new ItemAmount("logs", 10), new ItemAmount("bronze_bar", 3) }
+                        Materials = new[] { new ItemAmount("birch_logs", 10), new ItemAmount("bronze_ingot", 3) }
                     };
                 case 2:
                     return new ContainerTierDef
                     {
                         Tier = 2, Capacity = Capacity(2), GoldCost = 1500, SmithingLevel = 20, WoodcuttingLevel = 20,
-                        Materials = new[] { new ItemAmount("oak_logs", 15), new ItemAmount("iron_bar", 5) }
+                        Materials = new[] { new ItemAmount("ash_logs", 15), new ItemAmount("iron_ingot", 5) }
                     };
                 case 3:
                     return new ContainerTierDef
                     {
                         Tier = 3, Capacity = Capacity(3), GoldCost = 6000, SmithingLevel = 35, WoodcuttingLevel = 35,
-                        Materials = new[] { new ItemAmount("willow_logs", 20), new ItemAmount("steel_bar", 5) }
+                        Materials = new[] { new ItemAmount("cedar_logs", 20), new ItemAmount("cindersteel_ingot", 5) }
                     };
                 case 4:
                     return new ContainerTierDef
                     {
                         Tier = 4, Capacity = Capacity(4), GoldCost = 20000, SmithingLevel = 55, WoodcuttingLevel = 40,
-                        Materials = new[] { new ItemAmount("willow_logs", 30), new ItemAmount("mithril_bar", 5) }
+                        Materials = new[] { new ItemAmount("ironwood_logs", 25), new ItemAmount("moonsilver_ingot", 5) }
                     };
                 default:
                     return null;
@@ -78,9 +78,9 @@ namespace Emberfall.Core
         {
             switch (skill)
             {
-                case SkillId.Mining: return "Ore box";
-                case SkillId.Woodcutting: return "Log basket";
-                case SkillId.Fishing: return "Fish barrel";
+                case SkillId.Mining: return "Ore cart";
+                case SkillId.Woodcutting: return "Timber rack";
+                case SkillId.Fishing: return "Fish creel";
                 default: return "Container";
             }
         }
@@ -91,15 +91,15 @@ namespace Emberfall.Core
             {
                 case 1: return "Bronze-bound";
                 case 2: return "Iron-bound";
-                case 3: return "Steel-bound";
-                case 4: return "Mithril-bound";
+                case 3: return "Cindersteel-bound";
+                case 4: return "Moonsilver-bound";
                 default: return "";
             }
         }
     }
 
     /// <summary>
-    /// A storage container for one gathering skill (like RuneScape's ore box). While you gather
+    /// A storage container for one gathering skill (an ore cart, timber rack or fish creel). While you gather
     /// that skill, output goes here first so your backpack lasts longer. Production can use its contents.
     /// </summary>
     public sealed class GatherContainer
@@ -178,7 +178,11 @@ namespace Emberfall.Core
             Tier = Math.Max(0, Math.Min(ContainerInfo.MaxTier, save.tier));
             if (save.items == null) return;
             foreach (var s in save.items)
-                if (!s.IsEmpty && db.Contains(s.itemId)) Add(s.itemId, s.count);
+                {
+                if (s.IsEmpty) continue;
+                var def = db.Get(GameContent.MigrateItemId(s.itemId));
+                if (def != null) Add(def.Id, s.count);
+            }
         }
     }
 

@@ -344,7 +344,7 @@ namespace Emberfall.Core
             if (def != null) Say(def.Name + ": " + def.Description);
         }
 
-        // ------------------------------------------------------------------ skillcapes
+        // ------------------------------------------------------------------ mastery cloaks (skillcapes)
 
         public bool OwnsItem(string itemId)
         {
@@ -356,13 +356,13 @@ namespace Emberfall.Core
         public bool CanClaimSkillcape(SkillId skill) =>
             Skills.Level(skill) >= XpTable.MaxLevel && !OwnsItem(GameContent.SkillcapeId(skill));
 
-        /// <summary>RuneScape tradition: reaching 99 in a skill earns its cape.</summary>
+        /// <summary>Reaching 99 in a skill earns its mastery cloak.</summary>
         public bool ClaimSkillcape(SkillId skill)
         {
             if (!CanClaimSkillcape(skill)) return false;
             var id = GameContent.SkillcapeId(skill);
             if (Backpack.Add(id, 1) == 0) Bank.Add(id, 1);
-            Say("You claim the " + SkillInfo.Name(skill) + " cape. Congratulations!");
+            Say("You claim the " + SkillInfo.Name(skill) + " mastery cloak. Congratulations!");
             Touch();
             return true;
         }

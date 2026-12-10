@@ -317,7 +317,8 @@ namespace Emberfall.UI
             _tab = tab;
             foreach (var kv in _panels) kv.Value.EnableInClassList("hidden", kv.Key != tab);
             foreach (var kv in _tabButtons) kv.Value.EnableInClassList("nav-tab--active", kv.Key == tab);
-            _backpackTitle.text = tab == Tab.Bank ? "Backpack (click: deposit)" : "Backpack";
+            _backpackTitle.text = "Backpack";
+            _backpackTitle.tooltip = tab == Tab.Bank ? "Click an item to deposit it." : "Click an item to wear it. Right-click for more.";
         }
 
         void SelectSkill(SkillId skill)

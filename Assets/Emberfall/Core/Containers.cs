@@ -147,7 +147,11 @@ namespace Emberfall.Core
             if (slots == null) return;
             int n = Math.Min(slots.Length, _slots.Length);
             for (int i = 0; i < n; i++)
-                if (!slots[i].IsEmpty && _db.Contains(slots[i].itemId)) _slots[i] = slots[i];
+            {
+                if (slots[i].IsEmpty) continue;
+                var def = _db.Get(GameContent.MigrateItemId(slots[i].itemId));
+                if (def != null) _slots[i] = new ItemStack(def.Id, slots[i].count);
+            }
         }
     }
 
@@ -231,8 +235,14 @@ namespace Emberfall.Core
             _slots.Clear();
             if (slots == null) return;
             foreach (var s in slots)
-                if (!s.IsEmpty && _db.Contains(s.itemId) && IndexOf(s.itemId) < 0 && _slots.Count < Capacity)
-                    _slots.Add(s);
+            {
+                if (s.IsEmpty) continue;
+                var def = _db.Get(GameContent.MigrateItemId(s.itemId));
+                if (def == null) continue;
+                int existing = IndexOf(def.Id);
+                if (existing >= 0) _slots[existing] = new ItemStack(def.Id, _slots[existing].count + s.count);
+                else if (_slots.Count < Capacity) _slots.Add(new ItemStack(def.Id, s.count));
+            }
         }
     }
 
@@ -289,7 +299,7 @@ namespace Emberfall.Core
             for (int i = 1; i < n; i++)
             {
                 if (items[i].IsEmpty) continue;
-                var def = _db.Get(items[i].itemId);
+                var def = _db.Get(GameContent.MigrateItemId(items[i].itemId));
                 if (def != null && (int)def.Slot == i) _items[i] = new ItemStack(def.Id, def.Stackable ? Math.Max(1, items[i].count) : 1);
             }
         }
@@ -302,7 +312,7 @@ namespace Emberfall.Core
             int n = Math.Min(items.Length, _items.Length);
             for (int i = 1; i < n; i++)
             {
-                var def = _db.Get(items[i]);
+                var def = _db.Get(GameContent.MigrateItemId(items[i]));
                 if (def != null && (int)def.Slot == i) _items[i] = new ItemStack(def.Id, 1);
             }
         }
@@ -356,7 +366,7 @@ namespace Emberfall.Core
             int n = Math.Min(tools.Length, _tools.Length);
             for (int i = 1; i < n; i++)
             {
-                var def = _db.Get(tools[i]);
+                var def = _db.Get(GameContent.MigrateItemId(tools[i]));
                 if (def != null && (int)def.Tool == i) _tools[i] = def.Id;
             }
         }

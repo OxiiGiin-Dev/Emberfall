@@ -74,7 +74,7 @@
                         <ui:VisualElement class="skill-speed-row">
                             <ui:Label name="skillSpeedLabel" class="muted skill-summary" />
                             <ui:Toggle name="showAllToggle" label="Show all" class="bank-link" />
-                            <ui:Button name="claimCapeButton" text="Claim skillcape" class="btn btn-primary btn-small" />
+                            <ui:Button name="claimCapeButton" text="Claim mastery cloak" class="btn btn-primary btn-small" />
                         </ui:VisualElement>
                         <ui:ProgressBar name="skillXpBar" class="xp-bar skill-xp-bar" />
                         <ui:ScrollView name="activityList" class="activity-list" />
@@ -97,7 +97,7 @@
 
                 <ui:ScrollView name="storagePanel" class="panel">
                     <ui:Label text="Storage" class="panel-title" />
-                    <ui:Label text="Gathering containers hold that skill's resources while you gather, so your backpack fills much slower. Production can use what's inside. Craft them with logs and metal bars (Smithing and Woodcutting levels), or buy them with gold. Deposit backpack in the Bank also empties them." class="mode-label" />
+                    <ui:Label text="Gathering containers hold that skill's resources while you gather, so your backpack fills much slower. Production can use what's inside. Craft them with logs and metal ingots (Smithing and Woodcutting levels), or buy them with gold. Deposit backpack in the Bank also empties them." class="mode-label" />
                     <ui:VisualElement name="storageList" class="card-list" />
                 </ui:ScrollView>
 
