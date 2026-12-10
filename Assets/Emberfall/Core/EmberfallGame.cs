@@ -14,7 +14,8 @@ namespace Emberfall.Core
         public readonly GameContent Content;
         public readonly CharacterSheet Character = new CharacterSheet();
         public readonly SkillSet Skills = new SkillSet();
-        public readonly TalentSet Talents = new TalentSet();
+        /// <summary>Path of Exile-style passive tree, bought with skill points. Resets on prestige.</summary>
+        public readonly PassiveTree Tree;
         public readonly Backpack Backpack;
         public readonly Bank Bank;
         public readonly Equipment Equipment;
@@ -49,6 +50,7 @@ namespace Emberfall.Core
         public EmberfallGame(GameContent content, int seed = 0)
         {
             Content = content;
+            Tree = new PassiveTree(content.Tree);
             Backpack = new Backpack(content.Items);
             Bank = new Bank(content.Items);
             Equipment = new Equipment(content.Items);
@@ -69,6 +71,9 @@ namespace Emberfall.Core
         {
             Character.ResetToCreation();
             PrestigeLevel = 0;
+            _quests.Clear();
+            _kills.Clear();
+            _manualOnly.Clear();
             ResetRun();
             Say("Welcome to Emberfall. Spend your " + CharacterSheet.CreationPointBudget + " ability points, then pick a skill to train.");
         }
@@ -79,7 +84,8 @@ namespace Emberfall.Core
             StopActivity(null);
             StopCombat(null);
             Skills.Reset();
-            Talents.Reset(PrestigeStartingPoints);
+            Tree.Reset(PrestigeStartingPoints);
+            ResetActiveSkills();
             Backpack.Clear();
             Bank.Clear();
             Equipment.Clear();
@@ -227,7 +233,7 @@ namespace Emberfall.Core
 
         public int ContainerCapacity(GatherContainer c)
         {
-            return (int)Math.Floor(c.BaseCapacity * (1 + Talents.Value(TalentId.Packrat)));
+            return (int)Math.Floor(c.BaseCapacity * (1 + Passive(PassiveStat.ContainerCapacity)));
         }
 
         bool HasRoomFor(ActivityDef a)
@@ -331,7 +337,31 @@ namespace Emberfall.Core
         public void Tick(double deltaSeconds)
         {
             if (deltaSeconds <= 0) return;
-            TickPlayer(deltaSeconds);
+            if (!InCombat)
+            {
+                if (CurrentActivity != null && HasSkillingSkill)
+                {
+                    // Small steps so skilling buffs (Artisan's Focus, Bountiful Harvest) last the right time offline too.
+                    double left = deltaSeconds;
+                    while (left > 0 && CurrentActivity != null)
+                    {
+                        double step = Math.Min(left, 2.0);
+                        TickActiveSkills(step);
+                        UseSkillingSkills();
+                        TickPlayer(step);
+                        left -= step;
+                    }
+                }
+                else
+                {
+                    TickActiveSkills(deltaSeconds);
+                    TickPlayer(deltaSeconds);
+                }
+            }
+            else
+            {
+                TickPlayer(deltaSeconds);
+            }
             TickCombat(deltaSeconds);
             TickWorkers(deltaSeconds);
         }
@@ -375,7 +405,7 @@ namespace Emberfall.Core
             XpGained?.Invoke(a.Skill, xp);
             if (skillLevels > 0)
             {
-                Talents.AddPoints(skillLevels);
+                Tree.AddPoints(skillLevels);
                 Say("Level up! " + SkillInfo.Name(a.Skill) + " is now level " + Skills.Level(a.Skill)
                     + ". +" + skillLevels + " skill point" + (skillLevels > 1 ? "s" : "") + ".");
                 if (Skills.Level(a.Skill) >= XpTable.MaxLevel)
@@ -533,7 +563,7 @@ namespace Emberfall.Core
             save.savedUtcTicks = utcNow.Ticks;
             Character.WriteTo(save);
             Skills.WriteTo(save);
-            Talents.WriteTo(save);
+            Tree.WriteTo(save);
             save.backpack = Backpack.ToArray();
             save.bank = Bank.ToList();
             save.worn = Equipment.ToArray();
@@ -544,6 +574,8 @@ namespace Emberfall.Core
             save.gold = Gold;
             save.prestigeLevel = PrestigeLevel;
             WriteCombat(save);
+            WriteActiveSkills(save);
+            WriteQuests(save);
             save.containers = new List<ContainerSave>();
             foreach (var c in Containers) save.containers.Add(c.ToSave());
             save.workers = new List<WorkerSave>();
@@ -556,7 +588,7 @@ namespace Emberfall.Core
             LoadNotice = null;
             bool newAbilities = Character.ReadFrom(save);
             Skills.ReadFrom(save);
-            Talents.ReadFrom(save);
+            Tree.ReadFrom(save);
             Backpack.Load(save.backpack);
             Bank.Load(save.bank);
             if (save.version >= 3) Equipment.Load(save.worn);
@@ -571,10 +603,23 @@ namespace Emberfall.Core
             foreach (var c in Containers) c.Load(FindContainerSave(save, c.Skill), Content.Items);
             foreach (var w in Workers) w.Load(FindWorkerSave(save, w.Skill));
 
+            ReadQuests(save);
+            ReadActiveSkills(save);
             ReadCombat(save);
 
+            // Saves from before the passive tree: refund every skill point spent on the old upgrades.
+            if (save.version < 5 && save.talentRanks != null)
+            {
+                int refunded = 0;
+                foreach (var rank in save.talentRanks) refunded += Math.Max(0, Math.Min(5, rank)) * (Math.Max(0, Math.Min(5, rank)) + 1) / 2;
+                Tree.AddPoints(refunded);
+                LoadNotice = "Skill points now buy nodes on the new passive tree (Skill tree tab). "
+                             + (refunded > 0 ? refunded + " points from your old upgrades were refunded. " : "")
+                             + "You have " + Tree.Points + " points to spend.";
+            }
+
             // Saves from before skill points existed: award one point per level already earned.
-            if (save.version < 2) Talents.AddPoints(Skills.TotalLevel - SkillInfo.Count);
+            if (save.version < 2) Tree.AddPoints(Skills.TotalLevel - SkillInfo.Count);
 
             bool beltEmpty = true;
             foreach (var type in Toolbelt.Types) if (Toolbelt.Get(type) != null) beltEmpty = false;

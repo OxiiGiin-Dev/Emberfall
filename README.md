@@ -5,7 +5,8 @@ A complete Unity rebuild of Emberfall: an idle RPG that combines a D&D-style cha
 - **Character:** ten ability scores (STR, DEX, AGI, CON, END, INT, WIS, PER, CHA, LCK). You create the character with D&D-style point-buy: every score starts at 8, you get 45 points, and the maximum is 15. Each character level adds an ability point, up to 30. Every +1 modifier gives one combat stat and one idle/skilling stat.
 - **Skills:** Melee, Archery, Magic, Defense, Mining, Woodcutting, Fishing, Smithing, Fletching, Cooking and Crafting, levels 1 to 99 on a classic idle-MMO XP curve, with content up to about level 90. Train them idly. Higher levels and better tools unlock better resources and recipes. The Skills tab shows items/hour, XP/hour, the next unlock and time to the next level.
 - **Backpack and equipment:** a fixed 28-slot backpack with sorting and RS stack colours. There's a worn-equipment paper doll with 12 slots (including Cape, Ammo and Pocket), two-handed weapons, and a toolbelt so tools don't use backpack slots. Right-click any item for options (wear, toolbelt, deposit, sell, examine, drop), or click or drag it between the backpack, bank, equipment and toolbelt.
-- **Skill points and prestige:** every skill level-up gives 1 skill point. Spend points on 8 permanent upgrades (5 ranks each; a rank costs its rank number in points). Prestige at total skill level 100 (+25 each time) to reset the run for permanent bonuses.
+- **Passive skill tree and prestige:** every skill level-up gives 1 skill point. Spend them on a Path of Exile-style passive tree of about 100 nodes: eight branches (Warrior, Ranger, Mage, Rogue, Artisan, Gatherer, Merchant, Guardian) with small nodes, notables, build-changing keystones and nine activatable skills. Prestige at total skill level 100 (+25 each time) to reset the run for permanent bonuses.
+- **Quests and bosses:** 14 quests across four areas, with kill, delivery and level objectives. They unlock four bosses with unique drops, and give permanent skill points that survive prestige.
 - **Gold and storage:** sell items from the bank for gold (Charisma raises prices). Craft or buy an ore cart, a timber rack or a fish creel. Each holds that skill's resources while you gather, and can be upgraded from 50 to 350 capacity.
 - **Workers:** hire an NPC miner, woodcutter or fisher who gathers into your bank at about a third of your speed, for an hourly gold wage. Give them better tools to unlock better resources.
 - **Idle:** the game autosaves every 30 seconds and simulates up to 8 hours of offline progress when you return. That includes workers and their wages.
@@ -59,26 +60,77 @@ Pick a monster on the **Combat** tab and fight it automatically. Each kill drops
 - **Styles:** your main-hand weapon decides your style. Swords and tools use **Melee** (STR), bows use **Archery** (DEX) and need arrows in the ammo slot (about 1 in 4 is recovered), and staffs use **Magic** (INT). Every fight also trains **Defense**. Weapons need the matching combat level, and armour needs Defense, by tier: 1, 10, 20, 35, 50, 65.
 - **Attacks:** d20 + proficiency (2 + level/10) + ability modifier + weapon tier, against the monster's Armor Class. A natural 1 always misses. A natural 20 always crits, and each Perception modifier widens the crit range (19-20, 18-20...). Damage is the weapon's dice + ability modifier + level/10 + gear power.
 - **Magic:** spells cost mana (INT and Magic level raise the pool, WIS speeds regeneration). The **Ember Bolt** cantrip is free and is cast whenever you lack mana. Attack spells roll to hit, Arcane Darts never miss, and big spells (Thunderburst, Firestorm, Starfall) give the monster a saving throw against your spell DC for half damage. Staffs are crafted from logs and gems.
-- **Defense:** your AC is 10 + DEX (max +3) + armour + Defense level/10. Monsters roll d20 + their to-hit against it. Agility gives a chance to dodge, and Constitution reduces damage.
+- **Defense:** your AC is 10 + DEX (capped by armour) + armour + Defense level/10. Monsters roll d20 + their to-hit against it. Agility gives a chance to dodge, and Constitution reduces damage.
 - **Weakness triangle:** each monster takes +25% damage from one style and -25% from another, shown on its card.
 - **Survival:** you regenerate HP slowly and recover 10% after each kill. Auto-eat (off/30/50/70%) eats food from your backpack. If you lose, you just retreat; nothing is lost.
-- **Areas:** Ashfield Outskirts (levels 2-9), Cinderwood (15-28), Duskmire (38-55), Emberdeep Vents (68-95, ending with the Cinder Wyrm).
+- **Areas:** Ashfield Outskirts (levels 2-9), Cinderwood (15-28), Duskmire (38-55), Emberdeep Vents (68-80), each with a boss.
+- **Armour types (D&D style):**
+  - Robes (light, sewn from linen and gems) keep your full DEX bonus to AC and add spell power.
+  - Leathers (medium, stitched from monster hides) cap DEX to AC at +2 and add archery power.
+  - Metal armour (heavy) gives the most AC, but no DEX bonus, and each piece is -1 to spell attacks and spell DC.
+  - Robes need Magic, leathers need Archery and metal needs Defense, at the usual tier levels.
+  - Pull flax with Woodcutting and spin it into linen with Crafting.
+- **Monster abilities:** poison (CON save), stuns and hexes (DEX or WIS save), breath weapons (save for half), regeneration (trolls stop healing when hit by magic, D&D style), enrage below a share of HP, life drain and multiattack. Saving throws are d20 + ability modifier + Defense proficiency.
 - Combat XP: 4 per damage to the style skill and 1.33 to Defense. Character XP and skill points apply as usual.
 
-## Skill points (upgrades)
+## Passive skill tree
 
-| Upgrade | Per rank (max 5) |
+The **Skill tree** tab is a Path of Exile-style passive web. Drag to pan, scroll to zoom, and hover a node to see what it does and the path to it. Click a node to allocate it: if it isn't connected yet, the cheapest path to it is allocated too. Right-click refunds a node (it costs gold, and only works if the rest of your tree stays connected). **Reset tree** refunds everything for gold.
+
+- **Costs:** small nodes cost 1 point, notables 3, active skills 4 and keystones 6.
+- **Branches:**
+  - Warrior (STR, melee)
+  - Ranger (DEX/AGI, archery)
+  - Mage (INT/WIS, spells and mana)
+  - Rogue (PER/LCK, crits, drops and gold)
+  - Artisan (production speed, saved materials, XP)
+  - Gatherer (gathering speed, double yield, rare finds, container space)
+  - Merchant (CHA, sell prices, workers, offline time)
+  - Guardian (CON/END, AC, damage reduction, saving throws)
+- **Bridges:** bridge nodes link neighbouring branches for hybrid builds.
+- **Keystones:**
+
+| Keystone | Effect |
 |---|---|
-| Swift Hands | +4% gathering speed |
-| Artisan | +4% production speed |
-| Scholar | +5% skill XP |
-| Prospector | +2% chance of double gathering yield |
-| Conservation | +4% chance production uses no materials |
-| Packrat | +20% storage container capacity |
-| Foreman | +10% worker speed |
-| Merchant | +5% sell prices, -5% worker wages |
+| Vampiric Strikes | Heal 8% of damage dealt; no natural HP regeneration |
+| Graceful Plate | Armour never limits DEX to AC; heavy armour doesn't hinder spells; -15% mana |
+| Arcane Overflow | Double maximum mana; HP regeneration halved |
+| Glass Cannon | +40% damage; -25% maximum HP |
+| Master Artisan | +25% chance to save materials; -15% production speed |
+| Patient Gatherer | +25% double yield; -20% gathering speed |
+| Iron Purse | Workers cost no wages but work 35% slower |
+| Unwavering Stance | Immune to stuns; you can no longer dodge |
 
-**Prestige** resets skills, upgrades, items, bank, gold, containers and workers, but keeps your character (name, abilities, character level). Each prestige permanently adds +10% skill XP, +5% sell prices and 3 starting skill points.
+**Active skills** fire automatically when useful. You can turn each one's Auto toggle off, or use it by hand from the Combat tab.
+
+| Skill | Effect |
+|---|---|
+| Power Strike | Next melee attack gets +5 to hit and double damage dice |
+| Volley | Three extra arrows, each with an attack roll |
+| Shadowstep | +30% dodge for 8s |
+| Mana Shield | Damage drains mana before HP for 12s |
+| Hunter's Mark | +20% damage to the target for 15s |
+| War Cry | +2 to hit for you and -2 to hit for the monster, for 12s |
+| Second Wind | Heal 35% HP, used below 40% HP |
+| Artisan's Focus | +50% production speed for 30s |
+| Bountiful Harvest | Double gathering yield for 30s |
+
+The old upgrade ranks were refunded into skill points when saves updated to version 5.
+
+**Prestige** resets skills, the tree, items, bank, gold, containers and workers. It keeps your character (name, abilities, character level) and completed quests. Each prestige permanently adds +10% skill XP, +5% sell prices and 3 starting skill points, and quest skill-point rewards are added back every run.
+
+## Quests and bosses
+
+Accept quests on the **Quests** tab. Kills count from when you accept a quest, and delivered items are taken from your backpack or bank when you hand it in.
+
+The quest chains unlock four bosses:
+
+| Boss | Area | Abilities | Unique drops |
+|---|---|---|---|
+| Grimtooth, Goblin Chief (Lv 14) | Ashfield Outskirts | Multiattack, enrage | Grimtooth's cleaver |
+| The Thornmother (Lv 34) | Cinderwood | Regeneration (stopped by magic), poison | Thornweave longbow, Bramble cloak |
+| Old Mother Gloam (Lv 58) | Duskmire | Hex, life drain, bog gas | Gloamwood staff, Hag-eye amulet |
+| The Cinder Wyrm (Lv 95) | Emberdeep Vents | Fire breath, enrage | Wyrmfang, Wyrmheart amulet, wyrm scales |
 
 ## Storage containers
 
@@ -130,11 +182,11 @@ Assets/Emberfall/
   Tests/Editor EditMode tests for Core (Window > General > Test Runner)
 ```
 
-All content (items, recipes, levels, XP) is in `Core/GameContent.cs`. The save file is `emberfall_save.json` in `Application.persistentDataPath`. To wipe it, use **Start new game** on the Character tab.
+Content lives in `Core/GameContent.cs` (items, recipes, spells, monsters) and `Core/GameContent.Adventure.cs` (armour sets, monster abilities, bosses, quests). The passive tree is laid out in `Core/PassiveTree.cs`. The save file is `emberfall_save.json` in `Application.persistentDataPath`. To wipe it, use **Start new game** on the Character tab.
 
 ## Roadmap
 
-- Combat (attack/defense ratings, HP and food are already in place), monsters and drops
-- Crafting (leather, jewelry for the neck and ring slots), more metals (adamant, rune)
+- More quests, area unlocks and repeatable boss contracts
+- Races and classes (each with its own start on the passive tree)
 - Real item icons, and moving content to ScriptableObjects
 - Shops and gold (Charisma price discounts)

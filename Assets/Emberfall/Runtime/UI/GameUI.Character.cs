@@ -94,7 +94,7 @@ namespace Emberfall.UI
             {
                 int i = (int)ability;
                 int pending = c.PendingPoints(ability);
-                int gear = _game.EquipmentBonus(ability);
+                int gear = _game.EquipmentBonus(ability) + _game.PassiveInt((PassiveStat)i);
                 int total = c.DisplayScore(ability) + gear;
                 _statScore[i].text = c.DisplayScore(ability) + (pending > 0 ? " (+" + pending + ")" : "");
                 _statGear[i].text = gear != 0 ? AbilityInfo.FormatModifier(gear) : "";
@@ -110,6 +110,9 @@ namespace Emberfall.UI
             Combat("Combat level").text = g.CombatLevel + "  (" + CombatStyles.Name(g.Style) + ")";
             Combat("Hit points").text = g.MaxHitpoints.ToString();
             Combat("Armor Class").text = g.ArmorClass.ToString();
+            Combat("Armour").text = ArmourLine();
+            Combat("Saving throws").text = "STR " + Signed(g.SaveBonus(Ability.Strength)) + ", DEX " + Signed(g.SaveBonus(Ability.Dexterity))
+                                           + ", CON " + Signed(g.SaveBonus(Ability.Constitution)) + ", WIS " + Signed(g.SaveBonus(Ability.Wisdom));
             Combat("Melee attack").text = AttackLine(CombatStyle.Melee);
             Combat("Archery attack").text = AttackLine(CombatStyle.Ranged);
             Combat("Spell attack").text = AttackLine(CombatStyle.Magic) + ", DC " + g.SpellSaveDC;
@@ -134,6 +137,21 @@ namespace Emberfall.UI
             Idle("Worker wages").text = Percent(g.WageMultiplier - 1);
             Idle("Worker speed").text = Percent(g.WorkerSpeedMultiplier - 1);
             Idle("Total skill level").text = g.Skills.TotalLevel.ToString();
+        }
+
+        static string Signed(int v) => (v >= 0 ? "+" : "") + v;
+
+        string ArmourLine()
+        {
+            switch (_game.HeaviestArmour)
+            {
+                case ArmourWeight.Heavy:
+                    int pieces = _game.HeavyArmourPieces;
+                    return pieces > 0 ? "Heavy: no DEX to AC, -" + pieces + " spells" : "Heavy (Graceful Plate)";
+                case ArmourWeight.Medium: return "Medium: DEX to AC max +2";
+                case ArmourWeight.Light: return "Light: full DEX to AC";
+                default: return "None";
+            }
         }
 
         string AttackLine(CombatStyle style)

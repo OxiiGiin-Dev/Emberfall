@@ -22,7 +22,8 @@
                 <ui:Button name="tabCharacter" text="Character" class="nav-tab" />
                 <ui:Button name="tabSkills" text="Skills" class="nav-tab" />
                 <ui:Button name="tabCombat" text="Combat" class="nav-tab" />
-                <ui:Button name="tabTalents" text="Skill points" class="nav-tab" />
+                <ui:Button name="tabQuests" text="Quests" class="nav-tab" />
+                <ui:Button name="tabTalents" text="Skill tree" class="nav-tab" />
                 <ui:Button name="tabStorage" text="Storage" class="nav-tab" />
                 <ui:Button name="tabWorkers" text="Workers" class="nav-tab" />
                 <ui:Button name="tabBank" text="Bank" class="nav-tab" />
@@ -45,7 +46,7 @@
                             <ui:VisualElement class="stat-header">
                                 <ui:Label text="Ability" class="stat-name" />
                                 <ui:Label text="Score" class="stat-score" />
-                                <ui:Label text="Gear" class="stat-gear" />
+                                <ui:Label text="Bonus" class="stat-gear" />
                                 <ui:Label text="Mod" class="stat-mod" />
                                 <ui:Label text="Each +1 modifier gives" class="stat-effects" />
                             </ui:VisualElement>
@@ -110,6 +111,9 @@
                             <ui:Button name="eat50" text="50%" class="btn btn-small" />
                             <ui:Button name="eat70" text="70%" class="btn btn-small" />
                         </ui:VisualElement>
+                        <ui:Label name="combatStatus" class="combat-status" />
+                        <ui:Label text="Active skills (unlock them on the skill tree)" class="section-title" />
+                        <ui:VisualElement name="activeSkillRow" class="job-row active-skill-row" />
                         <ui:Label text="Spells (wield a staff to cast)" class="section-title" />
                         <ui:VisualElement name="spellRow" class="job-row" />
                         <ui:Label text="Battle log" class="section-title" />
@@ -117,19 +121,55 @@
                     </ui:ScrollView>
                 </ui:VisualElement>
 
-                <ui:ScrollView name="talentsPanel" class="panel">
+                <ui:VisualElement name="questsPanel" class="panel quests-panel">
+                    <ui:VisualElement class="quest-column">
+                        <ui:Label name="questPointsLabel" class="points-label" />
+                        <ui:ScrollView name="questList" mode="Vertical" horizontal-scroller-visibility="Hidden" class="quest-list" />
+                    </ui:VisualElement>
+                    <ui:ScrollView name="questDetail" mode="Vertical" horizontal-scroller-visibility="Hidden" class="quest-detail">
+                        <ui:Label name="questTitle" class="panel-title" />
+                        <ui:Label name="questMeta" class="mode-label" />
+                        <ui:Label name="questDescription" class="quest-text" />
+                        <ui:Label text="Objectives" class="section-title" />
+                        <ui:Label name="questObjectives" class="quest-text" />
+                        <ui:Label text="Rewards" class="section-title" />
+                        <ui:Label name="questRewards" class="quest-text" />
+                        <ui:VisualElement class="button-row">
+                            <ui:Button name="questAcceptButton" text="Accept quest" class="btn btn-primary" />
+                            <ui:Button name="questHandInButton" text="Hand in" class="btn btn-primary" />
+                        </ui:VisualElement>
+                    </ui:ScrollView>
+                </ui:VisualElement>
+
+                <ui:VisualElement name="talentsPanel" class="panel tree-panel">
                     <ui:VisualElement class="panel-header">
-                        <ui:Label text="Skill points" class="panel-title" />
+                        <ui:Label text="Skill tree" class="panel-title" />
                         <ui:Label name="talentPointsLabel" class="points-label" />
+                        <ui:VisualElement class="spacer" />
+                        <ui:Button name="treeZoomOut" text="-" class="btn btn-small" />
+                        <ui:Button name="treeZoomIn" text="+" class="btn btn-small" />
+                        <ui:Button name="treeCenterButton" text="Centre" class="btn btn-small" />
+                        <ui:Button name="treeResetButton" text="Reset tree" class="btn btn-small btn-danger" />
                     </ui:VisualElement>
-                    <ui:Label text="You earn 1 skill point every time any skill levels up. Upgrades are permanent until you prestige. Each rank costs its rank number in points (1, 2, 3, 4, 5)." class="mode-label" />
-                    <ui:VisualElement name="talentList" class="card-list" />
-                    <ui:Label text="Prestige" class="section-title" />
-                    <ui:Label name="prestigeInfo" class="mode-label" />
-                    <ui:VisualElement class="button-row">
-                        <ui:Button name="prestigeButton" text="Prestige" class="btn btn-primary" />
+                    <ui:VisualElement class="tree-body">
+                        <ui:VisualElement name="treeViewport" class="tree-viewport" />
+                        <ui:ScrollView name="treeSide" mode="Vertical" horizontal-scroller-visibility="Hidden" class="tree-side">
+                            <ui:Label name="treeNodeTitle" class="card-title" />
+                            <ui:Label name="treeNodeBody" class="quest-text" />
+                            <ui:VisualElement class="button-row">
+                                <ui:Button name="treeAllocateButton" text="Allocate" class="btn btn-primary" />
+                                <ui:Button name="treeRefundButton" text="Refund" class="btn" />
+                            </ui:VisualElement>
+                            <ui:Label text="Your passives" class="section-title" />
+                            <ui:Label name="treeTotals" class="quest-text" />
+                            <ui:Label text="Prestige" class="section-title" />
+                            <ui:Label name="prestigeInfo" class="quest-text" />
+                            <ui:VisualElement class="button-row">
+                                <ui:Button name="prestigeButton" text="Prestige" class="btn btn-primary" />
+                            </ui:VisualElement>
+                        </ui:ScrollView>
                     </ui:VisualElement>
-                </ui:ScrollView>
+                </ui:VisualElement>
 
                 <ui:ScrollView name="storagePanel" class="panel">
                     <ui:Label text="Storage" class="panel-title" />

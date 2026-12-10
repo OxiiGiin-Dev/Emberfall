@@ -1006,3 +1006,206 @@ Label {
     border-radius: 4px;
     min-height: 120px;
 }
+
+/* ---------- combat: status and active skills ---------- */
+
+.combat-status {
+    color: #e6c27a;
+    font-size: 12px;
+    white-space: normal;
+    margin-top: 4px;
+    min-height: 16px;
+}
+
+.active-skill-row {
+    flex-wrap: wrap;
+}
+
+.active-skill {
+    flex-direction: row;
+    align-items: center;
+    padding: 2px 4px;
+    margin: 0 6px 4px 0;
+    background-color: var(--panel-light);
+    border-width: 1px;
+    border-color: var(--border);
+    border-radius: 4px;
+}
+
+.active-skill--live {
+    border-color: var(--ember);
+}
+
+.active-skill .unity-toggle {
+    margin: 0 0 0 4px;
+}
+
+.boss-card {
+    border-color: #8a3a2a;
+    background-color: #2e1c17;
+}
+
+.boss-tag {
+    color: #ff7a52;
+    -unity-font-style: bold;
+    font-size: 12px;
+}
+
+/* ---------- quests ---------- */
+
+.quests-panel {
+    flex-direction: row;
+    overflow: hidden;
+    min-height: 0;
+    flex-basis: 0;
+}
+
+.quest-column {
+    width: 280px;
+    flex-shrink: 0;
+    margin-right: 12px;
+    min-height: 0;
+}
+
+.quest-list {
+    flex-grow: 1;
+    flex-basis: 0;
+}
+
+.quest-detail {
+    flex-grow: 1;
+    flex-shrink: 1;
+    flex-basis: 0;
+}
+
+.quest-text {
+    white-space: normal;
+    font-size: 13px;
+    color: var(--text);
+}
+
+.quest-row {
+    padding: 6px 8px;
+    margin-bottom: 4px;
+    background-color: var(--panel-light);
+    border-width: 1px;
+    border-color: var(--border);
+    border-radius: 4px;
+}
+
+.quest-row:hover {
+    border-color: var(--ember-dark);
+}
+
+.quest-row--selected {
+    border-color: var(--ember);
+}
+
+.quest-row--locked {
+    opacity: 0.5;
+}
+
+.quest-row--done .card-line {
+    color: #7fbf6a;
+}
+
+.quest-row--ready .card-line {
+    color: var(--ember);
+    -unity-font-style: bold;
+}
+
+/* ---------- passive tree ---------- */
+
+.tree-panel {
+    overflow: hidden;
+    min-height: 0;
+    flex-basis: 0;
+}
+
+.tree-panel .btn-small {
+    margin-left: 4px;
+}
+
+.tree-body {
+    flex-direction: row;
+    flex-grow: 1;
+    flex-basis: 0;
+    min-height: 0;
+}
+
+.tree-viewport {
+    flex-grow: 1;
+    flex-shrink: 1;
+    flex-basis: 0;
+    overflow: hidden;
+    background-color: #120d0a;
+    border-width: 1px;
+    border-color: var(--border);
+    border-radius: 4px;
+    margin-right: 10px;
+}
+
+.tree-side {
+    width: 290px;
+    flex-shrink: 0;
+}
+
+.tree-node {
+    border-width: 2px;
+    border-color: #5a4a3c;
+    background-color: #2a211b;
+    align-items: center;
+    justify-content: center;
+}
+
+.tree-node--notable {
+    border-width: 3px;
+    border-color: #7a6248;
+    background-color: #3a2c20;
+}
+
+.tree-node--keystone {
+    border-width: 4px;
+    border-color: #8a5a3a;
+    background-color: #3a1f18;
+}
+
+.tree-node--skill {
+    border-radius: 6px;
+    rotate: 45deg;
+    border-color: #4a6a8a;
+    background-color: #1c2836;
+}
+
+.tree-node--start {
+    border-width: 4px;
+    border-color: var(--ember);
+    background-color: #5a2e14;
+}
+
+.tree-node--reachable {
+    border-color: #e8cfa0;
+}
+
+.tree-node--path {
+    border-color: #8fd8ff;
+    background-color: #1f3442;
+}
+
+.tree-node--allocated {
+    border-color: #ffb347;
+    background-color: #c8691e;
+}
+
+.tree-node--allocated.tree-node--skill {
+    background-color: #2f6fb8;
+    border-color: #ffb347;
+}
+
+.tree-node--allocated.tree-node--keystone {
+    background-color: #b8381e;
+}
+
+.tree-node--hovered {
+    border-color: #ffffff;
+}

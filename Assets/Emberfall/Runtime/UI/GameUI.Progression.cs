@@ -6,16 +6,9 @@ using UnityEngine.UIElements;
 
 namespace Emberfall.UI
 {
-    /// <summary>Skill points / prestige, storage containers and hired workers tabs.</summary>
+    /// <summary>Prestige (on the skill tree tab), storage containers and hired workers tabs.</summary>
     public sealed partial class GameUI
     {
-        sealed class TalentView
-        {
-            public TalentId Id;
-            public Label Rank;
-            public Button Buy;
-        }
-
         sealed class ContainerView
         {
             public SkillId Skill;
@@ -42,10 +35,8 @@ namespace Emberfall.UI
             public readonly Dictionary<string, Button> Jobs = new Dictionary<string, Button>();
         }
 
-        readonly List<TalentView> _talentViews = new List<TalentView>();
         readonly List<ContainerView> _containerViews = new List<ContainerView>();
         readonly List<WorkerView> _workerViews = new List<WorkerView>();
-        Label _talentPointsLabel;
         Label _prestigeInfo;
         Button _prestigeButton;
         bool _confirmPrestige;
@@ -86,34 +77,17 @@ namespace Emberfall.UI
 
         void BuildProgressionPanels()
         {
-            BuildTalents();
+            BuildTree();
+            BuildPrestige();
             BuildStorage();
             BuildWorkers();
         }
 
-        void BuildTalents()
+        void BuildPrestige()
         {
-            _talentPointsLabel = _root.Q<Label>("talentPointsLabel");
             _prestigeInfo = _root.Q<Label>("prestigeInfo");
             _prestigeButton = _root.Q<Button>("prestigeButton");
             _prestigeButton.clicked += OnPrestigeClicked;
-
-            var list = _root.Q<VisualElement>("talentList");
-            foreach (var def in TalentInfo.All)
-            {
-                VisualElement info, buttons;
-                var card = MakeCard(out info, out buttons);
-                var view = new TalentView { Id = def.Id };
-                info.Add(MakeLabel("card-title", def.Name));
-                info.Add(MakeLabel("card-line", def.PerRankText + " per rank, up to rank " + def.MaxRank + "."));
-                view.Rank = MakeLabel("card-line");
-                info.Add(view.Rank);
-                var id = def.Id;
-                view.Buy = MakeButton("Buy", () => _game.BuyTalent(id), "btn-primary");
-                buttons.Add(view.Buy);
-                list.Add(card);
-                _talentViews.Add(view);
-            }
         }
 
         void BuildStorage()
@@ -231,23 +205,17 @@ namespace Emberfall.UI
 
         void RefreshProgression()
         {
-            RefreshTalents();
+            if (_tab == Tab.Tree)
+            {
+                RefreshTree();
+                RefreshPrestige();
+            }
             RefreshStorage();
             RefreshWorkers();
         }
 
-        void RefreshTalents()
+        void RefreshPrestige()
         {
-            _talentPointsLabel.text = _game.Talents.Points + " unspent";
-            foreach (var view in _talentViews)
-            {
-                var def = TalentInfo.Get(view.Id);
-                int rank = _game.Talents.Rank(view.Id);
-                view.Rank.text = "Rank " + rank + " / " + def.MaxRank + "  -  current bonus " + Pct(_game.Talents.Value(view.Id));
-                view.Buy.text = _game.Talents.IsMaxed(view.Id) ? "Maxed" : "Buy (" + _game.Talents.NextCost(view.Id) + " pt)";
-                view.Buy.SetEnabled(_game.Talents.CanBuy(view.Id));
-            }
-
             int p = _game.PrestigeLevel;
             var sb = new StringBuilder();
             sb.Append("Prestige level ").Append(p).Append(". ");
@@ -259,11 +227,11 @@ namespace Emberfall.UI
             }
             sb.Append("\nNext prestige needs a total skill level of ").Append(_game.PrestigeRequirement)
               .Append(" (you have ").Append(_game.Skills.TotalLevel).Append(").");
-            sb.Append("\nPrestiging resets your skills, skill-point upgrades, items, bank, gold, storage containers and workers. ")
+            sb.Append("\nPrestiging resets your skills, passive tree, items, bank, gold, storage containers and workers. ")
               .Append("Your character (name, abilities and character level) is kept. ")
               .Append("Each prestige permanently adds +").Append(Pct(EmberfallGame.PrestigeXpBonusPerLevel)).Append(" skill XP, +")
               .Append(Pct(EmberfallGame.PrestigeSellBonusPerLevel)).Append(" sell prices and ")
-              .Append(EmberfallGame.PrestigePointsPerLevel).Append(" starting skill points.");
+              .Append(EmberfallGame.PrestigePointsPerLevel).Append(" starting skill points. Quests and their skill points are kept.");
             _prestigeInfo.text = sb.ToString();
             if (!_confirmPrestige) _prestigeButton.text = "Prestige (to level " + (p + 1) + ")";
             _prestigeButton.SetEnabled(_game.CanPrestige);
@@ -311,7 +279,7 @@ namespace Emberfall.UI
                 {
                     var sb = new StringBuilder();
                     sb.Append(c.Owned ? "Upgrade to " : "Build: ").Append(ContainerInfo.TierName(next.Tier))
-                      .Append(", holds ").Append((int)Math.Floor(next.Capacity * (1 + _game.Talents.Value(TalentId.Packrat)))).Append(". ");
+                      .Append(", holds ").Append((int)Math.Floor(next.Capacity * (1 + _game.Passive(PassiveStat.ContainerCapacity)))).Append(". ");
                     sb.Append("Craft with ");
                     for (int i = 0; i < next.Materials.Length; i++)
                     {

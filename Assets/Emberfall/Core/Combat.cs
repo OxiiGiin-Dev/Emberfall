@@ -83,6 +83,73 @@ namespace Emberfall.Core
         }
     }
 
+    /// <summary>Special abilities monsters (and especially bosses) can have.</summary>
+    public enum MonsterAbilityKind
+    {
+        /// <summary>On a hit: CON save or take damage over time.</summary>
+        Poison,
+        /// <summary>Heals every second. Damage from <see cref="MonsterAbility.StopStyle"/> halts it for a while.</summary>
+        Regenerate,
+        /// <summary>Below a share of its HP: hits harder and faster.</summary>
+        Enrage,
+        /// <summary>Every few seconds: an area attack. DEX save for half.</summary>
+        Breath,
+        /// <summary>On a hit: save or lose time before your next attack.</summary>
+        Stun,
+        /// <summary>Heals itself for part of the damage it deals.</summary>
+        Drain,
+        /// <summary>Several attack rolls per turn.</summary>
+        Multiattack
+    }
+
+    public sealed class MonsterAbility
+    {
+        public MonsterAbilityKind Kind;
+        public string Name;
+        /// <summary>Saving throw DC (Poison, Breath, Stun).</summary>
+        public int DC;
+        /// <summary>Which of your abilities makes the save.</summary>
+        public Ability Save = Ability.Constitution;
+        public int DiceCount;
+        public int DiceSides;
+        /// <summary>Poison: duration. Breath: cooldown. Stun: seconds lost. Regenerate: how long it's halted.</summary>
+        public double Seconds;
+        /// <summary>Poison/Stun: chance per hit to trigger.</summary>
+        public double Chance = 1.0;
+        /// <summary>Regenerate: HP per second. Enrage: HP share it triggers at. Drain: share healed. Multiattack: attacks.</summary>
+        public double Value;
+        public CombatStyle StopStyle = CombatStyle.None;
+
+        public string Describe()
+        {
+            switch (Kind)
+            {
+                case MonsterAbilityKind.Poison:
+                    return Name + ": " + Pct(Chance) + " of hits poison you (" + Dice.Text(DiceCount, DiceSides) + " every 2s for "
+                           + Seconds + "s). " + AbilityInfo.ShortName(Save) + " save DC " + DC + " resists.";
+                case MonsterAbilityKind.Regenerate:
+                    return Name + ": heals " + Value + " HP a second"
+                           + (StopStyle != CombatStyle.None ? ". " + CombatStyles.Name(StopStyle) + " damage stops it for " + Seconds + "s." : ".");
+                case MonsterAbilityKind.Enrage:
+                    return Name + ": below " + Pct(Value) + " HP it hits 50% harder and 30% faster.";
+                case MonsterAbilityKind.Breath:
+                    return Name + ": every " + Seconds + "s, " + Dice.Text(DiceCount, DiceSides) + " damage. "
+                           + AbilityInfo.ShortName(Save) + " save DC " + DC + " for half.";
+                case MonsterAbilityKind.Stun:
+                    return Name + ": " + Pct(Chance) + " of hits stun you for " + Seconds + "s. "
+                           + AbilityInfo.ShortName(Save) + " save DC " + DC + " resists.";
+                case MonsterAbilityKind.Drain:
+                    return Name + ": heals for " + Pct(Value) + " of the damage it deals.";
+                case MonsterAbilityKind.Multiattack:
+                    return Name + ": attacks " + (int)Value + " times each turn.";
+                default:
+                    return Name;
+            }
+        }
+
+        static string Pct(double v) => Math.Round(v * 100) + "%";
+    }
+
     public sealed class MonsterDef
     {
         public string Id;
@@ -106,6 +173,19 @@ namespace Emberfall.Core
         public int GoldMax;
         public List<DropDef> Drops = new List<DropDef>();
         public string Description = "";
+
+        public List<MonsterAbility> Abilities = new List<MonsterAbility>();
+        /// <summary>Bosses are locked until a quest opens them, and take longer to return.</summary>
+        public bool IsBoss;
+        /// <summary>Quest that must be complete before you can fight this monster (bosses).</summary>
+        public string UnlockedByQuest;
+        public double RespawnSeconds = 1.5;
+
+        public MonsterAbility FindAbility(MonsterAbilityKind kind)
+        {
+            foreach (var a in Abilities) if (a.Kind == kind) return a;
+            return null;
+        }
     }
 
     /// <summary>

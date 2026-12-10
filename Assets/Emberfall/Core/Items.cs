@@ -51,6 +51,18 @@ namespace Emberfall.Core
         }
     }
 
+    /// <summary>
+    /// D&amp;D armour categories. Light (robes) keeps your full DEX bonus to AC; medium (leathers) caps it at +2;
+    /// heavy (metal) gives none, and each heavy piece costs -1 to spell attacks and save DC.
+    /// </summary>
+    public enum ArmourWeight
+    {
+        None = 0,
+        Light = 1,
+        Medium = 2,
+        Heavy = 3
+    }
+
     public enum ToolType
     {
         None,
@@ -110,6 +122,9 @@ namespace Emberfall.Core
         public int DiceSides;
         /// <summary>Seconds between attacks with this weapon (before Agility).</summary>
         public double AttackSeconds = 2.4;
+
+        /// <summary>Armour category (robes, leathers or metal). None for weapons and jewellery.</summary>
+        public ArmourWeight Weight = ArmourWeight.None;
 
         public int RequiredCharacterLevel = 1;
         public bool HasSkillRequirement;

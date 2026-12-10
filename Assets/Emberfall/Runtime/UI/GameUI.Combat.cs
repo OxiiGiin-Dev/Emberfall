@@ -15,8 +15,22 @@ namespace Emberfall.UI
             public MonsterDef Def;
             public VisualElement Root;
             public Label Kills;
+            public Label Lock;
             public Button Fight;
         }
+
+        sealed class ActiveSkillView
+        {
+            public string Id;
+            public VisualElement Root;
+            public Button Use;
+            public Toggle Auto;
+        }
+
+        readonly List<ActiveSkillView> _activeSkillViews = new List<ActiveSkillView>();
+        VisualElement _activeSkillRow;
+        Label _combatStatus;
+        string _activeSkillKey;
 
         readonly List<MonsterView> _monsterViews = new List<MonsterView>();
         readonly Dictionary<string, Button> _spellButtons = new Dictionary<string, Button>();
@@ -49,6 +63,8 @@ namespace Emberfall.UI
             _monsterSwingBar = _root.Q<ProgressBar>("monsterSwingBar");
             foreach (var bar in new[] { _playerHpBar, _manaBar, _playerSwingBar, _monsterHpBar, _monsterSwingBar }) InitBar(bar);
             _combatFeed = _root.Q<VisualElement>("combatFeed");
+            _combatStatus = _root.Q<Label>("combatStatus");
+            _activeSkillRow = _root.Q<VisualElement>("activeSkillRow");
 
             _retreatButton = _root.Q<Button>("retreatButton");
             _retreatButton.clicked += () => _game.StopCombat("You retreat from the fight.");
@@ -79,6 +95,11 @@ namespace Emberfall.UI
                     VisualElement info, buttons;
                     var card = MakeCard(out info, out buttons);
                     var view = new MonsterView { Def = m, Root = card };
+                    if (m.IsBoss)
+                    {
+                        card.AddToClassList("boss-card");
+                        info.Add(MakeLabel("boss-tag", "BOSS"));
+                    }
                     info.Add(MakeLabel("card-title", m.Name + "   Lv " + m.Level));
                     info.Add(MakeLabel("card-line", "HP " + m.Hitpoints + "  ·  AC " + m.ArmorClass + "  ·  hits +" + m.ToHit
                                                      + " for " + Dice.Text(m.DiceCount, m.DiceSides, m.DamageBonus)));
@@ -87,6 +108,14 @@ namespace Emberfall.UI
                     if (m.Resistance != CombatStyle.None)
                         weakness.Append(weakness.Length > 0 ? "  ·  " : "").Append("Resists ").Append(CombatStyles.Name(m.Resistance));
                     if (weakness.Length > 0) info.Add(MakeLabel("card-line", weakness.ToString()));
+                    if (m.Abilities.Count > 0)
+                    {
+                        var names = new List<string>();
+                        foreach (var a in m.Abilities) names.Add(a.Name);
+                        info.Add(MakeLabel("card-line", "Abilities: " + string.Join(", ", names)));
+                    }
+                    view.Lock = MakeLabel("card-warning");
+                    info.Add(view.Lock);
                     view.Kills = MakeLabel("card-line");
                     info.Add(view.Kills);
                     var monsterId = m.Id;
@@ -132,6 +161,15 @@ namespace Emberfall.UI
             _manaBar.value = _game.MaxMana > 0 ? (float)(_game.Mana / _game.MaxMana) : 0f;
             _manaBar.title = "Mana " + (int)_game.Mana + " / " + _game.MaxMana;
             _playerSwingBar.value = _game.PlayerSwingProgress;
+            _combatStatus.text = CombatStatusText();
+            foreach (var view in _activeSkillViews)
+            {
+                double cd = _game.CooldownLeft(view.Id);
+                double buff = _game.BuffLeft(view.Id);
+                var def = ActiveSkills.Get(view.Id);
+                view.Use.text = def.Name + (buff > 0 ? " (" + System.Math.Ceiling(buff) + "s)" : cd > 0 ? " [" + System.Math.Ceiling(cd) + "s]" : "");
+                view.Root.EnableInClassList("active-skill--live", buff > 0);
+            }
             _monsterSwingBar.value = _game.MonsterSwingProgress;
 
             var m = _game.CombatTarget;
@@ -169,7 +207,17 @@ namespace Emberfall.UI
 
             _playerFighterName.text = _game.Character.Name;
             _monsterFighterName.text = m != null ? m.Name + "  (Lv " + m.Level + ")" : "No target";
-            _monsterInfo.text = m != null ? m.Description : "Pick a monster on the left. Weapons decide your style: swords and tools are Melee, bows are Archery, staffs are Magic.";
+            if (m != null)
+            {
+                var info = new StringBuilder(m.Description);
+                foreach (var a in m.Abilities) info.Append('\n').Append(a.Describe());
+                _monsterInfo.text = info.ToString();
+            }
+            else
+            {
+                _monsterInfo.text = "Pick a monster on the left. Weapons decide your style: swords and tools are Melee, bows are Archery, staffs are Magic.";
+            }
+            RefreshActiveSkills();
             _retreatButton.SetEnabled(m != null);
             _manaBar.EnableInClassList("hidden", style != CombatStyle.Magic);
 
@@ -190,9 +238,64 @@ namespace Emberfall.UI
                 int kills = _game.Kills(view.Def.Id);
                 view.Kills.text = kills > 0 ? "Defeated " + kills.ToString("N0") + " times" : "Not yet defeated";
                 bool current = m == view.Def;
+                string locked;
+                bool unlocked = _game.IsUnlocked(view.Def, out locked);
+                view.Lock.text = unlocked ? "" : locked;
+                view.Lock.EnableInClassList("hidden", unlocked);
                 view.Root.EnableInClassList("card--active", current);
-                view.Fight.text = current ? "Fighting" : "Fight";
-                view.Fight.SetEnabled(!current);
+                view.Fight.text = current ? "Fighting" : unlocked ? "Fight" : "Locked";
+                view.Fight.SetEnabled(!current && unlocked);
+            }
+        }
+
+        string CombatStatusText()
+        {
+            if (!_game.InCombat) return "";
+            var parts = new List<string>();
+            if (_game.IsPoisoned) parts.Add("Poisoned");
+            foreach (var id in ActiveSkills.Ids)
+            {
+                double left = _game.BuffLeft(id);
+                if (left > 0) parts.Add(ActiveSkills.Get(id).Name + " " + System.Math.Ceiling(left) + "s");
+            }
+            if (_game.MonsterEnraged) parts.Add(_game.CombatTarget.Name + " is ENRAGED");
+            double breath = _game.BreathCountdown;
+            if (breath >= 0 && breath < 1000) parts.Add("Breath attack in " + System.Math.Ceiling(breath) + "s");
+            return string.Join("  ·  ", parts);
+        }
+
+        /// <summary>Rebuilds the skill bar when the set of unlocked skills changes, then updates it.</summary>
+        void RefreshActiveSkills()
+        {
+            var ids = new List<string>();
+            foreach (var def in _game.UnlockedActiveSkills) ids.Add(def.Id);
+            string key = string.Join(",", ids);
+            if (key != _activeSkillKey)
+            {
+                _activeSkillKey = key;
+                _activeSkillRow.Clear();
+                _activeSkillViews.Clear();
+                if (ids.Count == 0) _activeSkillRow.Add(MakeLabel("muted", "None yet. Skill nodes on the passive tree unlock them."));
+                foreach (var id in ids)
+                {
+                    var def = ActiveSkills.Get(id);
+                    var view = new ActiveSkillView { Id = id, Root = new VisualElement() };
+                    view.Root.AddToClassList("active-skill");
+                    var skillId = id;
+                    view.Use = MakeButton(def.Name, () => _game.UseActiveSkill(skillId), "btn-small");
+                    view.Auto = new Toggle("Auto");
+                    view.Auto.RegisterValueChangedCallback(evt => _game.SetAutoUse(skillId, evt.newValue));
+                    view.Root.Add(view.Use);
+                    view.Root.Add(view.Auto);
+                    _activeSkillRow.Add(view.Root);
+                    _activeSkillViews.Add(view);
+                }
+            }
+            foreach (var view in _activeSkillViews)
+            {
+                view.Auto.SetValueWithoutNotify(_game.IsAutoUse(view.Id));
+                string reason;
+                view.Use.SetEnabled(_game.CanUseActiveSkill(view.Id, out reason));
             }
         }
     }

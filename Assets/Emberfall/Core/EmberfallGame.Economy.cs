@@ -3,7 +3,7 @@ using System.Collections.Generic;
 
 namespace Emberfall.Core
 {
-    /// <summary>Gold and selling, skill-point talents, prestige, storage containers and hired workers.</summary>
+    /// <summary>Gold and selling, the passive tree, prestige, storage containers and hired workers.</summary>
     public sealed partial class EmberfallGame
     {
         public const double PrestigeXpBonusPerLevel = 0.10;
@@ -12,7 +12,7 @@ namespace Emberfall.Core
 
         // ------------------------------------------------------------------ gold and selling
 
-        public double SellMultiplier => Math.Max(0.5, 1 + 0.02 * Mod(Ability.Charisma) + Talents.Value(TalentId.Merchant)
+        public double SellMultiplier => Math.Max(0.5, 1 + 0.02 * Mod(Ability.Charisma) + Passive(PassiveStat.SellPrice)
                                                       + PrestigeSellBonusPerLevel * PrestigeLevel);
 
         public int SellPrice(ItemDef def) => def == null ? 0 : Math.Max(1, (int)Math.Floor(def.Value * SellMultiplier));
@@ -32,24 +32,91 @@ namespace Emberfall.Core
             return earned;
         }
 
-        // ------------------------------------------------------------------ talents and prestige
+        // ------------------------------------------------------------------ passive tree and prestige
 
-        public int PrestigeStartingPoints => PrestigePointsPerLevel * PrestigeLevel;
+        /// <summary>Skill points you start each run with: 3 per prestige plus permanent quest rewards.</summary>
+        public int PrestigeStartingPoints => PrestigePointsPerLevel * PrestigeLevel + QuestSkillPoints;
+
+        /// <summary>Gold to take one node back off the tree.</summary>
+        public int RefundCost => 25 + 10 * Character.Level;
 
         /// <summary>Total skill level needed for the next prestige: 100, then +25 each time.</summary>
         public int PrestigeRequirement => 100 + 25 * PrestigeLevel;
 
         public bool CanPrestige => Skills.TotalLevel >= PrestigeRequirement;
 
-        public bool BuyTalent(TalentId id)
+        /// <summary>Allocates a node, and every node on the cheapest path to it if it isn't connected yet.</summary>
+        public bool AllocatePassive(string nodeId)
         {
-            if (!Talents.Buy(id))
+            if (Tree.IsAllocated(nodeId)) return false;
+            var path = Tree.PathTo(nodeId);
+            if (path.Count == 0)
             {
-                Say(Talents.IsMaxed(id) ? "That upgrade is already maxed." : "Not enough skill points.");
+                Say("That node can't be reached.");
                 return false;
             }
-            var def = TalentInfo.Get(id);
-            Say(def.Name + " is now rank " + Talents.Rank(id) + ".");
+            int cost = Tree.PathCost(path);
+            if (Tree.Points < cost)
+            {
+                Say("That needs " + cost + " skill points (you have " + Tree.Points + ").");
+                return false;
+            }
+            foreach (var id in path)
+            {
+                Tree.Allocate(id);
+                var node = Content.Tree.Get(id);
+                if (node.ActiveSkillId != null)
+                    Say("New active skill: " + ActiveSkills.Get(node.ActiveSkillId).Name + ". It's used automatically; toggle it on the Combat tab.");
+                if (node.Kind == PassiveNodeKind.Keystone) Say("Keystone: " + node.Name + ". " + KeystoneText(node));
+            }
+            ClampVitals();
+            Touch();
+            return true;
+        }
+
+        static string KeystoneText(PassiveNode node)
+        {
+            foreach (var m in node.Mods) return PassiveStats.Describe(m.Stat, m.Value);
+            return "";
+        }
+
+        /// <summary>Takes a node back for <see cref="RefundCost"/> gold, if the rest of the tree stays connected.</summary>
+        public bool RefundPassive(string nodeId)
+        {
+            if (!Tree.IsAllocated(nodeId)) return false;
+            if (!Tree.CanRefund(nodeId))
+            {
+                Say("Other nodes depend on that one. Refund the outer ones first.");
+                return false;
+            }
+            if (Gold < RefundCost)
+            {
+                Say("Refunding a node costs " + RefundCost + " gold.");
+                return false;
+            }
+            Gold -= RefundCost;
+            Tree.Refund(nodeId);
+            ClampVitals();
+            Touch();
+            return true;
+        }
+
+        /// <summary>Gold to reset the whole tree: the per-node refund cost for every allocated node.</summary>
+        public int ResetTreeCost => RefundCost * Tree.AllocatedCount;
+
+        public bool ResetTree()
+        {
+            if (Tree.AllocatedCount == 0) return false;
+            int cost = ResetTreeCost;
+            if (Gold < cost)
+            {
+                Say("Resetting the tree costs " + cost.ToString("N0") + " gold.");
+                return false;
+            }
+            Gold -= cost;
+            int points = Tree.RefundAll();
+            ClampVitals();
+            Say("Passive tree reset. " + points + " skill points returned.");
             Touch();
             return true;
         }
@@ -171,8 +238,10 @@ namespace Emberfall.Core
 
         // ------------------------------------------------------------------ hired workers
 
-        public double WorkerSpeedMultiplier => Math.Max(0.5, 1 + Talents.Value(TalentId.Foreman) + 0.03 * Mod(Ability.Charisma));
-        public double WageMultiplier => Math.Max(0.4, 1 - Talents.Value(TalentId.Merchant) - 0.03 * Mod(Ability.Charisma));
+        public double WorkerSpeedMultiplier => Math.Max(0.3, (1 + Passive(PassiveStat.WorkerSpeed) + 0.03 * Mod(Ability.Charisma))
+                                                            * (Tree.Has(PassiveStat.KsIronPurse) ? 0.65 : 1));
+        public double WageMultiplier => Tree.Has(PassiveStat.KsIronPurse) ? 0
+            : Math.Max(0.4, 1 - Passive(PassiveStat.WageReduction) - 0.03 * Mod(Ability.Charisma));
 
         public double WorkerWagePerHour(Worker w) => WorkerInfo.WagePerHour(w.ToolTier) * WageMultiplier;
 

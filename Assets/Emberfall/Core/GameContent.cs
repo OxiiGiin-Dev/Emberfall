@@ -11,7 +11,7 @@ namespace Emberfall.Core
     ///   Mining ore -> Smithing bars -> Smithing tools/weapons/armour -> better tools unlock better rocks/trees/fish.
     ///   Woodcutting logs -> Fletching bows and fly rods.   Fishing -> Cooking food.
     /// </summary>
-    public sealed class GameContent
+    public sealed partial class GameContent
     {
         public readonly ItemDatabase Items = new ItemDatabase();
         public readonly ActivityDatabase Activities = new ActivityDatabase();
@@ -20,6 +20,8 @@ namespace Emberfall.Core
         public readonly List<string> StarterToolbelt = new List<string>();
         public readonly MonsterDatabase Monsters = new MonsterDatabase();
         public readonly SpellBook Spells = new SpellBook();
+        public readonly QuestDatabase Quests = new QuestDatabase();
+        public readonly PassiveTreeDef Tree = PassiveTreeData.Create();
 
         /// <summary>Combat skill level needed per gear tier (Melee for weapons, Archery for bows and arrows,
         /// Magic for staffs, Defense for armour).</summary>
@@ -85,10 +87,15 @@ namespace Emberfall.Core
             c.AddSmithing();
             c.AddFletching();
             c.AddCrafting();
+            c.AddArmourSets();
+            c.AddBossUniques();
             c.AddRareFinds();
             c.AddSkillcapes();
             c.AddSpells();
             c.AddMonsters();
+            c.AddMonsterAbilities();
+            c.AddBosses();
+            c.AddQuests();
 
             c.StarterToolbelt.Add("bronze_pickaxe");
             c.StarterToolbelt.Add("bronze_hatchet");
@@ -330,7 +337,8 @@ namespace Emberfall.Core
                 def.HasSkillRequirement = true;
                 def.RequiredSkill = SkillId.Defense;
                 def.RequiredSkillLevel = CombatLevelForTier(m.Tier);
-                def.Description = "Metal armour. Raises your Armor Class.";
+                def.Weight = ArmourWeight.Heavy;
+                def.Description = "Heavy metal armour. Big Armor Class, but no DEX bonus to AC and -1 to spells per piece.";
             }
 
             // Higher tiers carry small ability bonuses, D&D magic-item style.
@@ -507,7 +515,7 @@ namespace Emberfall.Core
                 SaveForHalf = true, Description = "Calls down burning starmetal. Save for half." });
         }
 
-        void Monster(string area, string id, string name, int level, int hp, int ac, int toHit, int dice, int sides, int bonus,
+        MonsterDef Monster(string area, string id, string name, int level, int hp, int ac, int toHit, int dice, int sides, int bonus,
                      double seconds, int save, CombatStyle weak, CombatStyle resist, int goldMin, int goldMax, string description,
                      params DropDef[] drops)
         {
@@ -518,7 +526,7 @@ namespace Emberfall.Core
                 Weakness = weak, Resistance = resist, GoldMin = goldMin, GoldMax = goldMax, Description = description
             };
             m.Drops.AddRange(drops);
-            Monsters.Add(m);
+            return Monsters.Add(m);
         }
 
         static DropDef Drop(string id, int min, int max, double chance) => new DropDef(id, min, max, chance);

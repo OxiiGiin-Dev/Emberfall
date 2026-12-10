@@ -19,7 +19,8 @@ namespace Emberfall.UI
             Character,
             Skills,
             Combat,
-            Talents,
+            Quests,
+            Tree,
             Storage,
             Workers,
             Bank
@@ -144,7 +145,8 @@ namespace Emberfall.UI
             BindTab(Tab.Character, "tabCharacter", "characterPanel");
             BindTab(Tab.Skills, "tabSkills", "skillsPanel");
             BindTab(Tab.Combat, "tabCombat", "combatPanel");
-            BindTab(Tab.Talents, "tabTalents", "talentsPanel");
+            BindTab(Tab.Quests, "tabQuests", "questsPanel");
+            BindTab(Tab.Tree, "tabTalents", "talentsPanel");
             BindTab(Tab.Storage, "tabStorage", "storagePanel");
             BindTab(Tab.Workers, "tabWorkers", "workersPanel");
             BindTab(Tab.Bank, "tabBank", "bankPanel");
@@ -225,6 +227,7 @@ namespace Emberfall.UI
             _game.Message += Log;
             BuildProgressionPanels();
             BuildCombatPanel();
+            BuildQuests();
 
             SelectSkill(_selectedSkill);
             ShowTab(_tab);
@@ -327,6 +330,7 @@ namespace Emberfall.UI
             foreach (var kv in _tabButtons) kv.Value.EnableInClassList("nav-tab--active", kv.Key == tab);
             _backpackTitle.text = "Backpack";
             _backpackTitle.tooltip = tab == Tab.Bank ? "Click an item to deposit it." : "Click an item to wear it. Right-click for more.";
+            _seenRevision = -1;
         }
 
         void SelectSkill(SkillId skill)
@@ -415,6 +419,7 @@ namespace Emberfall.UI
             RefreshToolbelt();
             RefreshProgression();
             RefreshCombat();
+            if (_tab == Tab.Quests) RefreshQuests();
             ShowInfo(_hovered);
         }
 
@@ -454,6 +459,10 @@ namespace Emberfall.UI
             _charXpBar.value = XpTable.ProgressToNext(c.Xp);
             _charXpBar.title = XpText(c.Xp);
             _bankLinkToggle.SetValueWithoutNotify(_game.BankLink);
+            int points = _game.Tree.Points;
+            _tabButtons[Tab.Tree].text = points > 0 ? "Skill tree (" + points + ")" : "Skill tree";
+            int ready = _game.ActiveQuestsReady;
+            _tabButtons[Tab.Quests].text = ready > 0 ? "Quests (" + ready + "!)" : "Quests";
         }
 
         static string XpText(double xp)
@@ -738,6 +747,7 @@ namespace Emberfall.UI
             if (def.Tier > 0) sb.Append("  -  tier ").Append(def.Tier);
             if (def.IsEquippable) sb.Append("  -  ").Append(EquipSlots.Label(def.Slot)).Append(" slot");
             if (def.TwoHanded) sb.Append(", two-handed");
+            if (def.Weight != ArmourWeight.None) sb.Append("  -  ").Append(WeightName(def.Weight));
             sb.Append('\n');
             if (def.DiceCount > 0) sb.Append("Damage ").Append(Dice.Text(def.DiceCount, def.DiceSides)).Append(", ").Append(def.AttackSeconds.ToString("0.0")).Append("s per attack\n");
             if (def.Attack > 0) sb.Append(def.Style == CombatStyle.Magic ? "Spell" : def.Ranged ? "Archery" : "Melee").Append(" power +").Append(def.Attack).Append('\n');
@@ -753,6 +763,8 @@ namespace Emberfall.UI
             if (def.HasSkillRequirement) sb.Append("Requires ").Append(SkillInfo.Name(def.RequiredSkill)).Append(' ').Append(def.RequiredSkillLevel).Append('\n');
             string reason;
             if ((def.IsEquippable || def.Tool != ToolType.None) && !_game.MeetsRequirements(def, out reason)) sb.Append("(You don't meet the requirements yet.)\n");
+            if (def.Weight == ArmourWeight.Heavy) sb.Append("Heavy: no DEX bonus to AC, -1 to spell attacks and save DC.\n");
+            else if (def.Weight == ArmourWeight.Medium) sb.Append("Medium: DEX bonus to AC capped at +2.\n");
             sb.Append("Sells for ").Append(_game.SellPrice(def)).Append(" gold each.\n");
             sb.Append(def.Description);
             _itemInfoBody.text = sb.ToString();
@@ -886,6 +898,17 @@ namespace Emberfall.UI
             _log.Insert(0, line);
             while (_log.contentContainer.childCount > MaxLogLines)
                 _log.contentContainer.RemoveAt(_log.contentContainer.childCount - 1);
+        }
+    
+        static string WeightName(ArmourWeight w)
+        {
+            switch (w)
+            {
+                case ArmourWeight.Light: return "light armour";
+                case ArmourWeight.Medium: return "medium armour";
+                case ArmourWeight.Heavy: return "heavy armour";
+                default: return "";
+            }
         }
     }
 }

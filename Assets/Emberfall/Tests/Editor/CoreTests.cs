@@ -204,21 +204,21 @@ namespace Emberfall.Tests
             }
         }
             [Test]
-        public void LevelUps_GrantSkillPoints_AndTalentsCostRankNumber()
+        public void LevelUps_GrantSkillPoints_ForThePassiveTree()
         {
             var game = NewGame();
             game.StartActivity("mine_copper");
             game.Tick(600);
             int levels = game.Skills.TotalLevel - SkillInfo.Count;
             Assert.Greater(levels, 0);
-            Assert.AreEqual(levels, game.Talents.Points);
+            Assert.AreEqual(levels, game.Tree.Points);
 
-            game.Talents.AddPoints(10);
-            int before = game.Talents.Points;
-            Assert.IsTrue(game.BuyTalent(TalentId.SwiftHands));
-            Assert.IsTrue(game.BuyTalent(TalentId.SwiftHands));
-            Assert.AreEqual(before - 3, game.Talents.Points);
-            Assert.AreEqual(2, game.Talents.Rank(TalentId.SwiftHands));
+            game.Tree.AddPoints(10);
+            int before = game.Tree.Points;
+            int str = game.EffectiveScore(Ability.Strength);
+            Assert.IsTrue(game.AllocatePassive("warrior_1"));
+            Assert.AreEqual(before - 1, game.Tree.Points);
+            Assert.AreEqual(str + 1, game.EffectiveScore(Ability.Strength));
         }
 
         [Test]
@@ -299,13 +299,13 @@ namespace Emberfall.Tests
             game.Skills.AddXp(SkillId.Mining, XpTable.XpForLevel(99));
             Assert.IsTrue(game.CanPrestige);
             game.Gold = 500;
-            game.Talents.AddPoints(5);
-            game.BuyTalent(TalentId.Scholar);
+            game.Tree.AddPoints(5);
+            game.AllocatePassive("artisan_1");
             Assert.IsTrue(game.Prestige());
             Assert.AreEqual(1, game.PrestigeLevel);
             Assert.AreEqual(SkillInfo.Count, game.Skills.TotalLevel);
-            Assert.AreEqual(0, game.Talents.Rank(TalentId.Scholar));
-            Assert.AreEqual(EmberfallGame.PrestigePointsPerLevel, game.Talents.Points);
+            Assert.IsFalse(game.Tree.IsAllocated("artisan_1"));
+            Assert.AreEqual(EmberfallGame.PrestigePointsPerLevel, game.Tree.Points);
             Assert.AreEqual(0, game.Gold);
             Assert.IsTrue(game.Character.CreationComplete);
         }
@@ -317,8 +317,8 @@ namespace Emberfall.Tests
             game.Gold = 2000;
             game.BuyContainer(SkillId.Fishing);
             game.HireWorker(SkillId.Woodcutting);
-            game.Talents.AddPoints(1);
-            game.BuyTalent(TalentId.Merchant);
+            game.Tree.AddPoints(1);
+            game.AllocatePassive("merchant_1");
             var save = game.ToSave(System.DateTime.UtcNow);
 
             var loaded = new EmberfallGame(GameContent.Create(), 1);
@@ -326,7 +326,8 @@ namespace Emberfall.Tests
             Assert.AreEqual(game.Gold, loaded.Gold, 0.001);
             Assert.AreEqual(1, loaded.GetContainer(SkillId.Fishing).Tier);
             Assert.IsTrue(loaded.GetWorker(SkillId.Woodcutting).Hired);
-            Assert.AreEqual(1, loaded.Talents.Rank(TalentId.Merchant));
+            Assert.IsTrue(loaded.Tree.IsAllocated("merchant_1"));
+            Assert.AreEqual(0, loaded.Tree.Points);
         }
             static int IndexOf(EmberfallGame game, string itemId)
         {
@@ -548,7 +549,7 @@ namespace Emberfall.Tests
         {
             var game = NewGame();
             game.Bank.Clear();
-            Assert.IsTrue(game.StartCombat("cinder_wyrm"));
+            Assert.IsTrue(game.StartCombat("ashen_revenant"));
             game.Tick(600);
             Assert.IsFalse(game.InCombat);
             Assert.AreEqual(game.MaxHitpoints, game.PlayerHp);
@@ -600,6 +601,240 @@ namespace Emberfall.Tests
             Assert.AreEqual("field_rat", loaded.CombatTarget.Id);
             Assert.AreEqual(0.3, loaded.AutoEatThreshold, 1e-9);
             Assert.AreEqual(game.Kills("field_rat"), loaded.Kills("field_rat"));
+        }
+
+        // ------------------------------------------------------------------ passive tree
+
+        [Test]
+        public void PassiveTree_EveryNodeConnectsToTheStart()
+        {
+            var tree = GameContent.Create().Tree;
+            var seen = new System.Collections.Generic.HashSet<string> { PassiveTreeDef.StartId };
+            var queue = new System.Collections.Generic.Queue<string>();
+            queue.Enqueue(PassiveTreeDef.StartId);
+            while (queue.Count > 0)
+                foreach (var link in tree.Get(queue.Dequeue()).Links)
+                    if (seen.Add(link)) queue.Enqueue(link);
+            Assert.AreEqual(tree.All.Count, seen.Count);
+            foreach (var id in ActiveSkills.Ids) Assert.IsNotNull(tree.FindSkillNode(id), "no node unlocks " + id);
+            Assert.Greater(tree.All.Count, 90);
+        }
+
+        [Test]
+        public void PassiveTree_AllocatesTheCheapestPathToAFarNode()
+        {
+            var game = NewGame();
+            game.Tree.AddPoints(100);
+            Assert.IsFalse(game.Tree.IsReachable("warrior_4"));
+            Assert.IsTrue(game.AllocatePassive("warrior_4"));
+            for (int i = 1; i <= 4; i++) Assert.IsTrue(game.Tree.IsAllocated("warrior_" + i));
+            Assert.AreEqual(100 - 3 - 3, game.Tree.Points); // three smalls and a notable
+        }
+
+        [Test]
+        public void PassiveTree_RefundsOnlyLeavesAndCostsGold()
+        {
+            var game = NewGame();
+            game.Tree.AddPoints(10);
+            game.AllocatePassive("warrior_2");
+            game.Gold = 10000;
+            Assert.IsFalse(game.RefundPassive("warrior_1"), "warrior_2 still depends on it");
+            Assert.IsTrue(game.RefundPassive("warrior_2"));
+            Assert.Less(game.Gold, 10000);
+            Assert.IsTrue(game.RefundPassive("warrior_1"));
+            Assert.AreEqual(10, game.Tree.Points);
+        }
+
+        [Test]
+        public void OldSave_RefundsTalentPointsIntoTheTree()
+        {
+            var game = NewGame();
+            var save = game.ToSave(System.DateTime.UtcNow);
+            save.version = 4;
+            save.skillPoints = 2;
+            save.talentRanks = new[] { 2, 0, 1, 0, 0, 0, 0, 0 };
+            var loaded = new EmberfallGame(GameContent.Create(), 3);
+            loaded.Load(save);
+            Assert.AreEqual(2 + 3 + 1, loaded.Tree.Points);
+            Assert.IsNotNull(loaded.LoadNotice);
+        }
+
+        [Test]
+        public void Keystone_GlassCannon_TradesHpForDamage()
+        {
+            var game = NewGame();
+            int hp = game.MaxHitpoints;
+            game.Tree.AddPoints(200);
+            Assert.IsTrue(game.AllocatePassive("rogue_10"));
+            Assert.IsTrue(game.Tree.Has(PassiveStat.KsGlassCannon));
+            Assert.Less(game.MaxHitpoints, hp);
+            Assert.Greater(game.DamageMultiplier, 1.3);
+        }
+
+        // ------------------------------------------------------------------ active skills
+
+        [Test]
+        public void PowerStrike_FiresAutomaticallyOnceUnlocked()
+        {
+            var game = NewGame();
+            Wield(game, "bronze_sword");
+            game.Tree.AddPoints(50);
+            Assert.IsTrue(game.AllocatePassive("warrior_skill"));
+            Assert.IsTrue(game.HasActiveSkill(ActiveSkills.PowerStrike));
+            var lines = new System.Collections.Generic.List<string>();
+            game.CombatLog += lines.Add;
+            Assert.IsTrue(game.StartCombat("field_rat"));
+            game.Tick(30);
+            Assert.IsTrue(lines.Exists(l => l.Contains("Power Strike")));
+        }
+
+        [Test]
+        public void SecondWind_HealsWhenLow()
+        {
+            var game = NewGame();
+            game.Tree.AddPoints(50);
+            Assert.IsTrue(game.AllocatePassive("guardian_skill"));
+            var lines = new System.Collections.Generic.List<string>();
+            game.CombatLog += lines.Add;
+            game.Bank.Clear();
+            Assert.IsTrue(game.StartCombat("bandit_cutthroat"));
+            game.Tick(300);
+            Assert.IsTrue(lines.Exists(l => l.Contains("Second Wind")));
+        }
+
+        // ------------------------------------------------------------------ monsters, bosses and quests
+
+        [Test]
+        public void Bosses_AreLockedUntilTheirQuestIsDone()
+        {
+            var game = NewGame();
+            Assert.IsFalse(game.StartCombat("grimtooth"));
+            Assert.IsFalse(game.StartCombat("cinder_wyrm"));
+            Assert.AreEqual(QuestStatus.Locked, game.QuestState("goblin_trouble"));
+        }
+
+        [Test]
+        public void KillQuest_CountsKillsAfterAccepting_AndPaysOut()
+        {
+            var game = NewGame();
+            Wield(game, "bronze_sword");
+            Assert.AreEqual(QuestStatus.Available, game.QuestState("rats_in_the_grain"));
+            Assert.IsTrue(game.AcceptQuest("rats_in_the_grain"));
+            Assert.IsFalse(game.CanHandIn("rats_in_the_grain"));
+            Assert.IsTrue(game.StartCombat("field_rat"));
+            game.Tick(900);
+            Assert.GreaterOrEqual(game.Kills("field_rat"), 10);
+            double gold = game.Gold;
+            Assert.IsTrue(game.HandInQuest("rats_in_the_grain"));
+            Assert.AreEqual(QuestStatus.Complete, game.QuestState("rats_in_the_grain"));
+            Assert.AreEqual(gold + 60, game.Gold, 0.001);
+            Assert.AreEqual(QuestStatus.Available, game.QuestState("goblin_trouble"));
+        }
+
+        [Test]
+        public void DeliverQuest_TakesTheItems_AndSurvivesPrestige()
+        {
+            var game = NewGame();
+            game.Bank.Add("linen", 10);
+            Assert.IsTrue(game.AcceptQuest("threads_and_thimbles"));
+            Assert.IsTrue(game.HandInQuest("threads_and_thimbles"));
+            Assert.AreEqual(4, game.CountAnywhere("linen"));
+            Assert.AreEqual(1, game.CountAnywhere("linen_gloves"));
+
+            var save = game.ToSave(System.DateTime.UtcNow);
+            var loaded = new EmberfallGame(GameContent.Create(), 9);
+            loaded.Load(save);
+            Assert.AreEqual(QuestStatus.Complete, loaded.QuestState("threads_and_thimbles"));
+            Assert.AreEqual(1, loaded.QuestPoints);
+        }
+
+        [Test]
+        public void BossUnlocks_AfterGoblinTrouble()
+        {
+            var game = NewGame();
+            var save = game.ToSave(System.DateTime.UtcNow);
+            save.quests.Add(new QuestSave { id = "rats_in_the_grain", status = 3 });
+            save.quests.Add(new QuestSave { id = "goblin_trouble", status = 3 });
+            game.Load(save);
+            string reason;
+            Assert.IsTrue(game.IsUnlocked(game.Content.Monsters.Get("grimtooth"), out reason));
+            Assert.AreEqual(1, game.QuestSkillPoints);
+            Assert.IsTrue(game.StartCombat("grimtooth"));
+        }
+
+        [Test]
+        public void BreathWeapons_ForceASavingThrow()
+        {
+            var game = NewGame();
+            var lines = new System.Collections.Generic.List<string>();
+            game.CombatLog += lines.Add;
+            game.Backpack.Add("cooked_ember_eel", 20);
+            game.SetAutoEat(0.6);
+            Assert.IsTrue(game.StartCombat("ember_sprite"));
+            game.Tick(60);
+            Assert.IsTrue(lines.Exists(l => l.Contains("Flare") && l.Contains("DEX save")));
+        }
+
+        [Test]
+        public void EveryQuest_ReferencesRealThings()
+        {
+            var content = GameContent.Create();
+            foreach (var q in content.Quests.All)
+            {
+                foreach (var r in q.Requires) Assert.IsNotNull(content.Quests.Get(r), q.Id + " requires " + r);
+                foreach (var o in q.Objectives)
+                {
+                    if (o.Kind == QuestObjectiveKind.Kill) Assert.IsNotNull(content.Monsters.Get(o.Target), q.Id + " kill " + o.Target);
+                    if (o.Kind == QuestObjectiveKind.Deliver) Assert.IsTrue(content.Items.Contains(o.Target), q.Id + " deliver " + o.Target);
+                }
+                foreach (var item in q.RewardItems) Assert.IsTrue(content.Items.Contains(item.ItemId), q.Id + " rewards " + item.ItemId);
+            }
+            foreach (var m in content.Monsters.All)
+                if (m.IsBoss) Assert.IsNotNull(content.Quests.Get(m.UnlockedByQuest), m.Id);
+        }
+
+        // ------------------------------------------------------------------ armour
+
+        [Test]
+        public void HeavyArmour_RemovesDexFromAC_AndHindersSpells()
+        {
+            var game = new EmberfallGame(GameContent.Create(), 4);
+            game.NewGame();
+            for (int i = 0; i < 7; i++) game.IncreaseAbility(Ability.Dexterity);
+            game.ConfirmAbilities();
+            int ac = game.ArmorClass;
+            int spell = game.ToHit(CombatStyle.Magic);
+            Wield(game, "bronze_breastplate");
+            Assert.AreEqual(ArmourWeight.Heavy, game.HeaviestArmour);
+            Assert.AreEqual(ac - 2, game.ArmorClass); // lost +2 DEX, breastplate defense 5 / 6 = 0
+            Assert.AreEqual(spell - 1, game.ToHit(CombatStyle.Magic));
+        }
+
+        [Test]
+        public void Robes_AddSpellPower_AndLeathersAddArcheryPower()
+        {
+            var game = NewGame();
+            int magic = game.DamageBonus(CombatStyle.Magic);
+            int archery = game.DamageBonus(CombatStyle.Ranged);
+            Wield(game, "linen_robe_top");
+            Wield(game, "rough_leather_vambraces");
+            Wield(game, "rough_leather_coif");
+            Wield(game, "linen_gloves");
+            Assert.GreaterOrEqual(game.DamageBonus(CombatStyle.Magic), magic);
+            Assert.GreaterOrEqual(game.DamageBonus(CombatStyle.Ranged), archery);
+            Assert.AreEqual(ArmourWeight.Medium, game.HeaviestArmour);
+        }
+
+        [Test]
+        public void Flax_SpinsIntoLinen()
+        {
+            var game = NewGame();
+            Assert.IsTrue(game.StartActivity("gather_flax"));
+            game.Tick(120);
+            Assert.Greater(game.CountAnywhere("flax"), 1);
+            Assert.IsTrue(game.StartActivity("spin_linen"));
+            game.Tick(30);
+            Assert.Greater(game.CountAnywhere("linen"), 0);
         }
     }
 }

@@ -14,8 +14,9 @@ namespace Emberfall.Core
         /// 2: gold, skill points, talents, prestige, containers, workers.
         /// 3: ten abilities, worn stacks (ammo), toolbelt.
         /// 4: combat (hit points, mana, target, spell, auto-eat, kill counts).
+        /// 5: passive tree replaces talents, active skills, quests.
         /// </summary>
-        public const int CurrentVersion = 4;
+        public const int CurrentVersion = 5;
 
         public int version = CurrentVersion;
         public long savedUtcTicks;
@@ -42,7 +43,12 @@ namespace Emberfall.Core
         public double gold;
         public int prestigeLevel;
         public int skillPoints;
+        /// <summary>Version 2-4 talent ranks. Read once to refund their points into the passive tree.</summary>
         public int[] talentRanks;
+        public List<string> passiveNodes = new List<string>();
+        /// <summary>Active skills set to manual use (the rest fire automatically).</summary>
+        public List<string> manualSkills = new List<string>();
+        public List<QuestSave> quests = new List<QuestSave>();
         public List<ContainerSave> containers = new List<ContainerSave>();
         public List<WorkerSave> workers = new List<WorkerSave>();
 

@@ -33,11 +33,39 @@ namespace Emberfall.Core
         double _respawnTimer;
         double _regen;
 
-        /// <summary>HP regained per second in combat: 0.5% of max HP, +10% per CON modifier.</summary>
-        public double HpRegenPerSecond => MaxHitpoints * 0.005 * Math.Max(0.5, 1 + 0.1 * Mod(Ability.Constitution));
+        // Monster ability state, reset on each spawn.
+        double _breathTimer;
+        double _monsterRegen;
+        double _regenBlocked;
+        public bool MonsterEnraged { get; private set; }
+
+        // Your poison, from monster attacks.
+        double _poisonLeft;
+        double _poisonTick;
+        int _poisonDiceCount;
+        int _poisonDiceSides;
+        public bool IsPoisoned => _poisonLeft > 0;
+
+        bool _powerStrikeReady;
+
+        /// <summary>HP regained per second in combat: 0.5% of max HP, +10% per CON modifier, plus passives.</summary>
+        public double HpRegenPerSecond
+        {
+            get
+            {
+                if (Tree.Has(PassiveStat.KsVampiric)) return 0;
+                double regen = MaxHitpoints * 0.005 * Math.Max(0.5, 1 + 0.1 * Mod(Ability.Constitution)) * (1 + Passive(PassiveStat.HpRegenPct));
+                return Tree.Has(PassiveStat.KsArcaneOverflow) ? regen / 2 : regen;
+            }
+        }
 
         /// <summary>Share of max HP recovered after each kill while you catch your breath.</summary>
         public const double HealOnKill = 0.10;
+
+        public const double VampiricShare = 0.08;
+        public const double PoisonTickSeconds = 2.0;
+
+        double MonsterAttackSeconds => MonsterEnraged ? CombatTarget.AttackSeconds / 1.3 : CombatTarget.AttackSeconds;
 
         /// <summary>One line per attack, for the battle log. Not saved.</summary>
         public event Action<string> CombatLog;
@@ -61,7 +89,21 @@ namespace Emberfall.Core
 
         /// <summary>Progress (0..1) toward the next player swing, for the UI.</summary>
         public float PlayerSwingProgress => InCombat ? (float)Clamp(1 - _playerTimer / PlayerAttackSeconds, 0, 1) : 0f;
-        public float MonsterSwingProgress => InCombat && MonsterAlive ? (float)Clamp(1 - _monsterTimer / CombatTarget.AttackSeconds, 0, 1) : 0f;
+        public float MonsterSwingProgress => InCombat && MonsterAlive ? (float)Clamp(1 - _monsterTimer / MonsterAttackSeconds, 0, 1) : 0f;
+
+        /// <summary>Seconds until the monster's breath attack, or -1 if it has none.</summary>
+        public double BreathCountdown => InCombat && MonsterAlive && CombatTarget.FindAbility(MonsterAbilityKind.Breath) != null ? _breathTimer : -1;
+
+        /// <summary>Bosses stay locked until their quest is complete.</summary>
+        public bool IsUnlocked(MonsterDef m, out string reason)
+        {
+            reason = null;
+            if (m == null || string.IsNullOrEmpty(m.UnlockedByQuest)) return true;
+            if (QuestState(m.UnlockedByQuest) == QuestStatus.Complete) return true;
+            var q = Content.Quests.Get(m.UnlockedByQuest);
+            reason = "Complete the quest \"" + (q != null ? q.Name : m.UnlockedByQuest) + "\" to face " + m.Name + ".";
+            return false;
+        }
 
         void Log(string line)
         {
@@ -72,6 +114,14 @@ namespace Emberfall.Core
         {
             PlayerHp = MaxHitpoints;
             Mana = MaxMana;
+            _poisonLeft = 0;
+        }
+
+        /// <summary>Keeps HP and mana inside their maximums after gear or passives change.</summary>
+        void ClampVitals()
+        {
+            if (PlayerHp > MaxHitpoints) PlayerHp = MaxHitpoints;
+            if (Mana > MaxMana) Mana = MaxMana;
         }
 
         // ------------------------------------------------------------------ start / stop
@@ -86,7 +136,7 @@ namespace Emberfall.Core
                 return false;
             }
             string reason;
-            if (!CanFight(out reason))
+            if (!IsUnlocked(m, out reason) || !CanFight(out reason))
             {
                 Say(reason);
                 return false;
@@ -107,6 +157,8 @@ namespace Emberfall.Core
             CombatTarget = null;
             MonsterAlive = false;
             PlayerHp = MaxHitpoints;
+            _poisonLeft = 0;
+            EndCombatBuffs();
             if (!string.IsNullOrEmpty(reason)) Say(reason);
             Touch();
         }
@@ -126,7 +178,13 @@ namespace Emberfall.Core
         {
             MonsterHp = CombatTarget.Hitpoints;
             MonsterAlive = true;
+            MonsterEnraged = false;
             _monsterTimer = CombatTarget.AttackSeconds;
+            _monsterRegen = 0;
+            _regenBlocked = 0;
+            var breath = CombatTarget.FindAbility(MonsterAbilityKind.Breath);
+            _breathTimer = breath != null ? breath.Seconds : double.MaxValue;
+            if (CombatTarget.IsBoss) Log(CombatTarget.Name + " appears!");
         }
 
         // ------------------------------------------------------------------ the fight loop
@@ -142,23 +200,34 @@ namespace Emberfall.Core
 
             double remaining = deltaSeconds;
             int guard = 0;
-            while (remaining > 0 && InCombat && guard++ < 500000)
+            while (remaining > 0 && InCombat && guard++ < 1000000)
             {
+                UseCombatSkills();
+                if (!InCombat) break;
+
                 if (!MonsterAlive)
                 {
                     double wait = Math.Min(remaining, _respawnTimer);
+                    if (IsPoisoned) wait = Math.Min(wait, _poisonTick);
                     _respawnTimer -= wait;
                     remaining -= wait;
                     Regenerate(wait);
-                    if (_respawnTimer <= 0) SpawnMonster();
+                    TickPoison(wait);
+                    if (InCombat && _respawnTimer <= 0) SpawnMonster();
                     continue;
                 }
 
                 double step = Math.Min(remaining, Math.Min(_playerTimer, _monsterTimer));
+                step = Math.Min(step, _breathTimer);
+                if (IsPoisoned) step = Math.Min(step, _poisonTick);
+                step = Math.Max(0, Math.Min(step, NextActiveSkillEvent()));
                 _playerTimer -= step;
                 _monsterTimer -= step;
+                _breathTimer -= step;
                 remaining -= step;
                 Regenerate(step);
+                TickPoison(step);
+                if (!InCombat) break;
 
                 if (_playerTimer <= 0)
                 {
@@ -166,21 +235,74 @@ namespace Emberfall.Core
                     PlayerAttack();
                     if (!InCombat || !MonsterAlive) continue;
                 }
+                if (_breathTimer <= 0)
+                {
+                    var breath = CombatTarget.FindAbility(MonsterAbilityKind.Breath);
+                    _breathTimer = breath.Seconds;
+                    BreathAttack(breath);
+                    if (!InCombat) continue;
+                }
                 if (_monsterTimer <= 0)
                 {
-                    _monsterTimer += CombatTarget.AttackSeconds;
-                    MonsterAttack();
+                    _monsterTimer += MonsterAttackSeconds;
+                    MonsterTurn();
                 }
             }
         }
 
+        /// <summary>Seconds of combat time until a buff or cooldown changes (keeps active skills responsive).</summary>
+        double NextActiveSkillEvent()
+        {
+            double next = double.MaxValue;
+            foreach (var kv in _cooldowns) if (kv.Value > 0 && kv.Value < next) next = kv.Value;
+            foreach (var kv in _buffs) if (kv.Value > 0 && kv.Value < next) next = kv.Value;
+            return next < 0.05 ? 0.05 : next;
+        }
+
         void Regenerate(double seconds)
         {
+            TickActiveSkills(seconds);
+
             _regen += seconds * HpRegenPerSecond;
-            if (_regen < 1) return;
-            int whole = (int)_regen;
-            _regen -= whole;
-            PlayerHp = Math.Min(MaxHitpoints, PlayerHp + whole);
+            if (_regen >= 1)
+            {
+                int whole = (int)_regen;
+                _regen -= whole;
+                PlayerHp = Math.Min(MaxHitpoints, PlayerHp + whole);
+            }
+
+            if (!MonsterAlive || CombatTarget == null) return;
+            var regen = CombatTarget.FindAbility(MonsterAbilityKind.Regenerate);
+            if (regen == null) return;
+            if (_regenBlocked > 0)
+            {
+                _regenBlocked -= seconds;
+                return;
+            }
+            _monsterRegen += seconds * regen.Value;
+            if (_monsterRegen < 1) return;
+            int heal = (int)_monsterRegen;
+            _monsterRegen -= heal;
+            MonsterHp = Math.Min(CombatTarget.Hitpoints, MonsterHp + heal);
+        }
+
+        void TickPoison(double seconds)
+        {
+            if (!IsPoisoned) return;
+            _poisonLeft -= seconds;
+            _poisonTick -= seconds;
+            if (_poisonTick > 0) return;
+            _poisonTick += PoisonTickSeconds;
+            int dmg = Math.Max(1, Dice.Roll(_rng, _poisonDiceCount, _poisonDiceSides));
+            TakeDamage(dmg, "Poison burns you for " + dmg + ".", "the poison");
+        }
+
+        /// <summary>A saving throw: d20 + ability modifier + Defense proficiency vs DC. Natural 20 always saves.</summary>
+        bool PlayerSave(Ability ability, int dc, out int total)
+        {
+            int roll = _rng.Next(1, 21);
+            total = roll + SaveBonus(ability);
+            return roll == 20 || (roll != 1 && total >= dc);
         }
 
         double StyleMultiplier(CombatStyle style)
@@ -203,19 +325,10 @@ namespace Emberfall.Core
         void PlayerAttack()
         {
             var style = Style;
-            if (style == CombatStyle.Ranged)
+            if (style == CombatStyle.Ranged && !SpendArrow())
             {
-                var ammo = Equipment.GetStack(EquipSlot.Ammo);
-                if (ammo.IsEmpty)
-                {
-                    StopCombat("You've run out of arrows. You retreat.");
-                    return;
-                }
-                if (_rng.NextDouble() >= ArrowRecoverChance)
-                {
-                    int left = ammo.count - 1;
-                    Equipment.Set(EquipSlot.Ammo, left > 0 ? new ItemStack(ammo.itemId, left) : ItemStack.Empty);
-                }
+                StopCombat("You've run out of arrows. You retreat.");
+                return;
             }
 
             if (style == CombatStyle.Magic)
@@ -224,6 +337,15 @@ namespace Emberfall.Core
                 return;
             }
 
+            bool power = style == CombatStyle.Melee && _powerStrikeReady;
+            _powerStrikeReady = false;
+            WeaponAttack(style, power ? "Power Strike: " : "", power);
+        }
+
+        /// <summary>One weapon attack roll. Power Strike adds +5 to hit and rolls the damage dice twice.</summary>
+        void WeaponAttack(CombatStyle style, string prefix, bool power)
+        {
+            if (!MonsterAlive) return;
             var w = Weapon;
             int count = w != null && w.Style == style ? w.DiceCount : 1;
             int sides = w != null && w.Style == style ? w.DiceSides : 2;
@@ -231,18 +353,33 @@ namespace Emberfall.Core
 
             bool crit;
             int roll;
-            int bonus = ToHit(style);
+            int bonus = ToHit(style) + (power ? 5 : 0) + (IsActive(ActiveSkills.WarCry) ? 2 : 0);
             if (!RollAttack(bonus, CombatTarget.ArmorClass, out crit, out roll))
             {
-                Log("You miss the " + CombatTarget.Name + " (" + roll + "+" + bonus + " vs AC " + CombatTarget.ArmorClass + ").");
+                Log(prefix + "You miss the " + CombatTarget.Name + " (" + roll + "+" + bonus + " vs AC " + CombatTarget.ArmorClass + ").");
                 return;
             }
-            int damage = Math.Max(1, Dice.Roll(_rng, count, sides) + DamageBonus(style));
+            int dice = Dice.Roll(_rng, count, sides);
+            if (power) dice += Dice.Roll(_rng, count, sides);
+            int damage = Math.Max(1, dice + DamageBonus(style));
             if (crit) damage = (int)Math.Round(damage * CritDamage);
-            damage = Math.Max(1, (int)Math.Round(damage * StyleMultiplier(style)));
-            Log((crit ? "CRITICAL! " : "") + "You hit the " + CombatTarget.Name + " for " + damage
+            damage = Math.Max(1, (int)Math.Round(damage * StyleMultiplier(style) * DamageMultiplier));
+            Log(prefix + (crit ? "CRITICAL! " : "") + "You hit the " + CombatTarget.Name + " for " + damage
                 + " (" + roll + "+" + bonus + " vs AC " + CombatTarget.ArmorClass + ").");
             DealDamage(style, damage);
+        }
+
+        /// <summary>Uses one arrow (a quarter are recovered). False if the quiver is empty.</summary>
+        bool SpendArrow()
+        {
+            var ammo = Equipment.GetStack(EquipSlot.Ammo);
+            if (ammo.IsEmpty) return false;
+            if (_rng.NextDouble() >= ArrowRecoverChance)
+            {
+                int left = ammo.count - 1;
+                Equipment.Set(EquipSlot.Ammo, left > 0 ? new ItemStack(ammo.itemId, left) : ItemStack.Empty);
+            }
+            return true;
         }
 
         public SpellDef ActiveSpell
@@ -276,7 +413,7 @@ namespace Emberfall.Core
             if (spell == null) return;
             Mana -= spell.Mana;
 
-            int attackBonus = ToHit(CombatStyle.Magic);
+            int attackBonus = ToHit(CombatStyle.Magic) + (IsActive(ActiveSkills.WarCry) ? 2 : 0);
             int flat = DamageBonus(CombatStyle.Magic);
             int total = 0;
             var parts = new List<string>();
@@ -308,7 +445,7 @@ namespace Emberfall.Core
                 total += Math.Max(0, dmg);
             }
 
-            total = (int)Math.Round(total * StyleMultiplier(CombatStyle.Magic));
+            total = (int)Math.Round(total * StyleMultiplier(CombatStyle.Magic) * DamageMultiplier);
             string detail = parts.Count > 0 ? " [" + string.Join(", ", parts) + "]" : "";
             if (total <= 0)
             {
@@ -325,18 +462,41 @@ namespace Emberfall.Core
             MonsterHp -= dealt;
             AwardCombatXp(CombatStyles.Skill(style), dealt * XpPerDamage);
             AwardCombatXp(SkillId.Defense, dealt * DefenseXpPerDamage);
-            if (MonsterHp <= 0) KillMonster();
+
+            if (Tree.Has(PassiveStat.KsVampiric) && dealt > 0)
+                PlayerHp = Math.Min(MaxHitpoints, PlayerHp + Math.Max(1, (int)Math.Round(dealt * VampiricShare)));
+
+            var regen = CombatTarget.FindAbility(MonsterAbilityKind.Regenerate);
+            if (regen != null && regen.StopStyle == style && style != CombatStyle.None && dealt > 0)
+            {
+                if (_regenBlocked <= 0) Log("The " + CombatTarget.Name + " stops regenerating!");
+                _regenBlocked = regen.Seconds;
+            }
+
+            if (MonsterHp <= 0)
+            {
+                KillMonster();
+            }
+            else
+            {
+                var enrage = CombatTarget.FindAbility(MonsterAbilityKind.Enrage);
+                if (enrage != null && !MonsterEnraged && MonsterHp <= CombatTarget.Hitpoints * enrage.Value)
+                {
+                    MonsterEnraged = true;
+                    Log(enrage.Name + "! The " + CombatTarget.Name + " becomes enraged.");
+                }
+            }
             Touch();
         }
 
         void AwardCombatXp(SkillId skill, double baseXp)
         {
-            double xp = baseXp * XpMultiplier;
+            double xp = baseXp * (XpMultiplier + Passive(PassiveStat.CombatXpPct));
             int levels = Skills.AddXp(skill, xp);
             XpGained?.Invoke(skill, xp);
             if (levels > 0)
             {
-                Talents.AddPoints(levels);
+                Tree.AddPoints(levels);
                 Say("Level up! " + SkillInfo.Name(skill) + " is now level " + Skills.Level(skill)
                     + ". +" + levels + " skill point" + (levels > 1 ? "s" : "") + ".");
             }
@@ -349,16 +509,17 @@ namespace Emberfall.Core
         {
             var m = CombatTarget;
             MonsterAlive = false;
-            _respawnTimer = RespawnSeconds;
+            _respawnTimer = m.RespawnSeconds;
+            MonsterEnraged = false;
             int k;
             _kills.TryGetValue(m.Id, out k);
             _kills[m.Id] = k + 1;
 
-            PlayerHp = Math.Min(MaxHitpoints, PlayerHp + (int)Math.Ceiling(MaxHitpoints * HealOnKill));
-            int gold = _rng.Next(m.GoldMin, m.GoldMax + 1);
+            PlayerHp = Math.Min(MaxHitpoints, PlayerHp + (int)Math.Ceiling(MaxHitpoints * (HealOnKill + Passive(PassiveStat.HealOnKill))));
+            int gold = (int)Math.Round(_rng.Next(m.GoldMin, m.GoldMax + 1) * (1 + Passive(PassiveStat.GoldFind)));
             Gold += gold;
             var loot = new List<string> { gold + " gold" };
-            double luck = Math.Max(0.5, 1 + 0.1 * Mod(Ability.Luck));
+            double luck = Math.Max(0.5, 1 + 0.1 * Mod(Ability.Luck) + Passive(PassiveStat.DropChance));
             foreach (var d in m.Drops)
             {
                 if (_rng.NextDouble() >= d.Chance * luck) continue;
@@ -368,6 +529,16 @@ namespace Emberfall.Core
                 loot.Add(amount + " x " + (def != null ? def.Name : d.ItemId));
             }
             Log("The " + m.Name + " is defeated! Loot: " + string.Join(", ", loot) + ".");
+            if (m.IsBoss) Say(m.Name + " is defeated! Loot: " + string.Join(", ", loot) + ".");
+            CheckQuestProgress();
+        }
+
+        /// <summary>The monster's turn: one attack, or several with Multiattack.</summary>
+        void MonsterTurn()
+        {
+            var multi = CombatTarget.FindAbility(MonsterAbilityKind.Multiattack);
+            int attacks = multi != null ? Math.Max(1, (int)multi.Value) : 1;
+            for (int i = 0; i < attacks && InCombat && MonsterAlive; i++) MonsterAttack();
         }
 
         void MonsterAttack()
@@ -378,25 +549,91 @@ namespace Emberfall.Core
                 Log("You dodge the " + m.Name + "'s attack.");
                 return;
             }
+            int toHit = m.ToHit - (IsActive(ActiveSkills.WarCry) ? 2 : 0);
             int roll = _rng.Next(1, 21);
             bool crit = roll == 20;
-            if (roll == 1 || (!crit && roll + m.ToHit < ArmorClass))
+            if (roll == 1 || (!crit && roll + toHit < ArmorClass))
             {
-                Log("The " + m.Name + " misses you (" + roll + "+" + m.ToHit + " vs your AC " + ArmorClass + ").");
+                Log("The " + m.Name + " misses you (" + roll + "+" + toHit + " vs your AC " + ArmorClass + ").");
                 return;
             }
             int damage = Dice.Roll(_rng, m.DiceCount, m.DiceSides) + m.DamageBonus;
             if (crit) damage += Dice.Roll(_rng, m.DiceCount, m.DiceSides);
+            if (MonsterEnraged) damage = (int)Math.Round(damage * 1.5);
             damage = Math.Max(1, (int)Math.Round(damage * (1 - DamageReduction)));
+            int taken = TakeDamage(damage, (crit ? "CRITICAL! " : "") + "The " + m.Name + " hits you for " + damage + ".", "the " + m.Name);
+            if (!InCombat) return;
+
+            var drain = m.FindAbility(MonsterAbilityKind.Drain);
+            if (drain != null && taken > 0)
+            {
+                int heal = Math.Max(1, (int)Math.Round(taken * drain.Value));
+                MonsterHp = Math.Min(m.Hitpoints, MonsterHp + heal);
+                Log(drain.Name + ": the " + m.Name + " heals " + heal + ".");
+            }
+            var poison = m.FindAbility(MonsterAbilityKind.Poison);
+            if (poison != null && _rng.NextDouble() < poison.Chance)
+            {
+                int save;
+                if (PlayerSave(poison.Save, poison.DC, out save))
+                    Log("You resist the " + poison.Name.ToLowerInvariant() + " (" + AbilityInfo.ShortName(poison.Save) + " save " + save + " vs DC " + poison.DC + ").");
+                else
+                {
+                    if (!IsPoisoned) _poisonTick = PoisonTickSeconds;
+                    _poisonLeft = poison.Seconds;
+                    _poisonDiceCount = poison.DiceCount;
+                    _poisonDiceSides = poison.DiceSides;
+                    Log(poison.Name + ": you are poisoned (" + AbilityInfo.ShortName(poison.Save) + " save " + save + " vs DC " + poison.DC + ").");
+                }
+            }
+            var stun = m.FindAbility(MonsterAbilityKind.Stun);
+            if (stun != null && _rng.NextDouble() < stun.Chance)
+            {
+                int save;
+                if (Tree.Has(PassiveStat.KsUnwavering))
+                    Log(stun.Name + " has no effect: your stance is unwavering.");
+                else if (PlayerSave(stun.Save, stun.DC, out save))
+                    Log("You shrug off the " + stun.Name.ToLowerInvariant() + " (" + AbilityInfo.ShortName(stun.Save) + " save " + save + " vs DC " + stun.DC + ").");
+                else
+                {
+                    _playerTimer += stun.Seconds;
+                    Log(stun.Name + ": you are stunned for " + stun.Seconds + "s (" + AbilityInfo.ShortName(stun.Save) + " save " + save + " vs DC " + stun.DC + ").");
+                }
+            }
+        }
+
+        void BreathAttack(MonsterAbility breath)
+        {
+            int damage = Dice.Roll(_rng, breath.DiceCount, breath.DiceSides);
+            int save;
+            bool saved = PlayerSave(breath.Save, breath.DC, out save);
+            if (saved) damage /= 2;
+            damage = Math.Max(1, (int)Math.Round(damage * (1 - DamageReduction)));
+            TakeDamage(damage, breath.Name + "! You take " + damage + " (" + AbilityInfo.ShortName(breath.Save) + " save " + save
+                               + " vs DC " + breath.DC + (saved ? ", half" : ", failed") + ").", "the " + CombatTarget.Name);
+        }
+
+        /// <summary>Applies damage to you (through Mana Shield), eats food if needed, and handles defeat. Returns HP lost.</summary>
+        int TakeDamage(int damage, string logLine, string source)
+        {
+            if (IsActive(ActiveSkills.ManaShield) && Mana >= 1)
+            {
+                int absorbed = (int)Math.Min(damage, Math.Floor(Mana));
+                Mana -= absorbed;
+                damage -= absorbed;
+                logLine += " (Mana Shield absorbs " + absorbed + ")";
+            }
             PlayerHp -= damage;
-            Log((crit ? "CRITICAL! " : "") + "The " + m.Name + " hits you for " + damage + ".");
+            Log(logLine);
+            UseLowHealthSkills();
             TryAutoEat();
             if (PlayerHp <= 0)
             {
                 PlayerHp = 0;
-                StopCombat("You were defeated by the " + m.Name + "! You stagger back to safety. (Nothing was lost.)");
+                StopCombat("You were defeated by " + source + "! You stagger back to safety. (Nothing was lost.)");
             }
             Touch();
+            return damage;
         }
 
         /// <summary>Eats from the backpack when HP falls below the threshold: the food that heals closest to what's missing.</summary>
@@ -458,6 +695,8 @@ namespace Emberfall.Core
                 Mana = Clamp(save.mana, 0, MaxMana);
             }
             CombatTarget = Content.Monsters.Get(save.combatMonsterId);
+            string locked;
+            if (CombatTarget != null && !IsUnlocked(CombatTarget, out locked)) CombatTarget = null;
             if (CombatTarget != null)
             {
                 CurrentActivity = null;
