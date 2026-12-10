@@ -22,7 +22,7 @@ Install [Bun](https://bun.sh) once, then from this folder run:
 ```bash
 bun run build      # builds dist/ (open dist/index.html through any static server)
 bun run dev        # rebuilds on every change
-bun test           # 84 logic tests (combat, skills, tree, quests, saves...)
+bun test           # 84 logic tests (combat, skills, feats, farming, quests, saves...)
 bunx tsc --noEmit -p .   # type-check (needs TypeScript installed)
 ```
 
