@@ -10,7 +10,8 @@ import {
 } from "./combat";
 import { Backpack, Bank, Equipment, Toolbelt } from "./containers";
 import { GameContent, migrateItemId } from "./content";
-import { ActiveSkillDef, ActiveSkillTrigger, ActiveSkills, PassiveNode, PassiveNodeKind, PassiveStat, PassiveStats, PassiveTree } from "./passiveTree";
+import { ActiveSkillDef, ActiveSkillTrigger, ActiveSkills, FeatDef, FeatInfo, FeatSet, PassiveStat } from "./feats";
+import { RegionDatabase, RegionDef } from "./regions";
 import { ContainerSave, CurrentSaveVersion, QuestSave, SaveData, WorkerSave, newSave } from "./save";
 import { ContainerInfo, ContainerTierDef, GatherContainer, Worker, WorkerInfo } from "./storage";
 
@@ -37,13 +38,12 @@ const clamp = (v: number, min: number, max: number) => (v < min ? min : v > max 
 const fmt = (n: number) => Math.round(n).toLocaleString("en-US");
 
 /**
- * The whole game simulation: character, skills, storage, the idle activity loop, combat, quests, the passive
- * tree, containers and workers. DOM-free so it can be unit tested and simulated offline.
+ * The whole game simulation: character, feats, skills, storage, the idle activity loop, travel, combat, quests,
+ * containers and workers. DOM-free so it can be unit tested and simulated offline.
  */
 export class EmberfallGame {
-  static readonly PrestigeXpBonusPerLevel = 0.10;
-  static readonly PrestigeSellBonusPerLevel = 0.05;
-  static readonly PrestigePointsPerLevel = 3;
+  /** You get a feat when you create your character, then one every this many character levels. */
+  static readonly FeatEveryLevels = 5;
   static readonly BaseOfflineHours = 8;
   static readonly OfflineHoursPerEndurance = 0.5;
   static readonly BaseRareFindChance = 1 / 400;
@@ -60,8 +60,8 @@ export class EmberfallGame {
 
   readonly character = new CharacterSheet();
   readonly skills = new SkillSet();
-  /** Path of Exile-style passive tree, bought with skill points. Resets on prestige. */
-  readonly tree: PassiveTree;
+  /** D&D feats: one at creation, one every 5 character levels, and one per boss quest. */
+  readonly feats: FeatSet;
   readonly backpack: Backpack;
   readonly bank: Bank;
   readonly equipment: Equipment;
@@ -72,7 +72,15 @@ export class EmberfallGame {
   /** When on, production pulls missing inputs from the bank and output that doesn't fit goes to the bank. */
   bankLink = true;
   gold = 0;
-  prestigeLevel = 0;
+
+  /** Where you are. Gathering spots and monsters belong to regions. */
+  region: RegionDef;
+  /** Where you're headed, while travelling. */
+  travelTarget: RegionDef | null = null;
+  travelLeft = 0;
+  travelTotal = 0;
+  /** What to start when you arrive. */
+  private afterTravel: { kind: "activity" | "combat"; id: string } | null = null;
 
   /** A one-off message produced while loading (for example a save migration). */
   loadNotice: string | null = null;
@@ -89,7 +97,8 @@ export class EmberfallGame {
   readonly onXpGained = new GameEvent<[SkillId, number]>();
 
   constructor(readonly content: GameContent, seed = 0) {
-    this.tree = new PassiveTree(content.tree);
+    this.feats = new FeatSet(content.feats);
+    this.region = content.regions.start;
     this.backpack = new Backpack(content.items, Backpack.DefaultSize, migrateItemId);
     this.bank = new Bank(content.items, Bank.DefaultCapacity, migrateItemId);
     this.equipment = new Equipment(content.items, migrateItemId);
@@ -103,7 +112,6 @@ export class EmberfallGame {
 
   newGame(): void {
     this.character.resetToCreation();
-    this.prestigeLevel = 0;
     this.quests.clear();
     this.kills.clear();
     this.manualOnly.clear();
@@ -111,12 +119,14 @@ export class EmberfallGame {
     this.say(`Welcome to Emberfall. Spend your ${CharacterSheet.CreationPointBudget} ability points, then pick a skill to train.`);
   }
 
-  /** Resets everything a prestige resets: skills, tree, items, gold, containers, workers. */
+  /** Resets skills, feats, items, gold, travel, containers and workers. */
   private resetRun(): void {
     this.stopActivity(null);
     this.stopCombat(null);
     this.skills.reset();
-    this.tree.reset(this.prestigeStartingPoints);
+    this.feats.clear();
+    this.region = this.content.regions.start;
+    this.cancelTravel();
     this.resetActiveSkills();
     this.backpack.clear();
     this.bank.clear();
@@ -221,6 +231,8 @@ export class EmberfallGame {
   /** Returns null if the activity can run now, otherwise why not. */
   runProblem(a: ActivityDef): string | null {
     if (!this.levelMet(a)) return `Requires ${SkillInfo.name(a.skill)} level ${a.level}.`;
+    if (this.isTraveling) return `You're on the road to ${this.travelTarget!.name}.`;
+    if (!this.availableHere(a)) return `Found in ${this.regionsFor(a).map(r => r.name).join(" or ")}.`;
     if (a.tool !== ToolType.None && this.bestToolTier(a.tool) < a.toolTier)
       return `You need ${this.content.toolTierName(a.tool, a.toolTier)} or better.`;
     for (const input of a.inputs) {
@@ -328,6 +340,18 @@ export class EmberfallGame {
   /** Advances the player's activity, combat and every hired worker by real seconds. */
   tick(deltaSeconds: number): void {
     if (!(deltaSeconds > 0)) return;
+    if (this.isTraveling) {
+      this.tickWorkers(deltaSeconds);
+      this.tickActiveSkills(deltaSeconds);
+      this.mana = Math.min(this.maxMana, this.mana + this.manaRegen * deltaSeconds);
+      const leftover = this.tickTravel(deltaSeconds);
+      if (leftover > 0) this.tickHere(leftover, false);
+      return;
+    }
+    this.tickHere(deltaSeconds, true);
+  }
+
+  private tickHere(deltaSeconds: number, workers: boolean): void {
     if (!this.inCombat) {
       if (this.currentActivity && this.hasSkillingSkill) {
         // Small steps so skilling buffs last the right time offline too.
@@ -347,7 +371,7 @@ export class EmberfallGame {
       this.tickPlayer(deltaSeconds);
     }
     this.tickCombat(deltaSeconds);
-    this.tickWorkers(deltaSeconds);
+    if (workers) this.tickWorkers(deltaSeconds);
   }
 
   private tickPlayer(deltaSeconds: number): void {
@@ -381,8 +405,7 @@ export class EmberfallGame {
     const skillLevels = this.skills.addXp(a.skill, xp);
     this.onXpGained.emit(a.skill, xp);
     if (skillLevels > 0) {
-      this.tree.addPoints(skillLevels);
-      this.say(`Level up! ${SkillInfo.name(a.skill)} is now level ${this.skills.level(a.skill)}. +${skillLevels} skill point${skillLevels > 1 ? "s" : ""}.`);
+      this.say(`Level up! ${SkillInfo.name(a.skill)} is now level ${this.skills.level(a.skill)}.`);
       if (this.skills.level(a.skill) >= MaxLevel)
         this.say(`You've mastered ${SkillInfo.name(a.skill)}! Claim its mastery cloak on the Skills tab.`);
     }
@@ -391,9 +414,13 @@ export class EmberfallGame {
   }
 
   private giveCharacterXp(xp: number): void {
+    const picksBefore = this.featPicksEarned;
     const charLevels = this.character.addXp(xp * CharacterSheet.CharacterXpShare);
-    if (charLevels > 0)
-      this.say(`Character level ${this.character.level}! You gained ${charLevels * CharacterSheet.PointsPerLevel} ability point(s).`);
+    if (charLevels > 0) {
+      const newFeats = this.featPicksEarned - picksBefore;
+      this.say(`Character level ${this.character.level}! You gained ${charLevels * CharacterSheet.PointsPerLevel} ability point(s)`
+        + (newFeats > 0 ? ` and ${newFeats > 1 ? newFeats + " feats" : "a feat"} to choose (Feats tab).` : "."));
+    }
   }
 
   private rollRareFind(skill: SkillId): void {
@@ -513,13 +540,13 @@ export class EmberfallGame {
     return this.character.baseScore(a) + this.equipmentBonus(a) + this.passiveInt(a as number as PassiveStat);
   }
 
-  /** Total of a stat from allocated passive nodes. */
+  /** Total of a stat from your feats. */
   passive(s: PassiveStat): number {
-    return this.tree.value(s);
+    return this.feats.value(s);
   }
 
   passiveInt(s: PassiveStat): number {
-    return Math.round(this.tree.value(s));
+    return Math.round(this.feats.value(s));
   }
 
   private static styleDamageStat(style: CombatStyle): PassiveStat {
@@ -533,7 +560,7 @@ export class EmberfallGame {
   /** Multiplier on all damage you deal: passives, Glass Cannon and Hunter's Mark. */
   get damageMultiplier(): number {
     return (1 + this.passive(PassiveStat.DamagePct))
-      * (this.tree.has(PassiveStat.KsGlassCannon) ? 1.4 : 1)
+      * (this.feats.has(PassiveStat.KsGlassCannon) ? 1.4 : 1)
       * (this.isActive(ActiveSkills.HuntersMark) ? 1.2 : 1);
   }
 
@@ -552,13 +579,13 @@ export class EmberfallGame {
   get maxHitpoints(): number {
     const base = 40 + 4 * this.character.level + 5 * (this.skills.level(SkillId.Vitality) - 1)
       + 10 * this.mod(Ability.Constitution) + 5 * this.mod(Ability.Endurance);
-    return Math.max(10, Math.round(base * (1 + this.passive(PassiveStat.MaxHpPct)) * (this.tree.has(PassiveStat.KsGlassCannon) ? 0.75 : 1)));
+    return Math.max(10, Math.round(base * (1 + this.passive(PassiveStat.MaxHpPct)) * (this.feats.has(PassiveStat.KsGlassCannon) ? 0.75 : 1)));
   }
 
   get maxMana(): number {
     const base = 20 + 3 * this.skills.level(SkillId.Magic) + 10 * this.mod(Ability.Intelligence);
     return Math.max(10, Math.round(base * (1 + this.passive(PassiveStat.ManaPct))
-      * (this.tree.has(PassiveStat.KsArcaneOverflow) ? 2 : 1) * (this.tree.has(PassiveStat.KsGracefulPlate) ? 0.85 : 1)));
+      * (this.feats.has(PassiveStat.KsArcaneOverflow) ? 2 : 1) * (this.feats.has(PassiveStat.KsGracefulPlate) ? 0.85 : 1)));
   }
 
   get manaRegen(): number {
@@ -574,13 +601,13 @@ export class EmberfallGame {
 
   /** Pieces of heavy armour worn. Each costs -1 to spell attacks and spell save DC. */
   get heavyArmourPieces(): number {
-    if (this.tree.has(PassiveStat.KsGracefulPlate)) return 0;
+    if (this.feats.has(PassiveStat.KsGracefulPlate)) return 0;
     return this.equipment.worn().filter(d => d.weight === ArmourWeight.Heavy).length;
   }
 
   /** Most DEX can add to AC: +3 in robes or no armour, +2 in leathers, 0 in any heavy armour. */
   get dexCapForAC(): number {
-    if (this.tree.has(PassiveStat.KsGracefulPlate)) return 3;
+    if (this.feats.has(PassiveStat.KsGracefulPlate)) return 3;
     switch (this.heaviestArmour) {
       case ArmourWeight.Heavy: return 0;
       case ArmourWeight.Medium: return 2;
@@ -591,7 +618,8 @@ export class EmberfallGame {
   /** Armor Class: 10 + DEX (capped by armour) + gear defense / 6 + Defense level / 10 + passives. */
   get armorClass(): number {
     return 10 + Math.min(this.dexCapForAC, this.mod(Ability.Dexterity)) + Math.floor(this.gearDefense() / 6)
-      + Math.floor(this.skills.level(SkillId.Defense) / 10) + this.passiveInt(PassiveStat.ArmorClass);
+      + Math.floor(this.skills.level(SkillId.Defense) / 10) + this.passiveInt(PassiveStat.ArmorClass)
+      + (this.isActive(ActiveSkills.Shield) ? 5 : 0);
   }
 
   /** Saving throw bonus: ability modifier + Defense proficiency. */
@@ -633,8 +661,9 @@ export class EmberfallGame {
       if (matches) power += def.attack;
     }
     const damageLevel = style === CombatStyle.Melee ? this.skills.level(SkillId.Strength) : this.styleLevel(style);
+    const rage = style === CombatStyle.Melee && this.isActive(ActiveSkills.Rage) ? 2 + Math.floor(this.skills.level(SkillId.Strength) / 30) : 0;
     return this.mod(CombatStyles.governingAbility(style)) + Math.floor(damageLevel / 10) + Math.floor(power / 4)
-      + this.passiveInt(EmberfallGame.styleDamageStat(style));
+      + this.passiveInt(EmberfallGame.styleDamageStat(style)) + rage;
   }
 
   get spellSaveDC(): number {
@@ -647,8 +676,8 @@ export class EmberfallGame {
   }
 
   get evasion(): number {
-    if (this.tree.has(PassiveStat.KsUnwavering)) return 0;
-    return clamp(0.02 * this.mod(Ability.Agility) + this.passive(PassiveStat.Evasion) + (this.isActive(ActiveSkills.Shadowstep) ? 0.3 : 0), 0, 0.6);
+    if (this.feats.has(PassiveStat.KsUnwavering)) return 0;
+    return clamp(0.02 * this.mod(Ability.Agility) + this.passive(PassiveStat.Evasion) + (this.isActive(ActiveSkills.PatientDefense) ? 0.3 : 0), 0, 0.6);
   }
 
   get attackSpeed(): number {
@@ -680,28 +709,27 @@ export class EmberfallGame {
     const category = SkillInfo.category(skill);
     if (category === SkillCategory.Gathering) {
       speed += this.passive(PassiveStat.GatherSpeed);
-      if (this.tree.has(PassiveStat.KsPatientGatherer)) speed -= 0.2;
+      if (this.feats.has(PassiveStat.KsPatientGatherer)) speed -= 0.2;
     } else if (category === SkillCategory.Production) {
       speed += this.passive(PassiveStat.ProductionSpeed);
-      if (this.tree.has(PassiveStat.KsMasterArtisan)) speed -= 0.15;
+      if (this.feats.has(PassiveStat.KsMasterArtisan)) speed -= 0.15;
       if (this.isActive(ActiveSkills.ArtisansFocus)) speed += 0.5;
     }
     return Math.max(0.5, speed);
   }
 
   get xpMultiplier(): number {
-    return Math.max(0.5, 1 + 0.03 * this.mod(Ability.Wisdom) + this.passive(PassiveStat.XpPct)
-      + EmberfallGame.PrestigeXpBonusPerLevel * this.prestigeLevel);
+    return Math.max(0.5, 1 + 0.03 * this.mod(Ability.Wisdom) + this.passive(PassiveStat.XpPct));
   }
 
   get bonusYieldChance(): number {
     if (this.isActive(ActiveSkills.BountifulHarvest)) return 1;
-    return Math.max(0, 0.02 * this.mod(Ability.Luck) + this.passive(PassiveStat.YieldChance) + (this.tree.has(PassiveStat.KsPatientGatherer) ? 0.25 : 0));
+    return Math.max(0, 0.02 * this.mod(Ability.Luck) + this.passive(PassiveStat.YieldChance) + (this.feats.has(PassiveStat.KsPatientGatherer) ? 0.25 : 0));
   }
 
   get conservationChance(): number {
     return Math.min(0.75, Math.max(0, 0.02 * this.mod(Ability.Luck) + this.passive(PassiveStat.SaveMaterials)
-      + (this.tree.has(PassiveStat.KsMasterArtisan) ? 0.25 : 0)));
+      + (this.feats.has(PassiveStat.KsMasterArtisan) ? 0.25 : 0)));
   }
 
   get rareFindChance(): number {
@@ -1014,11 +1042,10 @@ export class EmberfallGame {
     return true;
   }
 
-  // ================================================================== economy, tree, prestige, containers, workers
+  // ================================================================== economy, feats, travel, containers, workers
 
   get sellMultiplier(): number {
-    return Math.max(0.5, 1 + 0.02 * this.mod(Ability.Charisma) + this.passive(PassiveStat.SellPrice)
-      + EmberfallGame.PrestigeSellBonusPerLevel * this.prestigeLevel);
+    return Math.max(0.5, 1 + 0.02 * this.mod(Ability.Charisma) + this.passive(PassiveStat.SellPrice));
   }
 
   sellPrice(def: ItemDef | null): number {
@@ -1038,96 +1065,233 @@ export class EmberfallGame {
     return earned;
   }
 
-  /** Skill points you start each run with: 3 per prestige plus permanent quest rewards. */
-  get prestigeStartingPoints(): number {
-    return EmberfallGame.PrestigePointsPerLevel * this.prestigeLevel + this.questSkillPoints;
+  // ------------------------------------------------------------------ feats
+
+  /** Feats earned so far: one at creation, one every 5 character levels, one per completed boss quest. */
+  get featPicksEarned(): number {
+    return 1 + Math.floor(this.character.level / EmberfallGame.FeatEveryLevels) + this.questFeats;
   }
 
-  /** Gold to take one node back off the tree. */
-  get refundCost(): number {
-    return 25 + 10 * this.character.level;
+  get featPicksLeft(): number {
+    return Math.max(0, this.featPicksEarned - this.feats.count);
   }
 
-  get prestigeRequirement(): number {
-    return 100 + 25 * this.prestigeLevel;
+  /** The character level that gives the next feat, or 0 past the last one. */
+  get nextFeatLevel(): number {
+    const next = (Math.floor(this.character.level / EmberfallGame.FeatEveryLevels) + 1) * EmberfallGame.FeatEveryLevels;
+    return next <= MaxLevel ? next : 0;
   }
 
-  get canPrestige(): boolean {
-    return this.skills.totalLevel >= this.prestigeRequirement;
+  /** Each prerequisite of a feat and whether you meet it. */
+  featRequirements(f: FeatDef): { text: string; met: boolean }[] {
+    const p = f.prereqs;
+    const out: { text: string; met: boolean }[] = [];
+    if (p.characterLevel) out.push({ text: `Character level ${p.characterLevel}`, met: this.character.level >= p.characterLevel });
+    for (const [a, v] of p.abilities ?? []) out.push({ text: `${AbilityInfo.shortName(a)} ${v}`, met: this.character.baseScore(a) >= v });
+    for (const [sk, v] of p.skills ?? []) out.push({ text: `${SkillInfo.name(sk)} ${v}`, met: this.skills.level(sk) >= v });
+    for (const id of p.feats ?? []) out.push({ text: this.content.feats.get(id)?.name ?? id, met: this.feats.hasFeat(id) });
+    return out;
   }
 
-  /** Allocates a node, and every node on the cheapest path to it if it isn't connected yet. */
-  allocatePassive(nodeId: string): boolean {
-    if (this.tree.isAllocated(nodeId)) return false;
-    const path = this.tree.pathTo(nodeId);
-    if (path.length === 0) {
-      this.say("That node can't be reached.");
+  /** Null if you can take the feat now, otherwise why not. */
+  featProblem(id: string): string | null {
+    const f = this.content.feats.get(id);
+    if (!f) return "Unknown feat.";
+    if (this.feats.hasFeat(id)) return "You already have it.";
+    if (!this.character.creationComplete) return "Finish creating your character first.";
+    const missing = this.featRequirements(f).filter(r => !r.met).map(r => r.text);
+    if (missing.length > 0) return `Requires ${missing.join(", ")}.`;
+    if (this.featPicksLeft <= 0)
+      return this.nextFeatLevel > 0 ? `Your next feat comes at character level ${this.nextFeatLevel}.` : "You have no feats left to choose.";
+    return null;
+  }
+
+  takeFeat(id: string): boolean {
+    const problem = this.featProblem(id);
+    if (problem) {
+      this.say(problem);
       return false;
     }
-    const cost = this.tree.pathCost(path);
-    if (this.tree.points < cost) {
-      this.say(`That needs ${cost} skill points (you have ${this.tree.points}).`);
-      return false;
-    }
-    for (const id of path) {
-      this.tree.allocate(id);
-      const node = this.content.tree.get(id)!;
-      if (node.activeSkillId)
-        this.say(`New active skill: ${ActiveSkills.get(node.activeSkillId)!.name}. It's used automatically; toggle it on the Combat tab.`);
-      if (node.kind === PassiveNodeKind.Keystone && node.mods.length > 0)
-        this.say(`Keystone: ${node.name}. ${PassiveStats.describe(node.mods[0].stat, node.mods[0].value)}`);
-    }
+    const f = this.content.feats.get(id)!;
+    this.feats.add(id);
+    const effects = FeatInfo.effects(f);
+    this.say(`New feat: ${f.name}. ${effects.join(" ")}${f.activeSkillId ? " It's used automatically; switch it to manual on the Combat tab." : ""}`);
     this.clampVitals();
     this.touch();
     return true;
   }
 
-  /** Takes a node back for gold, if the rest of the tree stays connected. */
-  refundPassive(nodeId: string): boolean {
-    if (!this.tree.isAllocated(nodeId)) return false;
-    if (!this.tree.canRefund(nodeId)) {
-      this.say("Other nodes depend on that one. Refund the outer ones first.");
+  /** Gold to swap a feat back out for a new choice. */
+  get featRetrainCost(): number {
+    return 50 * Math.max(1, this.character.level);
+  }
+
+  /** Null if the feat can be retrained, otherwise why not. */
+  retrainProblem(id: string): string | null {
+    if (!this.feats.hasFeat(id)) return "You don't have that feat.";
+    const dependent = this.feats.taken.map(t => this.content.feats.get(t)!).find(t => t.prereqs.feats?.includes(id));
+    if (dependent) return `${dependent.name} needs it. Retrain that first.`;
+    if (this.gold < this.featRetrainCost) return `Retraining a feat costs ${fmt(this.featRetrainCost)} gold.`;
+    return null;
+  }
+
+  /** Gives a feat back (for gold) so you can choose again. */
+  retrainFeat(id: string): boolean {
+    const problem = this.retrainProblem(id);
+    if (problem) {
+      this.say(problem);
       return false;
     }
-    if (this.gold < this.refundCost) {
-      this.say(`Refunding a node costs ${this.refundCost} gold.`);
-      return false;
+    const f = this.content.feats.get(id)!;
+    this.gold -= this.featRetrainCost;
+    this.feats.remove(id);
+    if (f.activeSkillId) {
+      this.buffs.delete(f.activeSkillId);
+      if (f.activeSkillId === ActiveSkills.BrutalStrike || f.activeSkillId === ActiveSkills.DivineSmite
+        || f.activeSkillId === ActiveSkills.StunningStrike || f.activeSkillId === ActiveSkills.SneakAttack) this.pendingStrikes.delete(f.activeSkillId);
     }
-    this.gold -= this.refundCost;
-    this.tree.refund(nodeId);
     this.clampVitals();
+    this.say(`You unlearn ${f.name}. Choose a new feat on the Feats tab.`);
     this.touch();
     return true;
   }
 
-  get resetTreeCost(): number {
-    return this.refundCost * this.tree.allocatedCount;
+  // ------------------------------------------------------------------ travel
+
+  get isTraveling(): boolean {
+    return this.travelTarget !== null;
   }
 
-  resetTree(): boolean {
-    if (this.tree.allocatedCount === 0) return false;
-    const cost = this.resetTreeCost;
-    if (this.gold < cost) {
-      this.say(`Resetting the tree costs ${fmt(cost)} gold.`);
+  /** Null if you can travel there, otherwise why not. */
+  regionProblem(r: RegionDef): string | null {
+    if (this.character.level < r.minCharacterLevel) return `${r.name} needs character level ${r.minCharacterLevel}.`;
+    return null;
+  }
+
+  travelSecondsTo(r: RegionDef): number {
+    return this.content.regions.travelSeconds(this.region, r);
+  }
+
+  /** Sets off for a region. Optionally starts an activity or a fight on arrival. */
+  travelTo(regionId: string, after: { kind: "activity" | "combat"; id: string } | null = null): boolean {
+    const r = this.content.regions.get(regionId);
+    if (!r) return false;
+    if (!this.character.creationComplete) {
+      this.say("Finish creating your character first (Character tab).");
       return false;
     }
-    this.gold -= cost;
-    const points = this.tree.refundAll();
-    this.clampVitals();
-    this.say(`Passive tree reset. ${points} skill points returned.`);
+    const problem = this.regionProblem(r);
+    if (problem) {
+      this.say(problem);
+      return false;
+    }
+    if (r === this.region && !this.isTraveling) {
+      this.afterTravel = null;
+      if (after) this.startAfterTravel(after);
+      return true;
+    }
+    this.stopActivity(null);
+    this.stopCombat(null);
+    this.travelTarget = r;
+    this.travelTotal = this.content.regions.travelSeconds(this.region, r);
+    this.travelLeft = this.travelTotal;
+    this.afterTravel = after;
+    this.say(`You set off for ${r.name} (${Math.round(this.travelTotal)}s).`);
     this.touch();
     return true;
   }
 
-  prestige(): boolean {
-    if (!this.canPrestige) {
-      this.say(`Prestige needs a total skill level of ${this.prestigeRequirement}.`);
+  /** Turns back: you stay where you were. */
+  cancelTravel(): void {
+    if (!this.travelTarget) return;
+    this.travelTarget = null;
+    this.travelLeft = 0;
+    this.travelTotal = 0;
+    this.afterTravel = null;
+    this.touch();
+  }
+
+  get travelProgress(): number {
+    return this.isTraveling && this.travelTotal > 0 ? clamp(1 - this.travelLeft / this.travelTotal, 0, 1) : 0;
+  }
+
+  /** Advances travel; returns the seconds left over after arriving (0 if still on the road). */
+  private tickTravel(seconds: number): number {
+    if (!this.travelTarget) return seconds;
+    this.travelLeft -= seconds;
+    if (this.travelLeft > 0) return 0;
+    const leftover = -this.travelLeft;
+    const after = this.afterTravel;
+    this.region = this.travelTarget;
+    this.travelTarget = null;
+    this.travelLeft = 0;
+    this.travelTotal = 0;
+    this.afterTravel = null;
+    this.say(`You arrive in ${this.region.name}.`);
+    if (after) this.startAfterTravel(after);
+    this.touch();
+    return leftover;
+  }
+
+  private startAfterTravel(after: { kind: "activity" | "combat"; id: string }): void {
+    if (after.kind === "activity") this.startActivity(after.id);
+    else this.startCombat(after.id);
+  }
+
+  /** Regions where you can do this gathering activity; empty if it works anywhere. */
+  regionsFor(a: ActivityDef): RegionDef[] {
+    return this.content.regions.regionsFor(a.id);
+  }
+
+  /** True if the activity can be done where you are. */
+  availableHere(a: ActivityDef): boolean {
+    const regions = this.regionsFor(a);
+    return regions.length === 0 || regions.includes(this.region);
+  }
+
+  monsterRegion(m: MonsterDef): RegionDef | null {
+    return this.content.regions.byDisplayName(m.area);
+  }
+
+  /** The closest region you can reach that has this activity, or null. */
+  nearestRegionFor(a: ActivityDef): RegionDef | null {
+    let best: RegionDef | null = null;
+    for (const r of this.regionsFor(a)) {
+      if (this.regionProblem(r)) continue;
+      if (!best || Math.abs(r.index - this.region.index) < Math.abs(best.index - this.region.index)) best = r;
+    }
+    return best;
+  }
+
+  /** Starts an activity, travelling first if it's found elsewhere. */
+  goAndStartActivity(activityId: string): boolean {
+    const a = this.content.activities.get(activityId);
+    if (!a) return false;
+    if (this.availableHere(a) && !this.isTraveling) return this.startActivity(activityId);
+    const r = this.nearestRegionFor(a);
+    if (!r) {
+      this.say(`${a.name} is only found in ${this.regionsFor(a).map(x => x.name).join(" or ")}, which you can't reach yet.`);
       return false;
     }
-    this.prestigeLevel++;
-    this.resetRun();
-    this.say(`You prestige! Prestige ${this.prestigeLevel}: +${Math.round(EmberfallGame.PrestigeXpBonusPerLevel * this.prestigeLevel * 100)}% skill XP, and you start with ${this.prestigeStartingPoints} skill points.`);
-    return true;
+    if (!this.levelMet(a)) {
+      this.say(`Requires ${SkillInfo.name(a.skill)} level ${a.level}.`);
+      return false;
+    }
+    return this.travelTo(r.id, { kind: "activity", id: activityId });
+  }
+
+  /** Starts a fight, travelling to the monster's region first if needed. */
+  goAndFight(monsterId: string): boolean {
+    const m = this.content.monsters.get(monsterId);
+    if (!m) return false;
+    const r = this.monsterRegion(m);
+    if (!r || (r === this.region && !this.isTraveling)) return this.startCombat(monsterId);
+    const problem = this.lockReason(m);
+    if (problem) {
+      this.say(problem);
+      return false;
+    }
+    return this.travelTo(r.id, { kind: "combat", id: monsterId });
   }
 
   nextContainerTier(c: GatherContainer): ContainerTierDef | null {
@@ -1200,11 +1364,11 @@ export class EmberfallGame {
 
   get workerSpeedMultiplier(): number {
     return Math.max(0.3, (1 + this.passive(PassiveStat.WorkerSpeed) + 0.03 * this.mod(Ability.Charisma))
-      * (this.tree.has(PassiveStat.KsIronPurse) ? 0.65 : 1));
+      * (this.feats.has(PassiveStat.KsIronPurse) ? 0.65 : 1));
   }
 
   get wageMultiplier(): number {
-    if (this.tree.has(PassiveStat.KsIronPurse)) return 0;
+    if (this.feats.has(PassiveStat.KsIronPurse)) return 0;
     return Math.max(0.4, 1 - this.passive(PassiveStat.WageReduction) - 0.03 * this.mod(Ability.Charisma));
   }
 
@@ -1393,7 +1557,10 @@ export class EmberfallGame {
   private poisonDiceCount = 0;
   private poisonDiceSides = 0;
 
-  private powerStrikeReady = false;
+  /** Strike abilities waiting for your next attack (Brutal Strike, Divine Smite, Stunning Strike, Sneak Attack). */
+  private readonly pendingStrikes = new Set<string>();
+  /** Monster attacks still lost to Stunning Strike. */
+  private monsterStunnedAttacks = 0;
 
   get isPoisoned(): boolean {
     return this.poisonLeft > 0;
@@ -1426,9 +1593,9 @@ export class EmberfallGame {
 
   /** HP regained per second in combat: 0.5% of max HP, +10% per CON modifier, plus passives. */
   get hpRegenPerSecond(): number {
-    if (this.tree.has(PassiveStat.KsVampiric)) return 0;
+    if (this.feats.has(PassiveStat.KsVampiric)) return 0;
     const regen = this.maxHitpoints * 0.005 * Math.max(0.5, 1 + 0.1 * this.mod(Ability.Constitution)) * (1 + this.passive(PassiveStat.HpRegenPct));
-    return this.tree.has(PassiveStat.KsArcaneOverflow) ? regen / 2 : regen;
+    return this.feats.has(PassiveStat.KsArcaneOverflow) ? regen / 2 : regen;
   }
 
   private get monsterAttackSeconds(): number {
@@ -1498,7 +1665,7 @@ export class EmberfallGame {
       this.say("Finish creating your character first (Character tab).");
       return false;
     }
-    const problem = this.lockReason(m) ?? this.fightProblem();
+    const problem = this.lockReason(m) ?? this.regionFightProblem(m) ?? this.fightProblem();
     if (problem) {
       this.say(problem);
       return false;
@@ -1524,6 +1691,13 @@ export class EmberfallGame {
     this.touch();
   }
 
+  /** Null if the monster lives where you are, otherwise where to go. */
+  regionFightProblem(m: MonsterDef): string | null {
+    if (this.isTraveling) return `You're on the road to ${this.travelTarget!.name}.`;
+    const r = this.monsterRegion(m);
+    return r && r !== this.region ? `The ${m.name} lives in ${r.name}. Travel there first.` : null;
+  }
+
   private fightProblem(): string | null {
     if (this.style === CombatStyle.Ranged && this.equipment.isEmpty(EquipSlot.Ammo)) return "You need arrows in your ammo slot to fight with a bow.";
     return null;
@@ -1537,6 +1711,7 @@ export class EmberfallGame {
     this.monsterTimer = t.attackSeconds;
     this.monsterRegen = 0;
     this.regenBlocked = 0;
+    this.monsterStunnedAttacks = 0;
     const breath = t.findAbility(MonsterAbilityKind.Breath);
     this.breathTimer = breath ? breath.seconds : Number.MAX_VALUE;
     if (t.isBoss) this.log(`${t.name} appears!`);
@@ -1640,7 +1815,7 @@ export class EmberfallGame {
   /** A saving throw: d20 + ability modifier + Defense proficiency vs DC. Natural 20 always saves. */
   private playerSave(ability: Ability, dc: number): { saved: boolean; total: number } {
     const roll = this.rng.next(1, 21);
-    const total = roll + this.saveBonus(ability);
+    const total = roll + this.saveBonus(ability) + (this.isActive(ActiveSkills.Bless) ? this.rng.next(1, 5) : 0);
     return { saved: roll === 20 || (roll !== 1 && total >= dc), total };
   }
 
@@ -1651,9 +1826,20 @@ export class EmberfallGame {
     return 1;
   }
 
-  /** d20 + bonus vs AC. Natural 1 misses; your crit range always hits and crits. */
+  /** True while your attacks roll with advantage (Reckless Attack, Faerie Fire). */
+  get hasAdvantage(): boolean {
+    return this.isActive(ActiveSkills.RecklessAttack) || this.isActive(ActiveSkills.FaerieFire);
+  }
+
+  /** Flat and rolled bonuses from buffs on top of toHit(): Bardic Inspiration +2, Bless +1d4. */
+  private buffAttackBonus(): number {
+    return (this.isActive(ActiveSkills.BardicInspiration) ? 2 : 0) + (this.isActive(ActiveSkills.Bless) ? this.rng.next(1, 5) : 0);
+  }
+
+  /** d20 + bonus vs AC (two d20s, keep the higher, with advantage). Natural 1 misses; your crit range always hits and crits. */
   private rollAttack(bonus: number, ac: number): { hit: boolean; crit: boolean; roll: number } {
-    const roll = this.rng.next(1, 21);
+    let roll = this.rng.next(1, 21);
+    if (this.hasAdvantage) roll = Math.max(roll, this.rng.next(1, 21));
     const crit = roll >= 21 - this.critRange;
     if (roll === 1) return { hit: false, crit: false, roll };
     if (crit) return { hit: true, crit, roll };
@@ -1666,17 +1852,16 @@ export class EmberfallGame {
       this.stopCombat("You've run out of arrows. You retreat.");
       return;
     }
-    if (style === CombatStyle.Magic) {
-      this.castSpell();
-      return;
-    }
-    const power = style === CombatStyle.Melee && this.powerStrikeReady;
-    this.powerStrikeReady = false;
-    this.weaponAttack(style, power ? "Power Strike: " : "", power);
+    if (style === CombatStyle.Magic) this.castSpell();
+    else this.weaponAttack(style, "", true);
+    this.spiritualWeaponStrike();
   }
 
-  /** One weapon attack roll. Power Strike adds +5 to hit and rolls the damage dice twice. */
-  private weaponAttack(style: CombatStyle, prefix: string, power: boolean): void {
+  /**
+   * One weapon attack roll. With strikes on, it uses whatever strike abilities are waiting:
+   * Brutal Strike (+5 to hit, damage dice twice), Divine Smite, Stunning Strike and Sneak Attack (on a hit).
+   */
+  private weaponAttack(style: CombatStyle, prefix: string, strikes: boolean): void {
     if (!this.monsterAlive) return;
     const t = this.combatTarget!;
     const w = this.weapon;
@@ -1686,19 +1871,64 @@ export class EmberfallGame {
       count = 1;
       sides = 2;
     }
-    const bonus = this.toHit(style) + (power ? 5 : 0) + (this.isActive(ActiveSkills.WarCry) ? 2 : 0);
+    const melee = style === CombatStyle.Melee;
+    const brutal = strikes && melee && this.pendingStrikes.delete(ActiveSkills.BrutalStrike);
+    if (brutal) prefix += "Brutal Strike: ";
+    const bonus = this.toHit(style) + (brutal ? 5 : 0) + this.buffAttackBonus();
     const r = this.rollAttack(bonus, t.armorClass);
+    const vs = `${r.roll}+${bonus} vs AC ${t.armorClass}${this.hasAdvantage ? ", advantage" : ""}`;
     if (!r.hit) {
-      this.log(`${prefix}You miss the ${t.name} (${r.roll}+${bonus} vs AC ${t.armorClass}).`);
+      this.log(`${prefix}You miss the ${t.name} (${vs}).`);
       return;
     }
     let dice = Dice.roll(this.rng, count, sides);
-    if (power) dice += Dice.roll(this.rng, count, sides);
-    let damage = Math.max(1, dice + this.damageBonus(style));
+    if (brutal) dice += Dice.roll(this.rng, count, sides);
+    const extras: string[] = [];
+    let extra = 0;
+    if (strikes && melee && this.pendingStrikes.delete(ActiveSkills.DivineSmite)) {
+      const d = Dice.roll(this.rng, 2 + Math.floor(this.skills.level(SkillId.Attack) / 30), 8);
+      extra += d;
+      extras.push(`smite +${d}`);
+    }
+    if (strikes && this.pendingStrikes.delete(ActiveSkills.SneakAttack)) {
+      const d = Dice.roll(this.rng, 1 + Math.floor(this.styleLevel(style) / 15), 6);
+      extra += d;
+      extras.push(`sneak attack +${d}`);
+    }
+    if (this.isActive(ActiveSkills.Hex)) {
+      const d = Dice.roll(this.rng, 1, 6);
+      extra += d;
+      extras.push(`hex +${d}`);
+    }
+    let damage = Math.max(1, dice + extra + this.damageBonus(style));
     if (r.crit) damage = Math.round(damage * this.critDamage);
     damage = Math.max(1, Math.round(damage * this.styleMultiplier(style) * this.damageMultiplier));
-    this.log(`${prefix}${r.crit ? "CRITICAL! " : ""}You hit the ${t.name} for ${damage} (${r.roll}+${bonus} vs AC ${t.armorClass}).`);
+    const detail = extras.length > 0 ? `, ${extras.join(", ")}` : "";
+    this.log(`${prefix}${r.crit ? "CRITICAL! " : ""}You hit the ${t.name} for ${damage} (${vs}${detail}).`);
+    const stunning = strikes && melee && this.pendingStrikes.delete(ActiveSkills.StunningStrike);
     this.dealDamage(style, damage);
+    if (stunning && this.monsterAlive) this.tryStun(t);
+  }
+
+  /** Stunning Strike: the monster saves (d20 + its save bonus) against DC 8 + Attack proficiency + WIS modifier. */
+  private tryStun(t: MonsterDef): void {
+    const dc = 8 + EmberfallGame.proficiency(this.skills.level(SkillId.Attack)) + this.mod(Ability.Wisdom);
+    const save = this.rng.next(1, 21) + t.saveBonus;
+    if (save >= dc) {
+      this.log(`Stunning Strike: the ${t.name} shakes it off (${save} vs DC ${dc}).`);
+      return;
+    }
+    this.monsterStunnedAttacks = 2;
+    this.log(`Stunning Strike: the ${t.name} is stunned and loses its next 2 attacks (${save} vs DC ${dc}).`);
+  }
+
+  /** Spiritual Weapon: a sure hit for 1d8 + WIS modifier + 1 per 10 Magic levels after each of your attacks. */
+  private spiritualWeaponStrike(): void {
+    if (!this.isActive(ActiveSkills.SpiritualWeapon) || !this.inCombat || !this.monsterAlive) return;
+    const dmg = Math.max(1, Math.round((Dice.roll(this.rng, 1, 8) + this.mod(Ability.Wisdom) + Math.floor(this.skills.level(SkillId.Magic) / 10))
+      * this.damageMultiplier));
+    this.log(`Your spiritual weapon strikes the ${this.combatTarget!.name} for ${dmg}.`);
+    this.dealDamage(CombatStyle.Magic, dmg);
   }
 
   /** Uses one arrow (a quarter are recovered). False if the quiver is empty. */
@@ -1738,7 +1968,7 @@ export class EmberfallGame {
     if (!spell) return;
     this.mana -= spell.mana;
 
-    const attackBonus = this.toHit(CombatStyle.Magic) + (this.isActive(ActiveSkills.WarCry) ? 2 : 0);
+    const attackBonus = this.toHit(CombatStyle.Magic) + this.buffAttackBonus();
     const flat = this.damageBonus(CombatStyle.Magic);
     let total = 0;
     const parts: string[] = [];
@@ -1763,6 +1993,11 @@ export class EmberfallGame {
       if (crit) dmg = Math.round(dmg * this.critDamage);
       total += Math.max(0, dmg);
     }
+    if (total > 0 && this.isActive(ActiveSkills.Hex)) {
+      const d = Dice.roll(this.rng, 1, 6);
+      total += d;
+      parts.push(`hex +${d}`);
+    }
 
     total = Math.round(total * this.styleMultiplier(CombatStyle.Magic) * this.damageMultiplier);
     const detail = parts.length > 0 ? ` [${parts.join(", ")}]` : "";
@@ -1780,7 +2015,7 @@ export class EmberfallGame {
     this.monsterHp -= dealt;
     this.giveCombatXp(style, dealt * EmberfallGame.XpPerDamage, false);
 
-    if (this.tree.has(PassiveStat.KsVampiric) && dealt > 0)
+    if (this.feats.has(PassiveStat.KsVampiric) && dealt > 0)
       this.playerHp = Math.min(this.maxHitpoints, this.playerHp + Math.max(1, Math.round(dealt * EmberfallGame.VampiricShare)));
 
     const regen = t.findAbility(MonsterAbilityKind.Regenerate);
@@ -1805,10 +2040,7 @@ export class EmberfallGame {
     const xp = baseXp * (this.xpMultiplier + this.passive(PassiveStat.CombatXpPct));
     const levels = this.skills.addXp(skill, xp);
     this.onXpGained.emit(skill, xp);
-    if (levels > 0) {
-      this.tree.addPoints(levels);
-      this.say(`Level up! ${SkillInfo.name(skill)} is now level ${this.skills.level(skill)}. +${levels} skill point${levels > 1 ? "s" : ""}.`);
-    }
+    if (levels > 0) this.say(`Level up! ${SkillInfo.name(skill)} is now level ${this.skills.level(skill)}.`);
     this.giveCharacterXp(xp);
   }
 
@@ -1837,6 +2069,11 @@ export class EmberfallGame {
 
   /** The monster's turn: one attack, or several with Multiattack. */
   private monsterTurn(): void {
+    if (this.monsterStunnedAttacks > 0) {
+      this.monsterStunnedAttacks--;
+      this.log(`The ${this.combatTarget!.name} is stunned and can't attack.`);
+      return;
+    }
     const multi = this.combatTarget!.findAbility(MonsterAbilityKind.Multiattack);
     const attacks = multi ? Math.max(1, Math.floor(multi.value)) : 1;
     for (let i = 0; i < attacks && this.inCombat && this.monsterAlive; i++) this.monsterAttack();
@@ -1844,11 +2081,16 @@ export class EmberfallGame {
 
   private monsterAttack(): void {
     const m = this.combatTarget!;
+    if (this.isActive(ActiveSkills.MistyStep)) {
+      this.buffs.delete(ActiveSkills.MistyStep);
+      this.log(`Misty Step! You vanish and the ${m.name}'s attack hits only mist.`);
+      return;
+    }
     if (this.rng.nextDouble() < this.evasion) {
       this.log(`You dodge the ${m.name}'s attack.`);
       return;
     }
-    const toHit = m.toHit - (this.isActive(ActiveSkills.WarCry) ? 2 : 0);
+    const toHit = m.toHit - (this.isActive(ActiveSkills.BardicInspiration) ? 2 : 0) + (this.isActive(ActiveSkills.RecklessAttack) ? 3 : 0);
     const roll = this.rng.next(1, 21);
     const crit = roll === 20;
     const ac = this.armorClass;
@@ -1859,7 +2101,7 @@ export class EmberfallGame {
     let damage = Dice.roll(this.rng, m.diceCount, m.diceSides) + m.damageBonus;
     if (crit) damage += Dice.roll(this.rng, m.diceCount, m.diceSides);
     if (this.monsterEnraged) damage = Math.round(damage * 1.5);
-    damage = Math.max(1, Math.round(damage * (1 - this.damageReduction)));
+    damage = Math.max(1, Math.round(damage * (1 - this.damageReduction) * this.attackDamageTakenMultiplier));
     const taken = this.takeDamage(damage, `${crit ? "CRITICAL! " : ""}The ${m.name} hits you for ${damage}.`, `the ${m.name}`);
     if (!this.inCombat) return;
 
@@ -1884,7 +2126,7 @@ export class EmberfallGame {
     }
     const stun = m.findAbility(MonsterAbilityKind.Stun);
     if (stun && this.rng.nextDouble() < stun.chance) {
-      if (this.tree.has(PassiveStat.KsUnwavering)) {
+      if (this.feats.has(PassiveStat.KsUnwavering)) {
         this.log(`${stun.name} has no effect: your stance is unwavering.`);
       } else {
         const s = this.playerSave(stun.save, stun.dc);
@@ -1898,6 +2140,11 @@ export class EmberfallGame {
     }
   }
 
+  /** Rage (30% less) and Uncanny Dodge (half) on monster weapon attacks. */
+  private get attackDamageTakenMultiplier(): number {
+    return (this.isActive(ActiveSkills.Rage) ? 0.7 : 1) * (this.isActive(ActiveSkills.UncannyDodge) ? 0.5 : 1);
+  }
+
   private breathAttack(breath: MonsterAbility): void {
     let damage = Dice.roll(this.rng, breath.diceCount, breath.diceSides);
     const s = this.playerSave(breath.save, breath.dc);
@@ -1909,11 +2156,11 @@ export class EmberfallGame {
 
   /** Applies damage to you (through Mana Shield), eats food if needed, and handles defeat. Returns HP lost. */
   private takeDamage(damage: number, logLine: string, source: string): number {
-    if (this.isActive(ActiveSkills.ManaShield) && this.mana >= 1) {
+    if (this.isActive(ActiveSkills.ArcaneWard) && this.mana >= 1) {
       const absorbed = Math.min(damage, Math.floor(this.mana));
       this.mana -= absorbed;
       damage -= absorbed;
-      logLine += ` (Mana Shield absorbs ${absorbed})`;
+      logLine += ` (Arcane Ward absorbs ${absorbed})`;
     }
     this.playerHp -= damage;
     this.log(logLine);
@@ -1960,10 +2207,10 @@ export class EmberfallGame {
   private readonly buffs = new Map<string, number>();
   private readonly manualOnly = new Set<string>();
 
-  /** True if the passive tree has this skill's node allocated. */
+  /** True if one of your feats grants this ability. */
   hasActiveSkill(id: string): boolean {
-    const node = this.content.tree.findSkillNode(id);
-    return !!node && this.tree.isAllocated(node.id);
+    const f = this.content.feats.forActiveSkill(id);
+    return !!f && this.feats.hasFeat(f.id);
   }
 
   get unlockedActiveSkills(): ActiveSkillDef[] {
@@ -1972,6 +2219,11 @@ export class EmberfallGame {
 
   isActive(id: string): boolean {
     return (this.buffs.get(id) ?? 0) > 0;
+  }
+
+  /** True while a strike ability is waiting for your next attack. */
+  isPending(id: string): boolean {
+    return this.pendingStrikes.has(id);
   }
 
   buffLeft(id: string): number {
@@ -1992,26 +2244,32 @@ export class EmberfallGame {
     this.touch();
   }
 
-  /** Null if the skill can be used now, otherwise why not. */
+  /** Null if the ability can be used now, otherwise why not. */
   activeSkillProblem(id: string): string | null {
     const def = ActiveSkills.get(id);
-    if (!def || !this.hasActiveSkill(id)) return "Unlock it on the passive tree first.";
+    if (!def || !this.hasActiveSkill(id)) return "Take its feat first (Feats tab).";
     if (this.cooldownLeft(id) > 0) return `${def.name} is ready in ${Math.ceil(this.cooldownLeft(id))}s.`;
+    if (this.pendingStrikes.has(id)) return `${def.name} is ready for your next attack.`;
     if (def.style !== CombatStyle.None && this.style !== def.style) return `${def.name} needs a ${CombatStyles.name(def.style).toLowerCase()} weapon.`;
+    if (def.weaponOnly && this.style === CombatStyle.Magic) return `${def.name} needs a melee or ranged weapon.`;
+    if (def.mana > 0 && this.mana < def.mana) return `${def.name} needs ${def.mana} mana.`;
     switch (def.trigger) {
       case ActiveSkillTrigger.Gathering:
         return this.currentActivity && this.currentActivity.isGathering ? null : "Use it while gathering.";
       case ActiveSkillTrigger.Production:
         return this.currentActivity && !this.currentActivity.isGathering ? null : "Use it while making things.";
+      case ActiveSkillTrigger.LowHealth:
+        if (!this.inCombat) return "Use it in a fight.";
+        return this.playerHp >= this.maxHitpoints ? "You're at full health." : null;
       default:
         if (!this.inCombat) return "Use it in a fight.";
         if (id === ActiveSkills.Volley && this.equipment.isEmpty(EquipSlot.Ammo)) return "No arrows.";
-        if (id !== ActiveSkills.SecondWind && !this.monsterAlive) return "Wait for the next monster.";
+        if (!this.monsterAlive) return "Wait for the next monster.";
         return null;
     }
   }
 
-  /** Uses a skill by hand. */
+  /** Uses an ability by hand. */
   useActiveSkill(id: string): boolean {
     const problem = this.activeSkillProblem(id);
     if (problem) {
@@ -2023,13 +2281,27 @@ export class EmberfallGame {
     return true;
   }
 
+  private heal(amount: number, what: string): void {
+    const before = this.playerHp;
+    this.playerHp = Math.min(this.maxHitpoints, this.playerHp + Math.max(1, Math.round(amount)));
+    this.log(`${what}! You recover ${this.playerHp - before} HP.`);
+  }
+
   private activate(def: ActiveSkillDef): void {
     this.cooldowns.set(def.id, def.cooldown);
     if (def.duration > 0) this.buffs.set(def.id, def.duration);
+    if (def.mana > 0) this.mana = Math.max(0, this.mana - def.mana);
     switch (def.id) {
-      case ActiveSkills.PowerStrike:
-        this.powerStrikeReady = true;
-        this.log("You wind up a Power Strike.");
+      case ActiveSkills.BrutalStrike:
+      case ActiveSkills.DivineSmite:
+      case ActiveSkills.StunningStrike:
+      case ActiveSkills.SneakAttack:
+        this.pendingStrikes.add(def.id);
+        this.log(`You ready ${def.name}.`);
+        break;
+      case ActiveSkills.ActionSurge:
+        this.log("Action Surge!");
+        for (let i = 0; i < 2 && this.inCombat && this.monsterAlive; i++) this.playerAttack();
         break;
       case ActiveSkills.Volley:
         this.log("You loose a Volley!");
@@ -2038,12 +2310,15 @@ export class EmberfallGame {
           this.weaponAttack(CombatStyle.Ranged, "Volley: ", false);
         }
         break;
-      case ActiveSkills.SecondWind: {
-        const heal = Math.ceil(this.maxHitpoints * EmberfallGame.SecondWindHeal);
-        this.playerHp = Math.min(this.maxHitpoints, this.playerHp + heal);
-        this.log(`Second Wind! You recover ${heal} HP.`);
+      case ActiveSkills.SecondWind:
+        this.heal(this.maxHitpoints * EmberfallGame.SecondWindHeal, "Second Wind");
         break;
-      }
+      case ActiveSkills.LayOnHands:
+        this.heal(5 * this.character.level, "Lay on Hands");
+        break;
+      case ActiveSkills.HealingWord:
+        this.heal(Dice.roll(this.rng, 2, 4) + 3 * Math.max(0, this.mod(Ability.Wisdom)) + this.skills.level(SkillId.Magic) / 2, "Healing Word");
+        break;
       case ActiveSkills.ArtisansFocus:
       case ActiveSkills.BountifulHarvest:
         this.say(`${def.name}! ${def.description}`);
@@ -2063,29 +2338,32 @@ export class EmberfallGame {
     }
   }
 
-  /** Auto-uses combat skills that are ready. Second Wind waits for low health. */
+  /** Auto-uses combat abilities that are ready. Healing waits for low health. */
   private useCombatSkills(): void {
     if (!this.inCombat) return;
     for (const id of ActiveSkills.ids) {
       const def = ActiveSkills.get(id)!;
-      if (def.trigger !== ActiveSkillTrigger.InCombat || !this.isAutoUse(id)) continue;
-      if (id === ActiveSkills.PowerStrike && this.powerStrikeReady) continue;
+      if (def.trigger !== ActiveSkillTrigger.InCombat || !this.isAutoUse(id) || !this.hasActiveSkill(id)) continue;
       if (!this.activeSkillProblem(id)) this.activate(def);
       if (!this.inCombat) return;
     }
     this.useLowHealthSkills();
   }
 
+  /** Below 40% HP, uses ready healing abilities one at a time until you're back above it. */
   private useLowHealthSkills(): void {
-    if (!this.inCombat || this.playerHp <= 0 || this.playerHp >= this.maxHitpoints * EmberfallGame.SecondWindThreshold) return;
-    if (!this.isAutoUse(ActiveSkills.SecondWind)) return;
-    if (!this.activeSkillProblem(ActiveSkills.SecondWind)) this.activate(ActiveSkills.get(ActiveSkills.SecondWind)!);
+    for (const id of ActiveSkills.ids) {
+      if (!this.inCombat || this.playerHp <= 0 || this.playerHp >= this.maxHitpoints * EmberfallGame.SecondWindThreshold) return;
+      const def = ActiveSkills.get(id)!;
+      if (def.trigger !== ActiveSkillTrigger.LowHealth || !this.isAutoUse(id) || !this.hasActiveSkill(id)) continue;
+      if (!this.activeSkillProblem(id)) this.activate(def);
+    }
   }
 
   private useSkillingSkills(): void {
     if (!this.currentActivity) return;
     for (const id of [ActiveSkills.ArtisansFocus, ActiveSkills.BountifulHarvest]) {
-      if (!this.isAutoUse(id)) continue;
+      if (!this.isAutoUse(id) || !this.hasActiveSkill(id)) continue;
       if (!this.activeSkillProblem(id)) this.activate(ActiveSkills.get(id)!);
     }
   }
@@ -2094,16 +2372,20 @@ export class EmberfallGame {
     return this.hasActiveSkill(ActiveSkills.ArtisansFocus) || this.hasActiveSkill(ActiveSkills.BountifulHarvest);
   }
 
-  /** Combat buffs end when the fight does. Cooldowns keep running. */
+  /** Combat buffs and readied strikes end when the fight does. Cooldowns keep running. */
   private endCombatBuffs(): void {
-    this.powerStrikeReady = false;
-    for (const id of [ActiveSkills.ManaShield, ActiveSkills.HuntersMark, ActiveSkills.WarCry, ActiveSkills.Shadowstep]) this.buffs.delete(id);
+    this.pendingStrikes.clear();
+    this.monsterStunnedAttacks = 0;
+    for (const id of ActiveSkills.ids) {
+      const def = ActiveSkills.get(id)!;
+      if (def.trigger === ActiveSkillTrigger.InCombat) this.buffs.delete(id);
+    }
   }
 
   private resetActiveSkills(): void {
     this.cooldowns.clear();
     this.buffs.clear();
-    this.powerStrikeReady = false;
+    this.pendingStrikes.clear();
   }
 
   // ================================================================== quests
@@ -2128,9 +2410,9 @@ export class EmberfallGame {
     return this.content.quests.all.reduce((n, q) => n + q.questPoints, 0);
   }
 
-  /** Permanent skill points earned from quests (added to every run's starting points). */
-  get questSkillPoints(): number {
-    return this.content.quests.all.reduce((n, q) => n + (this.questState(q.id) === QuestStatus.Complete ? q.rewardSkillPoints : 0), 0);
+  /** Bonus feats earned from completed quests. */
+  get questFeats(): number {
+    return this.content.quests.all.reduce((n, q) => n + (this.questState(q.id) === QuestStatus.Complete ? q.rewardFeats : 0), 0);
   }
 
   acceptQuest(questId: string): boolean {
@@ -2200,23 +2482,17 @@ export class EmberfallGame {
       this.store(item.itemId, item.count, null);
       rewards.push(`${item.count} x ${this.def(item.itemId)?.name ?? item.itemId}`);
     }
-    if (q.rewardSkillPoints > 0) {
-      this.tree.addPoints(q.rewardSkillPoints);
-      rewards.push(`${q.rewardSkillPoints} permanent skill point${q.rewardSkillPoints > 1 ? "s" : ""}`);
-    }
+    if (q.rewardFeats > 0) rewards.push(`${q.rewardFeats > 1 ? q.rewardFeats + " bonus feats" : "a bonus feat"} (Feats tab)`);
     this.say(`Quest complete: ${q.name}! Rewards: ${rewards.join(", ")}.${q.unlocks ? ` Unlocked: ${q.unlocks}.` : ""}`);
     this.touch();
     return true;
   }
 
-  /** Quest XP isn't boosted by your XP multipliers, but does grant skill points on level-ups. */
+  /** Quest XP isn't boosted by your XP multipliers. */
   private grantQuestXp(skill: SkillId, xp: number): void {
     const levels = this.skills.addXp(skill, xp);
     this.onXpGained.emit(skill, xp);
-    if (levels > 0) {
-      this.tree.addPoints(levels);
-      this.say(`Level up! ${SkillInfo.name(skill)} is now level ${this.skills.level(skill)}.`);
-    }
+    if (levels > 0) this.say(`Level up! ${SkillInfo.name(skill)} is now level ${this.skills.level(skill)}.`);
   }
 
   /** Lets you know once when an active quest is ready to hand in. */
@@ -2241,7 +2517,10 @@ export class EmberfallGame {
     save.savedAtMs = nowMs;
     this.character.writeTo(save);
     save.skillXp = this.skills.write();
-    this.tree.writeTo(save);
+    save.feats = [...this.feats.taken];
+    save.region = this.region.id;
+    save.travelTo = this.travelTarget ? this.travelTarget.id : null;
+    save.travelLeft = this.travelLeft;
     save.backpack = this.backpack.toArray();
     save.bank = this.bank.toList();
     save.worn = this.equipment.toArray();
@@ -2250,7 +2529,6 @@ export class EmberfallGame {
     save.activityId = this.currentActivity ? this.currentActivity.id : null;
     save.activityProgress = this.progressSeconds;
     save.gold = this.gold;
-    save.prestigeLevel = this.prestigeLevel;
 
     save.meleeStance = this.stances[CombatStyle.Melee];
     save.rangedStance = this.stances[CombatStyle.Ranged];
@@ -2271,7 +2549,7 @@ export class EmberfallGame {
 
   /**
    * Save version 6: the old Melee skill (id 7) is now Attack; Strength gets the same XP, and Vitality gets
-   * Defense's XP (Vitality would have earned about as much). Returns the levels gained, for skill points.
+   * Defense's XP (Vitality would have earned about as much). Returns the levels gained.
    */
   private splitOldMeleeSkill(): number {
     const melee = this.skills.getXp(SkillId.Attack);
@@ -2285,8 +2563,7 @@ export class EmberfallGame {
     const newAbilities = this.character.readFrom(save);
     this.skills.read(save.skillXp);
     const splitLevels = version < 6 ? this.splitOldMeleeSkill() : 0;
-    this.tree.readFrom(save);
-    if (splitLevels > 0) this.tree.addPoints(splitLevels);
+    this.feats.load(save.feats);
     this.backpack.load(save.backpack);
     this.bank.load(save.bank);
     if (version >= 3) this.equipment.load(save.worn);
@@ -2296,7 +2573,6 @@ export class EmberfallGame {
     this.currentActivity = this.content.activities.get(save.activityId);
     this.progressSeconds = this.currentActivity ? Math.max(0, save.activityProgress || 0) : 0;
     this.gold = Math.max(0, save.gold || 0);
-    this.prestigeLevel = Math.max(0, save.prestigeLevel || 0);
 
     for (const c of this.containers) c.load(save.containers?.find(s => s && s.skill === c.skill), this.content.items, migrateItemId);
     for (const w of this.workers) w.load(save.workers?.find(s => s && s.skill === w.skill));
@@ -2330,33 +2606,39 @@ export class EmberfallGame {
     }
     this.combatTarget = this.content.monsters.get(save.combatMonsterId);
     if (this.combatTarget && !this.isUnlocked(this.combatTarget)) this.combatTarget = null;
+
+    // Travel. Saves from before regions start wherever their current activity or fight is.
+    this.travelTarget = null;
+    this.travelLeft = this.travelTotal = 0;
+    this.afterTravel = null;
+    this.region = this.content.regions.get(save.region) ?? this.content.regions.start;
+    if (version < 7) {
+      const here = this.combatTarget ? this.monsterRegion(this.combatTarget)
+        : this.currentActivity ? this.regionsFor(this.currentActivity)[0] ?? null : null;
+      if (here && !this.regionProblem(here)) this.region = here;
+    }
+    const to = this.content.regions.get(save.travelTo);
+    if (to && to !== this.region && (save.travelLeft ?? 0) > 0) {
+      this.travelTarget = to;
+      this.travelTotal = this.content.regions.travelSeconds(this.region, to);
+      this.travelLeft = Math.min(save.travelLeft!, this.travelTotal);
+    }
+    if (this.combatTarget && this.regionFightProblem(this.combatTarget)) this.combatTarget = null;
+    if (this.currentActivity && !this.availableHere(this.currentActivity)) this.currentActivity = null;
     if (this.combatTarget) {
       this.currentActivity = null;
       this.spawnMonster();
       this.playerTimer = this.playerAttackSeconds;
     }
 
-    // Saves from before the passive tree: refund every skill point spent on the old upgrades.
-    if (version < 5 && save.talentRanks) {
-      let refunded = 0;
-      for (const rank of save.talentRanks) {
-        const r = clamp(rank || 0, 0, 5);
-        refunded += (r * (r + 1)) / 2;
-      }
-      this.tree.addPoints(refunded);
-      this.loadNotice = "Skill points now buy nodes on the new passive tree (Skill tree tab). "
-        + (refunded > 0 ? `${refunded} points from your old upgrades were refunded. ` : "")
-        + `You have ${this.tree.points} points to spend.`;
-    }
+    if (version < 7 && this.character.creationComplete)
+      this.loadNotice = "The skill tree and prestige are gone. In their place you choose D&D feats: one at creation, one every 5 character levels and one per boss quest. "
+        + `You have ${this.featPicksLeft} to choose on the Feats tab. Monsters and gathering spots now belong to regions: use the Travel tab to move between them.`;
 
     if (version < 6 && version >= 4)
       this.loadNotice = (this.loadNotice ? this.loadNotice + " " : "")
-        + "Melee is now Attack + Strength, and the new Vitality skill holds your hit points. Your Melee XP went to both, Vitality took over from Defense's HP"
-        + (splitLevels > 0 ? `, and you got ${splitLevels} skill points for the new levels.` : ".")
+        + "Melee is now Attack + Strength, and the new Vitality skill holds your hit points. Your Melee XP went to both, and Vitality took over from Defense's HP."
         + " Pick a training stance on the Combat tab.";
-
-    // Saves from before skill points existed: award one point per level already earned.
-    if (version < 2) this.tree.addPoints(this.skills.totalLevel - SkillCount);
 
     const beltEmpty = Toolbelt.Types.every(t => !this.toolbelt.get(t));
     if (version < 3 || beltEmpty) this.moveCarriedToolsToToolbelt();

@@ -10,8 +10,9 @@ import type { ItemStack } from "./basics";
  * 4: combat (hit points, mana, target, spell, auto-eat, kill counts).
  * 5: passive tree replaces talents, active skills, quests.
  * 6: Melee becomes Attack + Strength, new Vitality skill, training stances.
+ * 7 (web only): feats replace the passive tree and prestige; regions and travel.
  */
-export const CurrentSaveVersion = 6;
+export const CurrentSaveVersion = 7;
 
 export interface ContainerSave {
   skill: number;
@@ -87,13 +88,18 @@ export interface SaveData {
   selectedSpellId?: string | null;
   autoEatThreshold?: number;
   kills?: KillCount[];
+
+  feats?: string[];
+  region?: string;
+  travelTo?: string | null;
+  travelLeft?: number;
 }
 
 export function newSave(): SaveData {
   return {
     version: CurrentSaveVersion,
     bank: [],
-    passiveNodes: [],
+    feats: [],
     manualSkills: [],
     quests: [],
     containers: [],

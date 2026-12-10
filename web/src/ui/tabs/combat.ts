@@ -1,6 +1,7 @@
 import { CombatStyle, SkillId } from "../../core/basics";
 import { CombatStyles, MonsterDef, TrainingStances } from "../../core/combat";
-import { ActiveSkills } from "../../core/passiveTree";
+import { ActiveSkills } from "../../core/feats";
+import type { RegionDef } from "../../core/regions";
 import type { App, Tab } from "../app";
 import { Bar, button, clear, el, fmt, setText, toggle } from "../dom";
 
@@ -20,6 +21,7 @@ export class CombatTab implements Tab {
   readonly label = "Combat";
   readonly root = el("section", "split");
   private readonly monsterRows: MonsterRow[] = [];
+  private readonly regionHeads: { region: RegionDef; here: HTMLElement; go: HTMLButtonElement }[] = [];
 
   private readonly fightTitle = el("div", "panel-title");
   private readonly fightInfo = el("div", "muted");
@@ -47,15 +49,18 @@ export class CombatTab implements Tab {
   constructor(private readonly app: App) {
     const g = app.game;
     const list = el("div", "panel monster-list");
-    for (const area of g.content.monsters.areas) {
-      list.appendChild(el("div", "list-heading", area));
-      for (const m of g.content.monsters.all.filter(x => x.area === area)) {
+    for (const region of g.content.regions.all) {
+      const here = el("span", "here-tag");
+      const go = button("Travel", () => g.travelTo(region.id), "btn-small");
+      this.regionHeads.push({ region, here, go });
+      list.appendChild(el("div", "region-head", el("div", "list-heading", region.name), el("span", "muted", `Lv ${region.levels}`), here, go));
+      for (const m of g.content.monsters.all.filter(x => x.area === region.name)) {
         const row: MonsterRow = {
           def: m,
           root: el("div", "card monster" + (m.isBoss ? " boss" : "")),
           kills: el("div", "muted"),
           lock: el("div", "note bad"),
-          fight: button("Fight", () => g.startCombat(m.id), "btn-primary"),
+          fight: button("Fight", () => g.goAndFight(m.id), "btn-primary"),
         };
         const traits: string[] = [];
         if (m.weakness !== CombatStyle.None) traits.push("Weak to " + CombatStyles.name(m.weakness));
@@ -95,7 +100,7 @@ export class CombatTab implements Tab {
         el("div", "fighter", this.monsterName, this.monsterHp.root, this.monsterSwing.root, this.monsterInfo)),
       eat, this.status,
       el("div", "section-title", "Training stance"), this.stanceRow, this.stanceInfo,
-      el("div", "section-title", "Active skills (unlock them on the skill tree)"), this.skillRow,
+      el("div", "section-title", "Abilities (from your feats)"), this.skillRow,
       el("div", "section-title", "Spells (wield a staff to cast)"), this.spellRow,
       el("div", "section-title", "Battle log"), this.feed));
 
@@ -118,14 +123,25 @@ export class CombatTab implements Tab {
     setText(this.monsterInfo, m ? [m.description, ...m.abilities.map(a => a.describe())].join("\n") : "Pick a monster. Swords and tools are Melee, bows are Archery, staffs are Magic.");
     this.retreat.disabled = !g.inCombat;
 
+    for (const h of this.regionHeads) {
+      const isHere = h.region === g.region && !g.isTraveling;
+      const heading = g.travelTarget === h.region ? "Travelling here" : isHere ? "You are here" : "";
+      setText(h.here, heading);
+      const problem = g.regionProblem(h.region);
+      h.go.classList.toggle("hidden", isHere || g.travelTarget === h.region);
+      setText(h.go, problem ? `Needs level ${h.region.minCharacterLevel}` : `Travel (${g.travelSecondsTo(h.region)}s)`);
+      h.go.disabled = !!problem;
+    }
     for (const row of this.monsterRows) {
       const kills = g.killCount(row.def.id);
       setText(row.kills, kills > 0 ? `Defeated ${fmt(kills)} times` : "Not yet defeated");
-      const lock = g.lockReason(row.def);
+      const region = g.monsterRegion(row.def);
+      const away = !!region && (region !== g.region || g.isTraveling);
+      const lock = g.lockReason(row.def) ?? (away && region ? g.regionProblem(region) : null);
       setText(row.lock, lock ?? "");
       const current = m === row.def;
       toggle(row.root, "active", current);
-      setText(row.fight, current ? "Fighting" : lock ? "Locked" : "Fight");
+      setText(row.fight, current ? "Fighting" : lock ? "Locked" : away ? "Travel & fight" : "Fight");
       row.fight.disabled = current || !!lock;
     }
     for (const [p, b] of this.eatButtons) toggle(b, "selected", Math.round(g.autoEatThreshold * 100) === p);
@@ -166,13 +182,13 @@ export class CombatTab implements Tab {
       this.skillKey = key;
       clear(this.skillRow);
       this.skillViews.length = 0;
-      if (unlocked.length === 0) this.skillRow.appendChild(el("span", "muted", "None yet. Skill nodes on the passive tree unlock them."));
+      if (unlocked.length === 0) this.skillRow.appendChild(el("span", "muted", "None yet. Many feats (Feats tab) grant an ability, like Second Wind or Divine Smite."));
       for (const def of unlocked) {
         const auto = el("input");
         auto.type = "checkbox";
         auto.addEventListener("change", () => g.setAutoUse(def.id, auto.checked));
         const use = button(def.name, () => g.useActiveSkill(def.id), "btn-small");
-        use.title = `${def.description} Cooldown ${def.cooldown}s.`;
+        use.title = `${def.description} Cooldown ${def.cooldown}s.${def.mana > 0 ? ` Costs ${def.mana} mana.` : ""}`;
         const root = el("span", "skill-chip", use, el("label", "muted", auto, " Auto"));
         this.skillViews.push({ id: def.id, use, auto, root });
         this.skillRow.appendChild(root);
@@ -199,6 +215,7 @@ export class CombatTab implements Tab {
     for (const id of ActiveSkills.ids) {
       const left = g.buffLeft(id);
       if (left > 0) parts.push(`${ActiveSkills.get(id)!.name} ${Math.ceil(left)}s`);
+      else if (g.isPending(id)) parts.push(`${ActiveSkills.get(id)!.name} ready`);
     }
     if (g.monsterEnraged && m) parts.push(`${m.name} is ENRAGED`);
     const breath = g.breathCountdown;
@@ -208,8 +225,8 @@ export class CombatTab implements Tab {
     for (const v of this.skillViews) {
       const def = ActiveSkills.get(v.id)!;
       const cd = g.cooldownLeft(v.id), buff = g.buffLeft(v.id);
-      setText(v.use, def.name + (buff > 0 ? ` (${Math.ceil(buff)}s)` : cd > 0 ? ` [${Math.ceil(cd)}s]` : ""));
-      toggle(v.root, "live", buff > 0);
+      setText(v.use, def.name + (buff > 0 ? ` (${Math.ceil(buff)}s)` : g.isPending(v.id) ? " (ready)" : cd > 0 ? ` [${Math.ceil(cd)}s]` : ""));
+      toggle(v.root, "live", buff > 0 || g.isPending(v.id));
     }
   }
 }

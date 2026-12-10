@@ -114,7 +114,7 @@ export class QuestsTab implements Tab {
     if (q.rewardCombatXp > 0) rewards.push(`${fmt(q.rewardCombatXp)} combat XP, split by your training stance (${TrainingStances.describe(g.style, g.stance(g.style))}, 25% Vitality)`);
     for (const r of q.rewardXp) rewards.push(`${fmt(r.xp)} ${SkillInfo.name(r.skill)} XP`);
     for (const item of q.rewardItems) rewards.push(`${item.count} x ${g.def(item.itemId)?.name ?? item.itemId}`);
-    if (q.rewardSkillPoints > 0) rewards.push(`${q.rewardSkillPoints} permanent skill point${q.rewardSkillPoints > 1 ? "s" : ""} (kept through prestige)`);
+    if (q.rewardFeats > 0) rewards.push(q.rewardFeats > 1 ? `${q.rewardFeats} bonus feats` : "A bonus feat");
     if (q.unlocks) rewards.push("Unlocks " + q.unlocks);
     clear(this.rewards);
     for (const r of rewards) this.rewards.appendChild(el("div", null, "• " + r));

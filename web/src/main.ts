@@ -9,7 +9,8 @@ import { CombatTab } from "./ui/tabs/combat";
 import { BankTab, StorageTab, WorkersTab } from "./ui/tabs/economy";
 import { QuestsTab } from "./ui/tabs/quests";
 import { SkillsTab } from "./ui/tabs/skills";
-import { TreeTab } from "./ui/tabs/tree";
+import { FeatsTab } from "./ui/tabs/feats";
+import { TravelTab } from "./ui/tabs/travel";
 
 const SaveKey = "emberfall_save";
 const AutosaveSeconds = 30;
@@ -86,10 +87,11 @@ const app = new App(game, {
 });
 
 app.addTab(new CharacterTab(app));
+app.addTab(new FeatsTab(app));
+app.addTab(new TravelTab(app));
 app.addTab(new SkillsTab(app));
 app.addTab(new CombatTab(app));
 app.addTab(new QuestsTab(app));
-app.addTab(new TreeTab(app));
 app.addTab(new StorageTab(app));
 app.addTab(new WorkersTab(app));
 app.addTab(new BankTab(app));

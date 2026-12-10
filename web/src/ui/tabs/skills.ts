@@ -124,7 +124,7 @@ export class SkillsTab implements Tab {
         root: el("div", "card activity"),
         stats: el("div", "muted"),
         note: el("div", "note"),
-        start: button("Start", () => g.startActivity(a.id), "btn-primary"),
+        start: button("Start", () => g.goAndStartActivity(a.id), "btn-primary"),
       };
       const io = el("div", "io");
       if (a.inputs.length) io.appendChild(el("span", null, "Uses " + a.inputs.map(i => `${i.count} ${g.def(i.itemId)?.name ?? i.itemId}`).join(", ") + "  ->  "));
@@ -148,8 +148,10 @@ export class SkillsTab implements Tab {
     toggle(row.note, "bad", !current && !!problem);
     toggle(row.root, "active", current);
     toggle(row.root, "locked", !g.levelMet(a));
-    row.start.disabled = current || !g.character.creationComplete || !g.levelMet(a);
-    setText(row.start, current ? "Training" : "Start");
+    const away = !g.availableHere(a) || g.isTraveling;
+    const reachable = !away || (!!g.nearestRegionFor(a) && g.regionsFor(a).length > 0) || g.regionsFor(a).length === 0;
+    row.start.disabled = current || !g.character.creationComplete || !g.levelMet(a) || !reachable;
+    setText(row.start, current ? "Training" : away && g.regionsFor(a).length > 0 ? "Travel & start" : "Start");
   }
 
   private summaryText(g: EmberfallGame, s: SkillId): string {

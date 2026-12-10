@@ -7,7 +7,7 @@ import { CharacterSheet } from "../src/core/character";
 import { QuestObjectiveKind, QuestStatus } from "../src/core/combat";
 import { GameContent, legacyItemIds, migrateItemId } from "../src/core/content";
 import { EmberfallGame } from "../src/core/game";
-import { ActiveSkills, PassiveStat, PassiveTreeDef } from "../src/core/passiveTree";
+import { ActiveSkills, PassiveStat } from "../src/core/feats";
 
 const content = GameContent.create();
 
@@ -27,6 +27,29 @@ function wield(game: EmberfallGame, itemId: string, count = 1): void {
   game.backpack.add(itemId, count);
   const ok = game.equip(indexOf(game, itemId));
   if (!ok) throw new Error("could not equip " + itemId);
+}
+
+/** Puts the player in a region instantly (tests skip the walk). */
+function placeIn(game: EmberfallGame, regionId: string): void {
+  game.region = content.regions.get(regionId)!;
+}
+
+/** Puts the player where a monster lives. */
+function placeAt(game: EmberfallGame, monsterId: string): void {
+  game.region = content.regions.byDisplayName(content.monsters.get(monsterId)!.area)!;
+}
+
+/** Raises the character to a level and takes the feat (abilities are pushed to 20 so prerequisites pass). */
+function giveFeat(game: EmberfallGame, featId: string, level = 40): void {
+  if (game.character.level < level) game.character.addXp(XpTable.xpForLevel(level) - game.character.xp);
+  const f = content.feats.get(featId)!;
+  for (const [a, v] of f.prereqs.abilities ?? []) while (game.character.baseScore(a) < v) {
+    game.increaseAbility(a);
+    game.confirmAbilities();
+  }
+  for (const [sk, v] of f.prereqs.skills ?? []) if (game.skills.level(sk) < v) game.skills.addXp(sk, XpTable.xpForLevel(v) - game.skills.getXp(sk));
+  for (const id of f.prereqs.feats ?? []) if (!game.feats.hasFeat(id)) giveFeat(game, id, level);
+  if (!game.takeFeat(featId)) throw new Error("could not take " + featId + ": " + game.featProblem(featId));
 }
 
 function collectLog(game: EmberfallGame): string[] {
@@ -332,14 +355,13 @@ describe("saves and migrations", () => {
     game.gold = 2000;
     game.buyContainer(SkillId.Fishing);
     game.hireWorker(SkillId.Woodcutting);
-    game.tree.addPoints(1);
-    game.allocatePassive("merchant_1");
+    expect(game.takeFeat("tough")).toBe(true);
     const loaded = roundTrip(game);
     expect(loaded.gold).toBeCloseTo(game.gold, 3);
     expect(loaded.getContainer(SkillId.Fishing)!.tier).toBe(1);
     expect(loaded.getWorker(SkillId.Woodcutting)!.hired).toBe(true);
-    expect(loaded.tree.isAllocated("merchant_1")).toBe(true);
-    expect(loaded.tree.points).toBe(0);
+    expect(loaded.feats.hasFeat("tough")).toBe(true);
+    expect(loaded.featPicksLeft).toBe(0);
   });
 
   test("an old save reopens point-buy for the new abilities", () => {
@@ -375,15 +397,25 @@ describe("saves and migrations", () => {
     expect(game.bank.count("moonsilver_ore")).toBe(2);
   });
 
-  test("an old save refunds talent points into the tree", () => {
-    const save = newGame().toSave();
-    save.version = 4;
-    save.skillPoints = 2;
-    save.talentRanks = [2, 0, 1, 0, 0, 0, 0, 0];
+  test("a save from the skill-tree era drops the tree and offers feats", () => {
+    const save = newGame().toSave() as ReturnType<EmberfallGame["toSave"]> & { passiveNodes?: string[]; skillPoints?: number };
+    save.version = 6;
+    save.passiveNodes = ["warrior_1", "warrior_2"];
+    save.skillPoints = 12;
+    delete save.feats;
+    delete save.region;
+    save.characterXp = XpTable.xpForLevel(12);
+    save.activityId = "mine_coal";
+    save.skillXp = new Array(13).fill(0);
+    save.skillXp[SkillId.Mining] = XpTable.xpForLevel(30);
     const loaded = new EmberfallGame(content, 3);
-    loaded.load(save);
-    expect(loaded.tree.points).toBe(2 + 3 + 1);
-    expect(loaded.loadNotice).not.toBeNull();
+    loaded.load(JSON.parse(JSON.stringify(save)));
+    expect(loaded.feats.count).toBe(0);
+    expect(loaded.featPicksLeft).toBe(1 + 2);
+    expect(loaded.loadNotice).toContain("feats");
+    // They were mining coal, so they start in Cinderwood, still mining.
+    expect(loaded.region.id).toBe("cinderwood");
+    expect(loaded.currentActivity?.id).toBe("mine_coal");
   });
 
   test("an old save splits Melee into Attack and Strength", () => {
@@ -398,7 +430,6 @@ describe("saves and migrations", () => {
     expect(loaded.skills.level(SkillId.Attack)).toBe(20);
     expect(loaded.skills.level(SkillId.Strength)).toBe(20);
     expect(loaded.skills.level(SkillId.Vitality)).toBe(15);
-    expect(loaded.tree.points).toBe(19 + 14);
   });
 
   test("a Unity save file (savedUtcTicks) loads", () => {
@@ -470,101 +501,190 @@ describe("economy, containers and workers", () => {
     expect(game.bank.count("iron_pickaxe")).toBe(0);
   });
 
-  test("prestige resets the run but keeps the character", () => {
-    const game = newGame();
-    game.skills.addXp(SkillId.Mining, XpTable.xpForLevel(99));
-    expect(game.canPrestige).toBe(true);
-    game.gold = 500;
-    game.tree.addPoints(5);
-    game.allocatePassive("artisan_1");
-    expect(game.prestige()).toBe(true);
-    expect(game.prestigeLevel).toBe(1);
-    expect(game.skills.totalLevel).toBe(SkillCount);
-    expect(game.tree.isAllocated("artisan_1")).toBe(false);
-    expect(game.tree.points).toBe(EmberfallGame.PrestigePointsPerLevel);
-    expect(game.gold).toBe(0);
-    expect(game.character.creationComplete).toBe(true);
-  });
 });
 
-describe("passive tree and active skills", () => {
-  test("level-ups grant skill points for the tree", () => {
+describe("feats and abilities", () => {
+  test("you get a feat at creation and every 5 character levels", () => {
     const game = newGame();
-    game.startActivity("mine_copper");
-    game.tick(600);
-    const levels = game.skills.totalLevel - SkillCount;
-    expect(levels).toBeGreaterThan(0);
-    expect(game.tree.points).toBe(levels);
-    game.tree.addPoints(10);
-    const before = game.tree.points;
-    const str = game.effectiveScore(Ability.Strength);
-    expect(game.allocatePassive("warrior_1")).toBe(true);
-    expect(game.tree.points).toBe(before - 1);
+    expect(game.featPicksLeft).toBe(1);
+    expect(game.nextFeatLevel).toBe(5);
+    expect(game.takeFeat("tough")).toBe(true);
+    expect(game.featPicksLeft).toBe(0);
+    expect(game.takeFeat("alert")).toBe(false);
+    game.character.addXp(XpTable.xpForLevel(10) - game.character.xp);
+    expect(game.featPicksLeft).toBe(2);
+  });
+
+  test("feats check their prerequisites", () => {
+    const game = newGame();
+    expect(game.featProblem("great_weapon_master")).toContain("STR 13");
+    expect(game.featProblem("reckless_attack")).toContain("Rage");
+    expect(game.featProblem("action_surge")).toContain("Character level 10");
+    giveFeat(game, "reckless_attack");
+    expect(game.feats.hasFeat("rage")).toBe(true);
+    game.gold = 100000;
+    expect(game.retrainFeat("rage")).toBe(false);
+    expect(game.retrainFeat("reckless_attack")).toBe(true);
+    expect(game.retrainFeat("rage")).toBe(true);
+    expect(game.feats.count).toBe(0);
+  });
+
+  test("passive feats change stats", () => {
+    const game = newGame();
+    const hp = game.maxHitpoints, str = game.effectiveScore(Ability.Strength);
+    giveFeat(game, "tough");
+    expect(game.maxHitpoints).toBeGreaterThan(hp);
+    giveFeat(game, "tavern_brawler");
     expect(game.effectiveScore(Ability.Strength)).toBe(str + 1);
   });
 
-  test("every node connects to the start", () => {
-    const tree = content.tree;
-    const seen = new Set([PassiveTreeDef.StartId]);
-    const queue = [PassiveTreeDef.StartId];
-    while (queue.length) for (const l of tree.get(queue.shift()!)!.links) if (!seen.has(l)) { seen.add(l); queue.push(l); }
-    expect(seen.size).toBe(tree.all.length);
-    for (const id of ActiveSkills.ids) expect(tree.findSkillNode(id)).not.toBeNull();
-    expect(tree.all.length).toBeGreaterThan(90);
-  });
-
-  test("clicking a far node allocates the cheapest path", () => {
+  test("Berserker trades HP for damage", () => {
     const game = newGame();
-    game.tree.addPoints(100);
-    expect(game.tree.isReachable("warrior_4")).toBe(false);
-    expect(game.allocatePassive("warrior_4")).toBe(true);
-    for (let i = 1; i <= 4; i++) expect(game.tree.isAllocated("warrior_" + i)).toBe(true);
-    expect(game.tree.points).toBe(100 - 3 - 3);
-  });
-
-  test("only leaves can be refunded, for gold", () => {
-    const game = newGame();
-    game.tree.addPoints(10);
-    game.allocatePassive("warrior_2");
-    game.gold = 10000;
-    expect(game.refundPassive("warrior_1")).toBe(false);
-    expect(game.refundPassive("warrior_2")).toBe(true);
-    expect(game.gold).toBeLessThan(10000);
-    expect(game.refundPassive("warrior_1")).toBe(true);
-    expect(game.tree.points).toBe(10);
-  });
-
-  test("Glass Cannon trades HP for damage", () => {
-    const game = newGame();
+    game.character.addXp(XpTable.xpForLevel(40));
+    for (let i = 0; i < 7; i++) game.increaseAbility(Ability.Strength);
+    game.confirmAbilities();
     const hp = game.maxHitpoints;
-    game.tree.addPoints(200);
-    expect(game.allocatePassive("rogue_10")).toBe(true);
-    expect(game.tree.has(PassiveStat.KsGlassCannon)).toBe(true);
-    expect(game.maxHitpoints).toBeLessThan(hp);
+    giveFeat(game, "berserker");
+    expect(game.feats.has(PassiveStat.KsGlassCannon)).toBe(true);
+    expect(game.maxHitpoints).toBeLessThan(hp * 0.9);
     expect(game.damageMultiplier).toBeGreaterThan(1.3);
   });
 
-  test("Power Strike fires automatically once unlocked", () => {
+  test("every ability has exactly one feat and every feat is described", () => {
+    for (const id of ActiveSkills.ids) {
+      expect(ActiveSkills.get(id)).not.toBeNull();
+      expect(content.feats.all.filter(f => f.activeSkillId === id).length).toBe(1);
+    }
+    expect(content.feats.all.length).toBeGreaterThan(55);
+    for (const f of content.feats.all) {
+      for (const id of f.prereqs.feats ?? []) expect(content.feats.get(id)).not.toBeNull();
+      expect(f.mods.length > 0 || f.activeSkillId !== null).toBe(true);
+    }
+  });
+
+  test("Brutal Strike fires automatically", () => {
     const game = newGame();
     wield(game, "bronze_sword");
-    game.tree.addPoints(50);
-    expect(game.allocatePassive("warrior_skill")).toBe(true);
-    expect(game.hasActiveSkill(ActiveSkills.PowerStrike)).toBe(true);
+    giveFeat(game, "brutal_strike");
+    expect(game.hasActiveSkill(ActiveSkills.BrutalStrike)).toBe(true);
     const lines = collectLog(game);
     expect(game.startCombat("field_rat")).toBe(true);
     game.tick(30);
-    expect(lines.some(l => l.includes("Power Strike"))).toBe(true);
+    expect(lines.some(l => l.includes("Brutal Strike"))).toBe(true);
   });
 
   test("Second Wind heals when low", () => {
     const game = newGame();
-    game.tree.addPoints(50);
-    expect(game.allocatePassive("guardian_skill")).toBe(true);
+    giveFeat(game, "second_wind", 1);
     const lines = collectLog(game);
     game.bank.clear();
+    placeAt(game, "bandit_cutthroat");
     expect(game.startCombat("bandit_cutthroat")).toBe(true);
     game.tick(300);
     expect(lines.some(l => l.includes("Second Wind"))).toBe(true);
+  });
+
+  test("melee abilities: Divine Smite, Stunning Strike, Rage and Action Surge", () => {
+    const game = newGame(77);
+    wield(game, "bronze_sword");
+    for (const f of ["divine_smite", "stunning_strike", "rage", "action_surge"]) giveFeat(game, f);
+    const lines = collectLog(game);
+    placeAt(game, "bandit_cutthroat");
+    game.backpack.add("cooked_perch", 20);
+    expect(game.startCombat("bandit_cutthroat")).toBe(true);
+    game.tick(400);
+    expect(lines.some(l => l.includes("smite +"))).toBe(true);
+    expect(lines.some(l => l.includes("Stunning Strike"))).toBe(true);
+    expect(lines.some(l => l.startsWith("Rage!"))).toBe(true);
+    expect(lines.some(l => l.startsWith("Action Surge"))).toBe(true);
+  });
+
+  test("support abilities: Bless, Hex, Shield, Misty Step and Spiritual Weapon", () => {
+    const game = newGame(78);
+    wield(game, "birch_staff");
+    for (const f of ["bless", "hex", "shield", "misty_step", "spiritual_weapon", "healing_word"]) giveFeat(game, f);
+    const lines = collectLog(game);
+    placeAt(game, "ash_wolf");
+    expect(game.startCombat("ash_wolf")).toBe(true);
+    game.tick(300);
+    expect(lines.some(l => l.startsWith("Bless!"))).toBe(true);
+    expect(lines.some(l => l.includes("hex +"))).toBe(true);
+    expect(lines.some(l => l.includes("spiritual weapon strikes"))).toBe(true);
+    expect(lines.some(l => l.startsWith("Misty Step!"))).toBe(true);
+  });
+
+  test("a boss quest grants a bonus feat", () => {
+    const game = newGame();
+    const save = game.toSave();
+    save.quests!.push({ id: "grimtooths_end", status: 3, baselines: [] });
+    game.load(save);
+    expect(game.questFeats).toBe(1);
+    expect(game.featPicksLeft).toBe(2);
+  });
+});
+
+describe("regions and travel", () => {
+  test("every region is valid and every gathering spot is somewhere", () => {
+    expect(content.regions.all.length).toBe(6);
+    for (const r of content.regions.all) for (const id of r.activities) expect(content.activities.get(id)?.isGathering).toBe(true);
+    for (const a of content.activities.all) if (a.isGathering) expect(content.regions.regionsFor(a.id).length).toBeGreaterThan(0);
+    for (const m of content.monsters.all) expect(content.regions.byDisplayName(m.area)).not.toBeNull();
+    for (const q of content.quests.all) expect(content.regions.byDisplayName(q.area)).not.toBeNull();
+    for (const r of content.regions.all) expect(content.monsters.all.filter(m => m.area === r.name).length).toBeGreaterThanOrEqual(4);
+  });
+
+  test("you can only gather and fight where you are", () => {
+    const game = newGame();
+    expect(game.region.id).toBe("ashfield");
+    game.skills.addXp(SkillId.Mining, XpTable.xpForLevel(30));
+    game.toolbelt.set(ToolType.Pickaxe, "iron_pickaxe");
+    expect(game.startActivity("mine_coal")).toBe(false);
+    expect(game.runProblem(content.activities.get("mine_coal")!)).toContain("Cinderwood");
+    expect(game.startCombat("bandit_cutthroat")).toBe(false);
+    // Production works anywhere.
+    game.backpack.add("copper_ore", 1);
+    game.backpack.add("tin_ore", 1);
+    expect(game.startActivity("smelt_bronze")).toBe(true);
+  });
+
+  test("regions need a character level", () => {
+    const game = newGame();
+    expect(game.travelTo("duskmire")).toBe(false);
+    game.character.addXp(XpTable.xpForLevel(20) - game.character.xp);
+    expect(game.travelTo("duskmire")).toBe(true);
+  });
+
+  test("travelling takes time, then starts what you asked for", () => {
+    const game = newGame();
+    game.character.addXp(XpTable.xpForLevel(10) - game.character.xp);
+    game.skills.addXp(SkillId.Mining, XpTable.xpForLevel(30));
+    game.toolbelt.set(ToolType.Pickaxe, "iron_pickaxe");
+    expect(game.goAndStartActivity("mine_coal")).toBe(true);
+    expect(game.isTraveling).toBe(true);
+    expect(game.travelTarget!.id).toBe("cinderwood");
+    expect(game.travelLeft).toBe(10);
+    game.tick(5);
+    expect(game.region.id).toBe("ashfield");
+    expect(game.currentActivity).toBeNull();
+    game.tick(30);
+    expect(game.region.id).toBe("cinderwood");
+    expect(game.currentActivity?.id).toBe("mine_coal");
+    expect(game.bank.count("coal") + game.backpack.count("coal")).toBeGreaterThan(0);
+  });
+
+  test("travel to a monster, fight on arrival, and save mid-journey", () => {
+    const game = newGame();
+    wield(game, "bronze_sword");
+    game.character.addXp(XpTable.xpForLevel(10) - game.character.xp);
+    expect(game.goAndFight("bandit_cutthroat")).toBe(true);
+    game.tick(4);
+    const loaded = roundTrip(game, 4);
+    expect(loaded.isTraveling).toBe(true);
+    expect(loaded.travelLeft).toBeCloseTo(6, 6);
+    game.tick(10);
+    expect(game.inCombat).toBe(true);
+    expect(game.combatTarget!.id).toBe("bandit_cutthroat");
+    expect(roundTrip(game, 5).region.id).toBe("cinderwood");
   });
 });
 
@@ -610,6 +730,7 @@ describe("combat", () => {
   test("losing retreats without losing items", () => {
     const game = newGame();
     game.bank.clear();
+    placeAt(game, "ashen_revenant");
     expect(game.startCombat("ashen_revenant")).toBe(true);
     game.tick(600);
     expect(game.inCombat).toBe(false);
@@ -657,6 +778,7 @@ describe("combat", () => {
     const lines = collectLog(game);
     game.backpack.add("cooked_ember_eel", 20);
     game.setAutoEat(0.6);
+    placeAt(game, "ember_sprite");
     expect(game.startCombat("ember_sprite")).toBe(true);
     game.tick(60);
     expect(lines.some(l => l.includes("Flare") && l.includes("DEX save"))).toBe(true);
@@ -731,7 +853,7 @@ describe("quests and bosses", () => {
     save.quests!.push({ id: "rats_in_the_grain", status: 3, baselines: [] }, { id: "goblin_trouble", status: 3, baselines: [] });
     game.load(save);
     expect(game.isUnlocked(content.monsters.get("grimtooth"))).toBe(true);
-    expect(game.questSkillPoints).toBe(1);
+    expect(game.questFeats).toBe(0);
     expect(game.startCombat("grimtooth")).toBe(true);
   });
 

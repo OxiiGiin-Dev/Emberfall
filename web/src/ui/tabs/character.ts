@@ -2,7 +2,7 @@ import { Ability, AbilityInfo, AllAbilities, ArmourWeight, CombatStyle } from ".
 import { CharacterSheet } from "../../core/character";
 import { CombatStyles } from "../../core/combat";
 import { EmberfallGame, formatDuration } from "../../core/game";
-import { PassiveStat } from "../../core/passiveTree";
+import { PassiveStat } from "../../core/feats";
 import type { App, Tab } from "../app";
 import { button, clear, el, pct, setText } from "../dom";
 

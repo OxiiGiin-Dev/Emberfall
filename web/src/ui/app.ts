@@ -64,6 +64,10 @@ export class App implements UiContext {
     this.stopButton = button("Stop", () => {
       this.game.stopActivity("You stop.");
       this.game.stopCombat("You retreat.");
+      if (this.game.isTraveling) {
+        this.game.cancelTravel();
+        this.game.touch();
+      }
     }, "btn-danger btn-small");
     this.bankLinkBox = el("input");
     this.bankLinkBox.type = "checkbox";
@@ -104,11 +108,7 @@ export class App implements UiContext {
     for (const [tid, b] of this.navButtons) toggle(b, "active", tid === id);
     tab.shown?.();
     this.dirty = true;
-    try {
-      try { localStorage.setItem("emberfall_tab", id); } catch { /* storage unavailable */ }
-    } catch {
-      // storage may be unavailable; remembering the tab is only a convenience
-    }
+    try { localStorage.setItem("emberfall_tab", id); } catch { /* storage unavailable */ }
   }
 
   addLog(text: string, cls = "msg"): void {
@@ -133,7 +133,7 @@ export class App implements UiContext {
 
   private refresh(): void {
     const g = this.game;
-    setText(this.nameLabel, `${g.character.name} - Level ${g.character.level}${g.prestigeLevel > 0 ? ` - Prestige ${g.prestigeLevel}` : ""}`);
+    setText(this.nameLabel, `${g.character.name} - Level ${g.character.level}`);
     setText(this.goldLabel, fmt(g.gold) + " gold");
     this.bankLinkBox.checked = g.bankLink;
     for (const tab of this.tabs) {
@@ -156,11 +156,14 @@ export class App implements UiContext {
     } else if (g.inCombat) {
       setText(this.activityLabel, `Fighting ${g.combatTarget!.name} (you: ${g.playerHp}/${g.maxHitpoints} HP, it: ${Math.max(0, g.monsterHp)}/${g.combatTarget!.hitpoints})`);
       this.activityBar.set(g.monsterAlive ? g.monsterHp / g.combatTarget!.hitpoints : 0, "");
+    } else if (g.isTraveling) {
+      setText(this.activityLabel, `Travelling to ${g.travelTarget!.name} (${Math.ceil(g.travelLeft)}s)`);
+      this.activityBar.set(g.travelProgress, "");
     } else {
-      setText(this.activityLabel, "Idle. Pick a skill or a monster.");
+      setText(this.activityLabel, `Idle in ${g.region.name}. Pick a skill or a monster.`);
       this.activityBar.set(0, "");
     }
-    this.stopButton.disabled = !g.currentActivity && !g.inCombat;
+    this.stopButton.disabled = !g.currentActivity && !g.inCombat && !g.isTraveling;
     this.current?.frame?.();
   }
 

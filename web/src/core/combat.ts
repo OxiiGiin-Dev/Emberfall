@@ -283,8 +283,8 @@ export class QuestDef {
   rewardXp: { skill: SkillId; xp: number }[] = [];
   /** Combat XP, split by your training stance when you hand in. */
   rewardCombatXp = 0;
-  /** Permanent skill points: they come back after every prestige. */
-  rewardSkillPoints = 0;
+  /** Bonus feat picks (boss quests give one). */
+  rewardFeats = 0;
   questPoints = 1;
   /** Text shown for what else completing it opens (for example a boss). */
   unlocks: string | null = null;

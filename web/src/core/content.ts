@@ -6,7 +6,8 @@ import {
   Dice, DropDef, MonsterAbility, MonsterAbilityKind, MonsterDatabase, MonsterDef, QuestDatabase, QuestDef,
   QuestObjective, QuestObjectiveKind, SpellBook, SpellDef,
 } from "./combat";
-import { PassiveTreeData, PassiveTreeDef } from "./passiveTree";
+import { FeatDatabase } from "./feats";
+import { RegionDatabase } from "./regions";
 
 /**
  * All items, recipes, spells, monsters, bosses and quests. Kept in code so it's easy to read and balance.
@@ -23,7 +24,8 @@ export class GameContent {
   readonly monsters = new MonsterDatabase();
   readonly spells = new SpellBook();
   readonly quests = new QuestDatabase();
-  readonly tree: PassiveTreeDef = PassiveTreeData.create();
+  readonly feats = new FeatDatabase();
+  readonly regions = new RegionDatabase();
 
   static create(): GameContent {
     const c = new GameContent();
@@ -44,6 +46,7 @@ export class GameContent {
     c.addMonsterAbilities();
     c.addBosses();
     c.addQuests();
+    c.addRegions();
 
     c.starterToolbelt.push("bronze_pickaxe", "bronze_hatchet", "small_net");
     c.starterBank.push({ itemId: "cooked_minnow", count: 10 });
@@ -427,45 +430,94 @@ export class GameContent {
   private addMonsters(): void {
     const none = CombatStyle.None, melee = CombatStyle.Melee, ranged = CombatStyle.Ranged, magic = CombatStyle.Magic;
 
-    const ashfield = "Ashfield Outskirts";
+    const ashfield = Regions.Ashfield;
     this.monster(ashfield, "field_rat", "Field rat", 2, 12, 8, 0, 1, 2, 0, 2.4, 0, none, none, 1, 6,
       "A fat rat that's been at the grain stores.", drop("birch_logs", 1, 2, 0.15));
     this.monster(ashfield, "goblin_skulker", "Goblin skulker", 5, 22, 11, 3, 1, 6, 0, 2.4, 1, magic, none, 3, 12,
       "Sneaky, cowardly and armed with a rusty knife.",
       drop("bronze_arrows", 5, 15, 0.2), drop("bronze_sword", 1, 1, 0.03), drop("uncut_lapis", 1, 1, 0.02));
+    this.monster(ashfield, "hedge_spider", "Hedge spider", 7, 26, 11, 3, 1, 6, 0, 2.2, 1, melee, none, 3, 10,
+      "As big as a dog, and it lives in the hedgerows.",
+      drop("bronze_arrows", 3, 8, 0.15), drop("flax", 2, 4, 0.2));
     this.monster(ashfield, "ash_wolf", "Ash wolf", 9, 35, 12, 4, 1, 8, 0, 2.0, 2, ranged, none, 5, 15,
       "Grey-furred and fast. Keep your distance.",
       drop("cooked_minnow", 1, 3, 0.15), drop("iron_ore", 1, 1, 0.1));
+    this.monster(ashfield, "scarecrow_husk", "Scarecrow husk", 12, 45, 12, 4, 1, 8, 1, 2.6, 2, magic, ranged, 6, 18,
+      "Straw, sackcloth and something that shouldn't be awake. It burns nicely.",
+      drop("flax", 3, 8, 0.4), drop("ash_logs", 1, 2, 0.15), drop("linen", 1, 2, 0.1));
 
-    const cinderwood = "Cinderwood";
+    const cinderwood = Regions.Cinderwood;
     this.monster(cinderwood, "bandit_cutthroat", "Bandit cutthroat", 15, 60, 13, 5, 1, 10, 1, 2.4, 2, magic, melee, 15, 40,
       "Wears stolen leathers and parries well.",
       drop("iron_ingot", 1, 2, 0.1), drop("iron_arrows", 10, 20, 0.15), drop("uncut_jade", 1, 1, 0.03), drop("iron_sword", 1, 1, 0.03));
+    this.monster(cinderwood, "briar_stalker", "Briar stalker", 18, 70, 13, 5, 1, 6, 1, 2.4, 3, magic, none, 12, 32,
+      "A thorn-backed cat that hunts from the brambles.",
+      drop("wolf_pelt", 1, 2, 0.25), drop("ash_logs", 1, 3, 0.15));
     this.monster(cinderwood, "thornback_boar", "Thornback boar", 22, 90, 14, 6, 2, 6, 1, 2.8, 3, melee, ranged, 10, 30,
       "Its spiny hide turns arrows aside.",
       drop("cooked_perch", 1, 3, 0.25), drop("ash_logs", 2, 4, 0.15));
+    this.monster(cinderwood, "cinder_bear", "Cinderwood bear", 25, 110, 13, 6, 2, 6, 2, 3.0, 3, ranged, melee, 10, 30,
+      "Soot-black fur and a terrible temper.",
+      drop("boar_hide", 1, 1, 0.2), drop("cooked_perch", 1, 3, 0.2));
     this.monster(cinderwood, "ember_sprite", "Ember sprite", 28, 80, 15, 7, 2, 6, 2, 2.0, 4, ranged, magic, 20, 50,
       "A flickering fire spirit. Spells only feed it.",
       drop("coal", 2, 5, 0.2), drop("uncut_garnet", 1, 1, 0.04));
 
-    const duskmire = "Duskmire";
+    const duskmire = Regions.Duskmire;
+    this.monster(duskmire, "mire_leech", "Mire leech", 33, 140, 13, 7, 2, 6, 2, 2.2, 3, melee, magic, 25, 60,
+      "Long as a man and always thirsty.",
+      drop("raw_pike", 1, 3, 0.25), drop("uncut_garnet", 1, 1, 0.03));
     this.monster(duskmire, "bog_troll", "Bog troll", 38, 180, 15, 8, 2, 8, 3, 3.0, 4, magic, melee, 40, 100,
       "Shrugs off blades. Hates fire.",
       drop("cindersteel_ingot", 1, 2, 0.1), drop("cooked_pike", 1, 2, 0.2));
+    this.monster(duskmire, "will_o_wisp", "Will-o'-wisp", 41, 150, 16, 8, 2, 8, 2, 2.4, 5, melee, ranged, 40, 90,
+      "A drifting light that leads travellers into the bog.",
+      drop("uncut_opal", 1, 1, 0.02), drop("linen", 2, 4, 0.2), drop("moonsilver_ore", 1, 2, 0.1));
     this.monster(duskmire, "duskmire_witch", "Duskmire witch", 45, 150, 14, 9, 3, 6, 3, 2.6, 6, melee, magic, 50, 120,
       "Wards herself against magic, but not against steel.",
       drop("uncut_opal", 1, 1, 0.03), drop("moonsilver_ore", 1, 3, 0.15), drop("duskwood_logs", 1, 2, 0.1));
-    this.monster(duskmire, "ironhide_golem", "Ironhide golem", 55, 300, 18, 10, 2, 10, 4, 3.2, 5, magic, ranged, 60, 150,
+
+    const greyspire = Regions.Greyspire;
+    this.monster(greyspire, "hill_ogre", "Hill ogre", 48, 260, 14, 9, 2, 10, 3, 3.2, 4, magic, none, 50, 130,
+      "Big, dim and very hard to knock down.",
+      drop("cindersteel_ingot", 1, 2, 0.15), drop("troll_hide", 1, 1, 0.15), drop("cooked_glowfin", 1, 2, 0.2));
+    this.monster(greyspire, "ironhide_golem", "Ironhide golem", 55, 300, 18, 10, 2, 10, 4, 3.2, 5, magic, ranged, 60, 150,
       "Arrows plink off its plating.",
       drop("moonsilver_ingot", 1, 2, 0.15), drop("starmetal_ore", 1, 1, 0.08));
+    this.monster(greyspire, "highland_griffon", "Highland griffon", 58, 320, 17, 11, 2, 6, 3, 2.4, 6, ranged, melee, 70, 170,
+      "It nests on the high crags and guards them fiercely.",
+      drop("ironwood_logs", 1, 3, 0.15), drop("raw_sailfish", 1, 2, 0.2), drop("uncut_opal", 1, 1, 0.03));
+    this.monster(greyspire, "stone_giant", "Stone giant", 63, 480, 17, 11, 3, 10, 4, 3.4, 7, magic, ranged, 100, 260,
+      "Grey as the mountain, and about as patient.",
+      drop("starmetal_ore", 1, 3, 0.2), drop("coal", 4, 10, 0.3), drop("uncut_sunstone", 1, 1, 0.015));
 
-    const vents = "Emberdeep Vents";
+    const wastes = Regions.AshenWastes;
+    this.monster(wastes, "dust_wraith", "Dust wraith", 62, 340, 16, 11, 2, 8, 4, 2.4, 6, magic, melee, 80, 200,
+      "A whirl of ash wearing the shape of a person.",
+      drop("uncut_opal", 1, 1, 0.03), drop("starmetal_arrows", 5, 15, 0.12));
+    this.monster(wastes, "sand_basilisk", "Sand basilisk", 67, 430, 17, 12, 3, 8, 4, 3.0, 6, ranged, magic, 100, 240,
+      "Don't meet its eyes.",
+      drop("drake_scale", 1, 1, 0.15), drop("uncut_sunstone", 1, 1, 0.02));
+    this.monster(wastes, "ash_ghoul", "Ash ghoul", 71, 460, 17, 12, 2, 10, 5, 2.2, 6, melee, ranged, 120, 280,
+      "It digs up the old battlefields, looking for something.",
+      drop("emberheart_ore", 1, 1, 0.06), drop("starmetal_ingot", 1, 1, 0.12), drop("raw_ember_eel", 1, 2, 0.2));
+    this.monster(wastes, "cinder_giant", "Cinder giant", 75, 620, 18, 13, 4, 8, 5, 3.4, 8, ranged, magic, 150, 380,
+      "Its footsteps leave glowing craters.",
+      drop("emberheart_ore", 1, 2, 0.12), drop("coal", 6, 12, 0.3), drop("drake_scale", 1, 2, 0.2));
+
+    const vents = Regions.Vents;
     this.monster(vents, "magma_drake", "Magma drake", 68, 420, 18, 12, 3, 10, 4, 3.0, 7, ranged, magic, 120, 300,
       "A young drake that bathes in lava.",
       drop("starmetal_ingot", 1, 1, 0.1), drop("emberheart_ore", 1, 1, 0.05), drop("uncut_sunstone", 1, 1, 0.02));
+    this.monster(vents, "obsidian_sentinel", "Obsidian sentinel", 76, 640, 20, 13, 3, 10, 5, 3.2, 7, melee, ranged, 160, 400,
+      "A guardian of black glass. A heavy blow shatters it.",
+      drop("emberheart_ore", 1, 2, 0.12), drop("starmetal_ingot", 1, 2, 0.15));
     this.monster(vents, "ashen_revenant", "Ashen revenant", 80, 520, 19, 13, 4, 8, 5, 2.8, 8, magic, ranged, 150, 400,
       "A fallen knight of old Emberfall, still burning.",
       drop("emberheart_ore", 1, 2, 0.1), drop("starmetal_arrows", 10, 25, 0.15));
+    this.monster(vents, "flamebound_archmage", "Flamebound archmage", 86, 600, 18, 14, 4, 8, 6, 2.6, 9, melee, magic, 220, 520,
+      "A wizard who went looking for the wyrm's power, and found it.",
+      drop("uncut_sunstone", 1, 1, 0.04), drop("linen", 4, 8, 0.3), drop("emberheart_ingot", 1, 1, 0.06));
     this.monster(vents, "cinder_wyrm", "The Cinder Wyrm", 95, 900, 21, 15, 4, 12, 6, 3.2, 10, ranged, melee, 400, 1000,
       "The ancient dragon beneath Emberfall.",
       drop("emberheart_ingot", 1, 2, 0.15), drop("uncut_sunstone", 1, 1, 0.06));
@@ -532,6 +584,30 @@ export class GameContent {
   private addBossUniques(): void {
     const add = (init: Partial<ItemDef>) => this.items.add(new ItemDef(init));
     add({
+      id: "skarnhammer", name: "Skarnhammer", icon: "SkH", type: ItemType.Weapon, tier: 6, value: 15000,
+      slot: EquipSlot.MainHand, twoHanded: true, attack: 40, style: CombatStyle.Melee, diceCount: 2, diceSides: 12, attackSeconds: 3.0,
+      hasSkillRequirement: true, requiredSkill: SkillId.Attack, requiredSkillLevel: 60,
+      abilityBonus: bonus(Ability.Strength, 2, Ability.Constitution, 1),
+      description: "Boss unique. A giant's hammer cut down to size, barely: 2d12, two-handed.",
+    });
+    add({
+      id: "stoneheart_ring", name: "Stoneheart ring", icon: "SRg", type: ItemType.Armour, tier: 6, value: 12000,
+      slot: EquipSlot.Ring, defense: 4, abilityBonus: bonus(Ability.Constitution, 2),
+      requiredCharacterLevel: 35, description: "Boss unique. A band of living granite.",
+    });
+    add({
+      id: "ashen_scepter", name: "Ashen scepter", icon: "ASc", type: ItemType.Weapon, tier: 6, value: 20000,
+      slot: EquipSlot.MainHand, twoHanded: true, attack: 34, style: CombatStyle.Magic, attackSeconds: 2.8,
+      hasSkillRequirement: true, requiredSkill: SkillId.Magic, requiredSkillLevel: 65,
+      abilityBonus: bonus(Ability.Intelligence, 3),
+      description: "Boss unique. The tyrant's sceptre still remembers how to command.",
+    });
+    add({
+      id: "tyrants_crown", name: "Tyrant's crown", icon: "Crn", type: ItemType.Armour, tier: 6, value: 20000,
+      slot: EquipSlot.Head, defense: 10, abilityBonus: bonus(Ability.Charisma, 2, Ability.Wisdom, 2),
+      requiredCharacterLevel: 50, description: "Boss unique. Heavy, blackened gold.",
+    });
+    add({
       id: "grimtooth_cleaver", name: "Grimtooth's cleaver", icon: "Clv", type: ItemType.Weapon, tier: 3, value: 600,
       slot: EquipSlot.MainHand, attack: 16, style: CombatStyle.Melee, diceCount: 1, diceSides: 12, attackSeconds: 2.8,
       hasSkillRequirement: true, requiredSkill: SkillId.Attack, requiredSkillLevel: 15,
@@ -591,6 +667,21 @@ export class GameContent {
     this.give("ironhide_golem", enrage("Overheat", 0.3));
     this.give("magma_drake", breath("Lava spit", 12, 16, Ability.Dexterity, 4, 8), drop("drake_scale", 1, 2, 0.35));
     this.give("ashen_revenant", drain("Soul burn", 0.5));
+    this.give("hedge_spider", poison("Venomous bite", 0.25, 10, 1, 3, 6));
+    this.give("briar_stalker", multiattack("Claw and bite", 2));
+    this.give("cinder_bear", enrage("Maul", 0.3), drop("wolf_pelt", 1, 1, 0.2));
+    this.give("mire_leech", drain("Blood drain", 0.5));
+    this.give("will_o_wisp", stun("Bewildering glow", 0.2, 14, Ability.Wisdom, 1.5));
+    this.give("hill_ogre", enrage("Bellow", 0.3));
+    this.give("highland_griffon", multiattack("Beak and talons", 2), drop("drake_scale", 1, 1, 0.08));
+    this.give("stone_giant", breath("Hurled boulder", 12, 16, Ability.Dexterity, 4, 10));
+    this.give("dust_wraith", drain("Life drain", 0.4));
+    this.give("sand_basilisk", stun("Petrifying gaze", 0.25, 17, Ability.Constitution, 2));
+    this.give("ash_ghoul", poison("Paralytic claws", 0.3, 17, 2, 6, 8));
+    this.give("cinder_giant", breath("Fire burst", 12, 18, Ability.Dexterity, 6, 8));
+    this.give("obsidian_sentinel", enrage("Overheat", 0.3));
+    this.give("flamebound_archmage", breath("Fireball", 10, 19, Ability.Dexterity, 8, 6));
+    this.give("flamebound_archmage", stun("Hold person", 0.15, 18, Ability.Wisdom, 2));
   }
 
   private give(monsterId: string, ability: MonsterAbility | null, ...drops: DropDef[]): void {
@@ -603,24 +694,36 @@ export class GameContent {
   private addBosses(): void {
     const none = CombatStyle.None, melee = CombatStyle.Melee, ranged = CombatStyle.Ranged, magic = CombatStyle.Magic;
 
-    const grimtooth = this.monster("Ashfield Outskirts", "grimtooth", "Grimtooth, Goblin Chief", 14, 140, 13, 4, 1, 6, 1, 2.4, 2,
+    const grimtooth = this.monster(Regions.Ashfield, "grimtooth", "Grimtooth, Goblin Chief", 14, 140, 13, 4, 1, 6, 1, 2.4, 2,
       magic, none, 40, 90, "BOSS. The goblins' chief, twice their size and twice as mean.",
       drop("grimtooth_cleaver", 1, 1, 0.12), drop("wolf_pelt", 2, 4, 1.0), drop("iron_ingot", 2, 4, 0.5), drop("uncut_lapis", 1, 1, 0.25));
     grimtooth.abilities.push(multiattack("Frenzied chops", 2), enrage("Blood rage", 0.3));
     makeBoss(grimtooth, "goblin_trouble", 20);
 
-    const thornmother = this.monster("Cinderwood", "thornmother", "The Thornmother", 34, 380, 15, 7, 2, 6, 2, 2.6, 4,
+    const thornmother = this.monster(Regions.Cinderwood, "thornmother", "The Thornmother", 34, 380, 15, 7, 2, 6, 2, 2.6, 4,
       magic, ranged, 120, 260, "BOSS. The heart of the Cinderwood brambles. Fire stops her healing.",
       drop("thornweave_longbow", 1, 1, 0.12), drop("bramble_cloak", 1, 1, 0.1), drop("boar_hide", 3, 6, 1.0),
       drop("cedar_logs", 10, 20, 0.5), drop("uncut_jade", 1, 1, 0.25));
     thornmother.abilities.push(regenerate("Rootmend", 3, CombatStyle.Magic, 5), poison("Barbed thorns", 0.4, 13, 1, 6, 8));
     makeBoss(thornmother, "embers_in_the_wood", 25);
 
-    const gloam = this.monster("Duskmire", "old_mother_gloam", "Old Mother Gloam", 58, 650, 16, 10, 3, 6, 4, 2.6, 7,
+    const gloam = this.monster(Regions.Duskmire, "old_mother_gloam", "Old Mother Gloam", 58, 650, 16, 10, 3, 6, 4, 2.6, 7,
       melee, magic, 300, 600, "BOSS. The hag who rules the mire. Wards against spells; steel bites deep.",
       drop("gloamwood_staff", 1, 1, 0.12), drop("hag_eye_amulet", 1, 1, 0.1), drop("troll_hide", 3, 6, 1.0), drop("uncut_opal", 1, 1, 0.2));
     gloam.abilities.push(stun("Hex", 0.3, 16, Ability.Wisdom, 2), drain("Siphon", 0.5), breath("Bog gas", 14, 16, Ability.Constitution, 6, 6));
     makeBoss(gloam, "mire_lights", 30);
+
+    const skarn = this.monster(Regions.Greyspire, "skarn", "Skarn, the Stone King", 66, 800, 18, 12, 3, 10, 5, 3.2, 8,
+      magic, ranged, 500, 1000, "BOSS. The oldest of the stone giants. The mountain shakes when he walks.",
+      drop("skarnhammer", 1, 1, 0.1), drop("stoneheart_ring", 1, 1, 0.1), drop("starmetal_ingot", 3, 6, 1.0), drop("uncut_sunstone", 1, 1, 0.2));
+    skarn.abilities.push(breath("Avalanche", 14, 17, Ability.Dexterity, 6, 10), stun("Earthshaker", 0.25, 17, Ability.Strength, 2));
+    makeBoss(skarn, "giants_of_greyspire", 30);
+
+    const malgrith = this.monster(Regions.AshenWastes, "malgrith", "Malgrith, the Ashen Tyrant", 78, 1000, 19, 14, 3, 12, 5, 3.0, 9,
+      melee, magic, 700, 1400, "BOSS. A tyrant king who refused to die when his kingdom burned.",
+      drop("ashen_scepter", 1, 1, 0.1), drop("tyrants_crown", 1, 1, 0.1), drop("drake_scale", 3, 6, 1.0), drop("emberheart_ore", 2, 4, 0.5));
+    malgrith.abilities.push(drain("Soul harvest", 0.5), breath("Ash storm", 12, 18, Ability.Constitution, 8, 8), enrage("Tyrant's wrath", 0.3));
+    makeBoss(malgrith, "ash_and_bone", 30);
 
     const wyrm = this.monsters.get("cinder_wyrm")!;
     wyrm.description = "BOSS. The ancient dragon beneath Emberfall.";
@@ -632,12 +735,12 @@ export class GameContent {
   // ------------------------------------------------------------------ quests
 
   private quest(id: string, name: string, area: string, giver: string, description: string, requires: string[],
-    objectives: QuestObjective[], rewardGold: number, rewardCombatXp: number, rewardSkillPoints: number, questPoints: number): QuestDef {
-    return this.quests.add(new QuestDef({ id, name, area, giver, description, requires, objectives, rewardGold, rewardCombatXp, rewardSkillPoints, questPoints }));
+    objectives: QuestObjective[], rewardGold: number, rewardCombatXp: number, rewardFeats: number, questPoints: number): QuestDef {
+    return this.quests.add(new QuestDef({ id, name, area, giver, description, requires, objectives, rewardGold, rewardCombatXp, rewardFeats, questPoints }));
   }
 
   private addQuests(): void {
-    const ash = "Ashfield Outskirts", wood = "Cinderwood", mire = "Duskmire", vents = "Emberdeep Vents";
+    const ash = Regions.Ashfield, wood = Regions.Cinderwood, mire = Regions.Duskmire, vents = Regions.Vents;
 
     let q = this.quest("rats_in_the_grain", "Rats in the Grain", ash, "Captain Hale",
       "The grain stores are crawling with rats. Clear some out and the watch will pay.",
@@ -702,9 +805,29 @@ export class GameContent {
       ["mire_lights"], [kill("old_mother_gloam", 1)], 4000, 40000, 2, 3)
       .rewardXp.push({ skill: SkillId.Defense, xp: 15000 });
 
+    q = this.quest("giants_of_greyspire", "Giants of Greyspire", Regions.Greyspire, "Warden Holt",
+      "The giants have come down from the peaks and the passes are closed. Drive them back.",
+      ["old_mother_gloam"], [kill("hill_ogre", 15), kill("stone_giant", 10)], 5000, 50000, 0, 2);
+    q.unlocks = "Boss: Skarn, the Stone King";
+
+    this.quest("the_stone_king", "The Stone King", Regions.Greyspire, "Warden Holt",
+      "Skarn leads them. Bring him down and the giants will scatter.",
+      ["giants_of_greyspire"], [kill("skarn", 1)], 8000, 80000, 0, 3)
+      .rewardXp.push({ skill: SkillId.Mining, xp: 20000 });
+
+    q = this.quest("ash_and_bone", "Ash and Bone", Regions.AshenWastes, "Pilgrim Sefa",
+      "Something stirs the dead of the old kingdom. Clear the road to the ruined throne.",
+      ["the_stone_king"], [kill("dust_wraith", 15), kill("sand_basilisk", 10), kill("ash_ghoul", 10)], 10000, 100000, 0, 2);
+    q.unlocks = "Boss: Malgrith, the Ashen Tyrant";
+
+    this.quest("the_ashen_tyrant", "The Ashen Tyrant", Regions.AshenWastes, "Pilgrim Sefa",
+      "Malgrith sits on his ash throne still. Unseat him.",
+      ["ash_and_bone"], [kill("malgrith", 1)], 15000, 150000, 0, 4)
+      .rewardXp.push({ skill: SkillId.Defense, xp: 40000 });
+
     q = this.quest("into_the_vents", "Into the Vents", vents, "Archivist Orren",
       "The old records speak of a wyrm beneath Emberfall. Reach it, and bring starmetal for the wards.",
-      ["old_mother_gloam"],
+      ["the_ashen_tyrant"],
       [kill("magma_drake", 20), kill("ashen_revenant", 15), deliver("starmetal_ingot", 10), reach(SkillId.Defense, 60)],
       8000, 80000, 2, 3);
     q.unlocks = "Boss: The Cinder Wyrm";
@@ -712,11 +835,62 @@ export class GameContent {
     this.quest("wyrmslayer", "Wyrmslayer", vents, "Archivist Orren",
       "Slay the Cinder Wyrm and end the burning.",
       ["into_the_vents"], [kill("cinder_wyrm", 1)], 25000, 200000, 3, 5);
+
+    // Every boss quest grants a bonus feat; nothing else does.
+    for (const quest of this.quests.all) quest.rewardFeats = 0;
+    for (const id of ["grimtooths_end", "the_thornmother", "old_mother_gloam", "the_stone_king", "the_ashen_tyrant", "wyrmslayer"])
+      this.quests.get(id)!.rewardFeats = 1;
+  }
+
+  // ------------------------------------------------------------------ regions
+
+  private addRegions(): void {
+    const r = this.regions;
+    r.add({
+      id: "ashfield", name: Regions.Ashfield, minCharacterLevel: 1, levels: "1-15",
+      description: "Farmland around the town of Emberfall. Copper, tin and iron in the old quarry, birch and ash in the hedgerows, minnows in the millpond.",
+      activities: ["mine_copper", "mine_tin", "mine_iron", "chop_birch", "chop_ash", "gather_flax", "fish_minnow"],
+    });
+    r.add({
+      id: "cinderwood", name: Regions.Cinderwood, minCharacterLevel: 8, levels: "15-35",
+      description: "A smouldering forest of cedar and bramble. Coal and gold seams in the hills, perch in the streams.",
+      activities: ["mine_iron", "mine_coal", "mine_gold", "chop_ash", "chop_cedar", "gather_flax", "fish_perch"],
+    });
+    r.add({
+      id: "duskmire", name: Regions.Duskmire, minCharacterLevel: 20, levels: "30-58",
+      description: "A drowned marsh under a permanent dusk. Moonsilver in the sunken mines, ironwood on the islands, pike and glowfin in the pools.",
+      activities: ["mine_coal", "mine_moonsilver", "chop_cedar", "chop_ironwood", "fish_pike", "fish_glowfin"],
+    });
+    r.add({
+      id: "greyspire", name: Regions.Greyspire, minCharacterLevel: 32, levels: "48-66",
+      description: "High, cold moorland under the giants' peaks. Starmetal in the crags, gold and coal in the passes, sailfish in the mountain lakes.",
+      activities: ["mine_coal", "mine_gold", "mine_starmetal", "chop_ironwood", "fish_glowfin", "fish_sailfish"],
+    });
+    r.add({
+      id: "ashen_wastes", name: Regions.AshenWastes, minCharacterLevel: 45, levels: "60-78",
+      description: "The burnt ruin of an old kingdom. Duskwood in the dead groves, starmetal in the slag, ember eels in the hot springs.",
+      activities: ["mine_coal", "mine_starmetal", "chop_duskwood", "fish_sailfish", "fish_ember_eel"],
+    });
+    r.add({
+      id: "emberdeep", name: Regions.Vents, minCharacterLevel: 58, levels: "68-95",
+      description: "Volcanic caverns under Emberfall, where the Cinder Wyrm sleeps. Emberheart ore, glimmerwood and the hottest fishing spots.",
+      activities: ["mine_coal", "mine_emberheart", "chop_duskwood", "chop_glimmerwood", "fish_ember_eel"],
+    });
   }
 
 }
 
 // ---------------------------------------------------------------------------- data tables and helpers
+
+/** Region display names, as monsters and quests refer to them. */
+export const Regions = {
+  Ashfield: "Ashfield Outskirts",
+  Cinderwood: "Cinderwood",
+  Duskmire: "Duskmire",
+  Greyspire: "Greyspire Highlands",
+  AshenWastes: "Ashen Wastes",
+  Vents: "Emberdeep Vents",
+} as const;
 
 function makeBoss(m: MonsterDef, questId: string, respawn: number): void {
   m.isBoss = true;
