@@ -78,7 +78,7 @@ export class CombatTab implements Tab {
     }
 
     this.retreat = button("Retreat", () => g.stopCombat("You retreat."), "btn-danger");
-    const eat = el("div", "button-row", this.retreat, el("span", "muted", "Auto-eat below:"));
+    const eat = el("div", "button-row", this.retreat, el("span", "muted", "Auto-eat (from your bank) below:"));
     for (const p of [0, 30, 50, 70]) {
       const b = button(p === 0 ? "Off" : p + "%", () => g.setAutoEat(p / 100), "btn-small");
       this.eatButtons.set(p, b);

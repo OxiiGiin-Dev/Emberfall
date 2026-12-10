@@ -255,7 +255,7 @@ export class SpellBook {
 export enum QuestObjectiveKind {
   /** Defeat a monster a number of times after accepting the quest. */
   Kill,
-  /** Hand over items (taken from the backpack and bank when you hand in). */
+  /** Hand over items (taken from your storage boxes and bank when you hand in). */
   Deliver,
   /** Reach a skill level. */
   ReachLevel,

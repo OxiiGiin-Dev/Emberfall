@@ -6,8 +6,9 @@ The browser version of Emberfall, and now the main version: TypeScript with no r
 
 - **Feats instead of the skill tree, and no prestige.** You pick a D&D feat when you create your character, another every 5 character levels, and one per boss quest. There are about 60 feats. Many grant an ability used automatically in combat (Second Wind, Action Surge, Rage, Divine Smite, Stunning Strike, Sneak Attack, Bless, Hex, Shield, Misty Step, Spiritual Weapon, Healing Word and more). The rest are passive, like Tough, Lucky, War Caster or Great Weapon Master, and some come with prerequisites (ability scores, skill levels, character level or another feat).
 - **Six regions with travel:** Ashfield Outskirts, Cinderwood, Duskmire, Greyspire Highlands, Ashen Wastes and Emberdeep Vents. Monsters and gathering spots belong to a region, and each region needs a character level to enter. Travel takes 10 seconds per step. Production, the bank and workers work anywhere.
+- **No backpack.** Each gathering skill has a storage box (ore cart, timber rack, fish creel) with 10 tiers, holding 28 up to 700 items. Gathering fills the box and pauses when it's full until you bank it. Upgrades are crafted from logs and ingots and can't be bought. Everything else (loot, crafted items, quest rewards) goes straight to the bank. You wear gear and eat food from the bank.
 - 13 new monsters, plus two new bosses (Skarn, the Stone King and Malgrith, the Ashen Tyrant) with quests and unique drops.
-- Save version 7. Unity saves still import, but a web save won't load in Unity.
+- Save version 8 (old backpacks move to the bank, and old box tiers map onto the new ten). Unity saves still import, but a web save won't load in Unity.
 
 ## Run it
 

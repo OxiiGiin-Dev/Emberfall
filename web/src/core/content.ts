@@ -18,7 +18,7 @@ import { RegionDatabase } from "./regions";
 export class GameContent {
   readonly items = new ItemDatabase();
   readonly activities = new ActivityDatabase();
-  readonly starterBackpack: ItemAmount[] = [];
+  readonly starterItems: ItemAmount[] = [];
   readonly starterBank: ItemAmount[] = [];
   readonly starterToolbelt: string[] = [];
   readonly monsters = new MonsterDatabase();

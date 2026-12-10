@@ -18,15 +18,14 @@ function newGame(seed = 12345): EmberfallGame {
   return game;
 }
 
-function indexOf(game: EmberfallGame, itemId: string): number {
-  for (let i = 0; i < game.backpack.size; i++) if (game.backpack.get(i).itemId === itemId) return i;
-  return -1;
+function wield(game: EmberfallGame, itemId: string, count = 1): void {
+  game.bank.add(itemId, count);
+  const ok = game.equipItem(itemId);
+  if (!ok) throw new Error("could not equip " + itemId);
 }
 
-function wield(game: EmberfallGame, itemId: string, count = 1): void {
-  game.backpack.add(itemId, count);
-  const ok = game.equip(indexOf(game, itemId));
-  if (!ok) throw new Error("could not equip " + itemId);
+function box(game: EmberfallGame, skill: SkillId) {
+  return game.getContainer(skill)!;
 }
 
 /** Puts the player in a region instantly (tests skip the walk). */
@@ -122,7 +121,8 @@ describe("skilling", () => {
     const game = newGame();
     expect(game.startActivity("mine_copper")).toBe(true);
     game.tick(60);
-    expect(game.backpack.count("copper_ore")).toBeGreaterThan(0);
+    expect(box(game, SkillId.Mining).count("copper_ore")).toBeGreaterThan(0);
+    expect(game.bank.count("copper_ore")).toBe(0);
     expect(game.skills.getXp(SkillId.Mining)).toBeGreaterThan(0);
     expect(game.character.xp).toBeGreaterThan(0);
   });
@@ -139,23 +139,45 @@ describe("skilling", () => {
     expect(game.startActivity("mine_copper")).toBe(false);
   });
 
-  test("a full backpack overflows to the bank when Bank Link is on", () => {
+  test("gathering fills the storage box, pauses when it's full, and carries on once banked", () => {
     const game = newGame();
-    game.bankLink = true;
-    game.startActivity("chop_birch");
+    const rack = box(game, SkillId.Woodcutting);
+    expect(rack.tier).toBe(1);
+    expect(game.containerCapacity(rack)).toBe(28);
+    expect(game.startActivity("chop_birch")).toBe(true);
     game.tick(3600);
-    expect(game.backpack.freeSlots).toBe(0);
-    expect(game.bank.count("birch_logs")).toBeGreaterThan(0);
-    expect(game.currentActivity).not.toBeNull();
+    expect(rack.total).toBe(28);
+    expect(game.bank.count("birch_logs")).toBe(0);
+    expect(game.currentActivity?.id).toBe("chop_birch");
+    expect(game.gatheringPaused).toBe(true);
+    const xp = game.skills.getXp(SkillId.Woodcutting);
+    game.tick(600);
+    expect(game.skills.getXp(SkillId.Woodcutting)).toBe(xp);
+    expect(game.emptyContainer(SkillId.Woodcutting)).toBe(true);
+    expect(game.bank.count("birch_logs")).toBe(28);
+    expect(game.gatheringPaused).toBe(false);
+    game.tick(60);
+    expect(rack.total).toBeGreaterThan(0);
+    expect(game.skills.getXp(SkillId.Woodcutting)).toBeGreaterThan(xp);
   });
 
-  test("a full backpack stops the activity when Bank Link is off", () => {
+  test("you can't start gathering into a full box", () => {
     const game = newGame();
-    game.bankLink = false;
-    game.startActivity("chop_birch");
-    game.tick(3600);
-    expect(game.currentActivity).toBeNull();
-    expect(game.bank.count("birch_logs")).toBe(0);
+    box(game, SkillId.Mining).add("copper_ore", 28);
+    expect(game.startActivity("mine_copper")).toBe(false);
+    expect(game.runProblem(content.activities.get("mine_copper")!)).toContain("ore cart is full");
+    game.depositAll();
+    expect(game.startActivity("mine_copper")).toBe(true);
+  });
+
+  test("production can use what's in a box", () => {
+    const game = newGame();
+    box(game, SkillId.Mining).add("copper_ore", 2);
+    box(game, SkillId.Mining).add("tin_ore", 2);
+    expect(game.startActivity("smelt_bronze")).toBe(true);
+    game.tick(60);
+    expect(game.bank.count("bronze_ingot")).toBe(2);
+    expect(box(game, SkillId.Mining).total).toBe(0);
   });
 
   test("smelting consumes ore from the bank", () => {
@@ -164,7 +186,7 @@ describe("skilling", () => {
     game.bank.add("tin_ore", 5);
     expect(game.startActivity("smelt_bronze")).toBe(true);
     game.tick(600);
-    expect(game.backpack.count("bronze_ingot") + game.bank.count("bronze_ingot")).toBe(5);
+    expect(game.bank.count("bronze_ingot")).toBe(5);
     expect(game.bank.count("copper_ore")).toBe(0);
     expect(game.currentActivity).toBeNull();
   });
@@ -224,29 +246,23 @@ describe("skilling", () => {
 });
 
 describe("items and equipment", () => {
-  test("equipping swaps with the backpack", () => {
+  test("equipping from the bank swaps gear back into it", () => {
     const game = newGame();
-    game.backpack.add("bronze_sword", 1);
-    expect(game.equip(indexOf(game, "bronze_sword"))).toBe(true);
+    wield(game, "bronze_sword");
     expect(game.equipment.get(EquipSlot.MainHand)).toBe("bronze_sword");
-    expect(game.backpack.count("bronze_sword")).toBe(0);
+    expect(game.bank.count("bronze_sword")).toBe(0);
     expect(game.toHit(CombatStyle.Melee)).toBeGreaterThan(0);
+    game.skills.addXp(SkillId.Attack, XpTable.xpForLevel(10));
+    wield(game, "iron_sword");
+    expect(game.bank.count("bronze_sword")).toBe(1);
+    expect(game.unequip(EquipSlot.MainHand)).toBe(true);
+    expect(game.bank.count("iron_sword")).toBe(1);
   });
 
   test("equipping respects requirements", () => {
     const game = newGame();
-    game.backpack.add("moonsilver_breastplate", 1);
-    expect(game.equip(indexOf(game, "moonsilver_breastplate"))).toBe(false);
-  });
-
-  test("deposit and withdraw round trip", () => {
-    const game = newGame();
-    game.backpack.add("birch_logs", 5);
-    expect(game.deposit(indexOf(game, "birch_logs"))).toBe(true);
-    expect(game.backpack.count("birch_logs")).toBe(0);
-    expect(game.bank.count("birch_logs")).toBe(5);
-    expect(game.withdraw(game.bank.indexOf("birch_logs"), 3)).toBe(3);
-    expect(game.bank.count("birch_logs")).toBe(2);
+    game.bank.add("moonsilver_breastplate", 1);
+    expect(game.equipItem("moonsilver_breastplate")).toBe(false);
   });
 
   test("starter tools are on the toolbelt", () => {
@@ -254,18 +270,19 @@ describe("items and equipment", () => {
     expect(game.toolbelt.get(ToolType.Pickaxe)).toBe("bronze_pickaxe");
     expect(game.toolbelt.get(ToolType.Hatchet)).toBe("bronze_hatchet");
     expect(game.toolbelt.get(ToolType.FishingGear)).toBe("small_net");
-    expect(game.backpack.freeSlots).toBe(28);
   });
 
   test("the toolbelt only accepts better tools", () => {
     const game = newGame();
-    game.backpack.add("bronze_pickaxe", 1);
-    expect(game.addToToolbelt(indexOf(game, "bronze_pickaxe"))).toBe(false);
-    game.backpack.add("iron_pickaxe", 1);
+    game.bank.add("bronze_pickaxe", 1);
+    expect(game.addToToolbeltFromBank(game.bank.indexOf("bronze_pickaxe"))).toBe(false);
+    game.bank.add("iron_pickaxe", 1);
     game.skills.addXp(SkillId.Mining, XpTable.xpForLevel(10));
-    expect(game.addToToolbelt(indexOf(game, "iron_pickaxe"))).toBe(true);
+    expect(game.addToToolbeltFromBank(game.bank.indexOf("iron_pickaxe"))).toBe(true);
     expect(game.toolbelt.get(ToolType.Pickaxe)).toBe("iron_pickaxe");
-    expect(game.backpack.count("bronze_pickaxe")).toBe(2);
+    expect(game.bank.count("bronze_pickaxe")).toBe(2);
+    expect(game.takeFromToolbelt(ToolType.Pickaxe)).toBe(true);
+    expect(game.bank.count("iron_pickaxe")).toBe(1);
   });
 
   test("a two-handed bow removes the shield", () => {
@@ -275,29 +292,15 @@ describe("items and equipment", () => {
     wield(game, "birch_shortbow");
     expect(game.equipment.get(EquipSlot.MainHand)).toBe("birch_shortbow");
     expect(game.equipment.isEmpty(EquipSlot.OffHand)).toBe(true);
-    expect(game.backpack.count("bronze_shield")).toBe(1);
+    expect(game.bank.count("bronze_shield")).toBe(1);
   });
 
   test("arrows equip as a whole stack", () => {
     const game = newGame();
-    game.backpack.add("bronze_arrows", 50);
-    expect(game.equip(indexOf(game, "bronze_arrows"))).toBe(true);
+    wield(game, "bronze_arrows", 50);
     expect(game.equipment.getStack(EquipSlot.Ammo).count).toBe(50);
-    game.backpack.add("bronze_arrows", 25);
-    expect(game.equip(indexOf(game, "bronze_arrows"))).toBe(true);
+    wield(game, "bronze_arrows", 25);
     expect(game.equipment.getStack(EquipSlot.Ammo).count).toBe(75);
-  });
-
-  test("sort groups and packs the backpack", () => {
-    const game = newGame();
-    game.backpack.set(10, { itemId: "copper_ore", count: 1 });
-    game.backpack.set(3, { itemId: "bronze_sword", count: 1 });
-    game.backpack.set(20, { itemId: "cooked_minnow", count: 1 });
-    game.sortBackpack();
-    expect(game.backpack.get(0).itemId).toBe("bronze_sword");
-    expect(game.backpack.get(1).itemId).toBe("cooked_minnow");
-    expect(game.backpack.get(2).itemId).toBe("copper_ore");
-    expect(game.backpack.freeSlots).toBe(25);
   });
 
   test("heavy armour removes DEX from AC and hinders spells", () => {
@@ -345,7 +348,7 @@ describe("saves and migrations", () => {
     game.tick(120);
     const loaded = roundTrip(game);
     expect(loaded.skills.getXp(SkillId.Mining)).toBe(game.skills.getXp(SkillId.Mining));
-    expect(loaded.backpack.count("copper_ore")).toBe(game.backpack.count("copper_ore"));
+    expect(box(loaded, SkillId.Mining).count("copper_ore")).toBe(box(game, SkillId.Mining).count("copper_ore"));
     expect(loaded.currentActivity?.id).toBe("mine_copper");
     expect(loaded.character.creationComplete).toBe(true);
   });
@@ -353,12 +356,12 @@ describe("saves and migrations", () => {
   test("save and load keeps the economy", () => {
     const game = newGame();
     game.gold = 2000;
-    game.buyContainer(SkillId.Fishing);
+    box(game, SkillId.Fishing).tier = 3;
     game.hireWorker(SkillId.Woodcutting);
     expect(game.takeFeat("tough")).toBe(true);
     const loaded = roundTrip(game);
     expect(loaded.gold).toBeCloseTo(game.gold, 3);
-    expect(loaded.getContainer(SkillId.Fishing)!.tier).toBe(1);
+    expect(loaded.getContainer(SkillId.Fishing)!.tier).toBe(3);
     expect(loaded.getWorker(SkillId.Woodcutting)!.hired).toBe(true);
     expect(loaded.feats.hasFeat("tough")).toBe(true);
     expect(loaded.featPicksLeft).toBe(0);
@@ -366,7 +369,7 @@ describe("saves and migrations", () => {
 
   test("an old save reopens point-buy for the new abilities", () => {
     const game = new EmberfallGame(content, 1);
-    game.load({ version: 2, creationComplete: true, characterName: "Old", baseScores: [8, 15, 12, 14, 14, 8], backpack: [{ itemId: "bronze_pickaxe", count: 1 }] });
+    game.load({ version: 2, creationComplete: true, characterName: "Old", baseScores: [8, 15, 12, 14, 14, 8], bank: [{ itemId: "bronze_pickaxe", count: 1 }] });
     expect(game.character.creationComplete).toBe(false);
     expect(game.character.baseScore(Ability.Dexterity)).toBe(15);
     expect(game.character.baseScore(Ability.Luck)).toBe(8);
@@ -392,7 +395,7 @@ describe("saves and migrations", () => {
       bank: [{ itemId: "cooked_shrimp", count: 4 }, { itemId: "mithril_ore", count: 2 }],
       toolbelt: [null, "bronze_pickaxe", "bronze_hatchet", "small_net"],
     });
-    expect(game.backpack.count("bronze_ingot")).toBe(1);
+    expect(game.bank.count("bronze_ingot")).toBe(1);
     expect(game.bank.count("cooked_minnow")).toBe(4);
     expect(game.bank.count("moonsilver_ore")).toBe(2);
   });
@@ -452,14 +455,43 @@ describe("economy, containers and workers", () => {
     expect(game.bank.count("copper_ore")).toBe(0);
   });
 
-  test("the ore cart holds ore before the backpack", () => {
+  test("an old save's backpack moves to the bank and box tiers map onto the new ten", () => {
+    const save = newGame().toSave() as ReturnType<EmberfallGame["toSave"]> & { backpack?: { itemId: string; count: number }[] };
+    save.version = 7;
+    save.backpack = [{ itemId: "copper_ore", count: 5 }, { itemId: "bronze_sword", count: 1 }];
+    save.containers = [{ skill: SkillId.Mining, tier: 0, items: [] }, { skill: SkillId.Woodcutting, tier: 2, items: [] }, { skill: SkillId.Fishing, tier: 4, items: [] }];
+    const loaded = new EmberfallGame(content, 2);
+    loaded.load(JSON.parse(JSON.stringify(save)));
+    expect(loaded.bank.count("copper_ore")).toBe(5);
+    expect(loaded.bank.count("bronze_sword")).toBe(1);
+    expect(box(loaded, SkillId.Mining).tier).toBe(1);
+    expect(box(loaded, SkillId.Woodcutting).tier).toBe(4);
+    expect(box(loaded, SkillId.Fishing).tier).toBe(8);
+    expect(loaded.loadNotice).toContain("backpack is gone");
+  });
+
+  test("boxes upgrade through ten crafted tiers and can't be bought", () => {
     const game = newGame();
-    game.gold = 1000;
-    expect(game.buyContainer(SkillId.Mining)).toBe(true);
-    game.startActivity("mine_copper");
-    game.tick(60);
-    expect(game.getContainer(SkillId.Mining)!.count("copper_ore")).toBeGreaterThan(0);
-    expect(game.backpack.count("copper_ore")).toBe(0);
+    expect("buyContainer" in game).toBe(false);
+    const cart = box(game, SkillId.Mining);
+    let last = game.containerCapacity(cart);
+    for (let t = 2; t <= 10; t++) {
+      const next = game.nextContainerTier(cart)!;
+      expect(next.tier).toBe(t);
+      expect(game.craftContainer(SkillId.Mining)).toBe(false);
+      game.skills.addXp(SkillId.Smithing, Math.max(0, XpTable.xpForLevel(next.smithingLevel) - game.skills.getXp(SkillId.Smithing)));
+      game.skills.addXp(SkillId.Woodcutting, Math.max(0, XpTable.xpForLevel(next.woodcuttingLevel) - game.skills.getXp(SkillId.Woodcutting)));
+      for (const m of next.materials) {
+        expect(content.items.contains(m.itemId)).toBe(true);
+        game.bank.add(m.itemId, m.count);
+      }
+      expect(game.craftContainer(SkillId.Mining)).toBe(true);
+      expect(cart.tier).toBe(t);
+      expect(game.containerCapacity(cart)).toBeGreaterThan(last);
+      last = game.containerCapacity(cart);
+    }
+    expect(game.nextContainerTier(cart)).toBeNull();
+    expect(last).toBe(700);
   });
 
   test("containers craft from materials", () => {
@@ -469,7 +501,7 @@ describe("economy, containers and workers", () => {
     game.bank.add("birch_logs", 10);
     game.bank.add("bronze_ingot", 3);
     expect(game.craftContainer(SkillId.Woodcutting)).toBe(true);
-    expect(game.getContainer(SkillId.Woodcutting)!.tier).toBe(1);
+    expect(game.getContainer(SkillId.Woodcutting)!.tier).toBe(2);
     expect(game.bank.count("birch_logs")).toBe(0);
   });
 
@@ -590,7 +622,7 @@ describe("feats and abilities", () => {
     for (const f of ["divine_smite", "stunning_strike", "rage", "action_surge"]) giveFeat(game, f);
     const lines = collectLog(game);
     placeAt(game, "bandit_cutthroat");
-    game.backpack.add("cooked_perch", 20);
+    game.bank.add("cooked_perch", 20);
     expect(game.startCombat("bandit_cutthroat")).toBe(true);
     game.tick(400);
     expect(lines.some(l => l.includes("smite +"))).toBe(true);
@@ -642,8 +674,8 @@ describe("regions and travel", () => {
     expect(game.runProblem(content.activities.get("mine_coal")!)).toContain("Cinderwood");
     expect(game.startCombat("bandit_cutthroat")).toBe(false);
     // Production works anywhere.
-    game.backpack.add("copper_ore", 1);
-    game.backpack.add("tin_ore", 1);
+    game.bank.add("copper_ore", 1);
+    game.bank.add("tin_ore", 1);
     expect(game.startActivity("smelt_bronze")).toBe(true);
   });
 
@@ -669,7 +701,7 @@ describe("regions and travel", () => {
     game.tick(30);
     expect(game.region.id).toBe("cinderwood");
     expect(game.currentActivity?.id).toBe("mine_coal");
-    expect(game.bank.count("coal") + game.backpack.count("coal")).toBeGreaterThan(0);
+    expect(box(game, SkillId.Mining).count("coal")).toBeGreaterThan(0);
   });
 
   test("travel to a monster, fight on arrival, and save mid-journey", () => {
@@ -737,13 +769,14 @@ describe("combat", () => {
     expect(game.playerHp).toBe(game.maxHitpoints);
   });
 
-  test("auto-eat uses food from the backpack", () => {
+  test("auto-eat uses food from the bank", () => {
     const game = newGame();
-    game.backpack.add("cooked_minnow", 10);
+    game.bank.clear();
+    game.bank.add("cooked_minnow", 10);
     game.setAutoEat(0.7);
     expect(game.startCombat("ash_wolf")).toBe(true);
     game.tick(300);
-    expect(game.backpack.count("cooked_minnow")).toBeLessThan(10);
+    expect(game.bank.count("cooked_minnow")).toBeLessThan(10);
   });
 
   test("crit range widens with Perception", () => {
@@ -776,7 +809,7 @@ describe("combat", () => {
   test("breath weapons force a saving throw", () => {
     const game = newGame();
     const lines = collectLog(game);
-    game.backpack.add("cooked_ember_eel", 20);
+    game.bank.add("cooked_ember_eel", 20);
     game.setAutoEat(0.6);
     placeAt(game, "ember_sprite");
     expect(game.startCombat("ember_sprite")).toBe(true);

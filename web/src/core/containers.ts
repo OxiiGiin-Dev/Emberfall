@@ -7,131 +7,6 @@ import {
 export type IdMigrator = (id: string) => string;
 const identity: IdMigrator = id => id;
 
-/**
- * The 28-slot backpack. Stackable items share one slot; everything else takes a slot each, like RuneScape ores
- * and logs.
- */
-export class Backpack {
-  static readonly DefaultSize = 28;
-  private readonly slots: ItemStack[];
-
-  constructor(private readonly db: ItemDatabase, size = Backpack.DefaultSize, private readonly migrate: IdMigrator = identity) {
-    this.slots = new Array<ItemStack>(size).fill(EmptyStack);
-  }
-
-  get size(): number {
-    return this.slots.length;
-  }
-
-  get(index: number): ItemStack {
-    return this.slots[index];
-  }
-
-  set(index: number, s: ItemStack): void {
-    this.slots[index] = isEmpty(s) ? EmptyStack : s;
-  }
-
-  clear(): void {
-    this.slots.fill(EmptyStack);
-  }
-
-  get freeSlots(): number {
-    return this.slots.filter(s => isEmpty(s)).length;
-  }
-
-  count(itemId: string): number {
-    let total = 0;
-    for (const s of this.slots) if (!isEmpty(s) && s.itemId === itemId) total += s.count;
-    return total;
-  }
-
-  private findStack(itemId: string): number {
-    return this.slots.findIndex(s => !isEmpty(s) && s.itemId === itemId);
-  }
-
-  private findFree(): number {
-    return this.slots.findIndex(s => isEmpty(s));
-  }
-
-  /** How many of this item could be added right now. */
-  spaceFor(itemId: string): number {
-    const def = this.db.get(itemId);
-    if (!def) return 0;
-    if (def.stackable) return this.findStack(itemId) >= 0 || this.findFree() >= 0 ? Number.MAX_SAFE_INTEGER : 0;
-    return this.freeSlots;
-  }
-
-  /** Adds up to amount and returns how many were added. */
-  add(itemId: string, amount: number): number {
-    const def = this.db.get(itemId);
-    if (!def || amount <= 0) return 0;
-    if (def.stackable) {
-      let index = this.findStack(itemId);
-      if (index < 0) index = this.findFree();
-      if (index < 0) return 0;
-      const s = this.slots[index];
-      this.slots[index] = stack(itemId, (isEmpty(s) ? 0 : s.count) + amount);
-      return amount;
-    }
-    let added = 0;
-    while (added < amount) {
-      const free = this.findFree();
-      if (free < 0) break;
-      this.slots[free] = stack(itemId, 1);
-      added++;
-    }
-    return added;
-  }
-
-  /** Removes up to amount (from the last slots first) and returns how many were removed. */
-  remove(itemId: string, amount: number): number {
-    let removed = 0;
-    for (let i = this.slots.length - 1; i >= 0 && removed < amount; i--) {
-      const s = this.slots[i];
-      if (isEmpty(s) || s.itemId !== itemId) continue;
-      const take = Math.min(s.count, amount - removed);
-      removed += take;
-      const left = s.count - take;
-      this.slots[i] = left > 0 ? stack(itemId, left) : EmptyStack;
-    }
-    return removed;
-  }
-
-  takeAt(index: number): ItemStack {
-    const s = this.slots[index];
-    this.slots[index] = EmptyStack;
-    return s;
-  }
-
-  swap(a: number, b: number): void {
-    const t = this.slots[a];
-    this.slots[a] = this.slots[b];
-    this.slots[b] = t;
-  }
-
-  toArray(): ItemStack[] {
-    return this.slots.map(s => (isEmpty(s) ? { itemId: "", count: 0 } : { ...s }));
-  }
-
-  /** Sorts by type, tier and name and packs items to the front. */
-  sort(): void {
-    const sorted = [...this.slots].sort((x, y) => compareItems(this.db, x, y));
-    for (let i = 0; i < this.slots.length; i++) this.slots[i] = sorted[i];
-  }
-
-  load(slots: ItemStack[] | undefined): void {
-    this.clear();
-    if (!slots) return;
-    const n = Math.min(slots.length, this.slots.length);
-    for (let i = 0; i < n; i++) {
-      const s = slots[i];
-      if (isEmpty(s)) continue;
-      const def = this.db.get(this.migrate(s.itemId));
-      if (def) this.slots[i] = stack(def.id, s.count);
-    }
-  }
-}
-
 /** Bank storage. Every item stacks; each distinct item uses one tab slot. */
 export class Bank {
   static readonly DefaultCapacity = 400;
@@ -291,7 +166,7 @@ export class Equipment {
   }
 }
 
-/** RuneScape 3-style toolbelt: one tool per type, kept off the backpack. */
+/** RuneScape 3-style toolbelt: one tool per type. */
 export class Toolbelt {
   static readonly Types = AllToolTypes;
   private readonly tools: (string | null)[] = [null, null, null, null];
@@ -340,7 +215,7 @@ export class Toolbelt {
   }
 }
 
-/** Sort order shared by the backpack and bank: tools, weapons, armour, ammo, food, materials, resources. */
+/** Bank sort order: tools, weapons, armour, ammo, food, materials, resources. */
 function typeRank(d: ItemDef | null): number {
   if (!d) return 99;
   switch (d.type) {

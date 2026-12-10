@@ -1,4 +1,4 @@
-// Item slots, item tooltips and the right-click menus for the backpack, bank, worn equipment and toolbelt.
+// Item slots, item tooltips and the right-click menus for the bank, worn equipment and toolbelt.
 import {
   AbilityInfo, AllAbilities, ArmourWeight, CombatStyle, EquipSlot, ItemDef, ItemStack, ItemType, SkillInfo, ToolType,
   isEmpty, slotLabel, toolName,
@@ -10,8 +10,6 @@ import { DragPayload, MenuItem, el, fmt, makeDraggable, makeDropTarget, openMenu
 /** What the inventory needs to know about the rest of the UI. */
 export interface UiContext {
   game: EmberfallGame;
-  /** True while the Bank tab is open: clicking backpack items deposits them. */
-  bankOpen(): boolean;
 }
 
 export function weightName(w: ArmourWeight): string {
@@ -82,32 +80,15 @@ function countClass(n: number): string {
 
 // ---------------------------------------------------------------------------- actions
 
-/** Default click on a backpack item: deposit with the bank open, otherwise wear it, or belt a tool. */
-export function backpackClick(ctx: UiContext, index: number): void {
+/** Default click on a bank item: wear it, put a tool on the toolbelt, or examine it. */
+export function bankClick(ctx: UiContext, index: number): void {
   const g = ctx.game;
-  const s = g.backpack.get(index);
-  if (isEmpty(s)) return;
-  const def = g.def(s.itemId);
+  if (index < 0 || index >= g.bank.usedSlots) return;
+  const def = g.def(g.bank.get(index).itemId);
   if (!def) return;
-  if (ctx.bankOpen()) g.deposit(index);
-  else if (def.tool !== ToolType.None && !def.isEquippable) g.addToToolbelt(index);
-  else if (def.isEquippable) g.equip(index);
+  if (def.tool !== ToolType.None && !def.isEquippable) g.addToToolbeltFromBank(index);
+  else if (def.isEquippable) g.equipFromBank(index);
   else g.examine(def.id);
-}
-
-export function backpackMenu(ctx: UiContext, index: number, x: number, y: number): void {
-  const g = ctx.game;
-  const s = g.backpack.get(index);
-  const def = isEmpty(s) ? null : g.def(s.itemId);
-  if (!def) return;
-  const items: MenuItem[] = [];
-  if (def.isEquippable) items.push({ label: def.slot === EquipSlot.MainHand && def.style !== CombatStyle.None ? "Wield" : "Wear", action: () => g.equip(index) });
-  if (def.tool !== ToolType.None) items.push({ label: "Add to toolbelt", action: () => g.addToToolbelt(index) });
-  items.push({ label: "Deposit" + (g.backpack.count(def.id) > 1 ? " all " + fmt(g.backpack.count(def.id)) : ""), action: () => g.deposit(index) });
-  items.push({ label: `Sell all (${fmt(g.sellPrice(def) * g.backpack.count(def.id))} gold)`, action: () => g.sellFromBackpack(index) });
-  items.push({ label: "Examine", action: () => g.examine(def.id) });
-  items.push({ label: "Drop", action: () => g.drop(index) });
-  openMenu(x, y, def.name, items);
 }
 
 export function bankMenu(ctx: UiContext, index: number, x: number, y: number): void {
@@ -116,12 +97,8 @@ export function bankMenu(ctx: UiContext, index: number, x: number, y: number): v
   const s = g.bank.get(index);
   const def = g.def(s.itemId);
   if (!def) return;
-  const items: MenuItem[] = [
-    { label: "Withdraw 1", action: () => g.withdraw(index, 1) },
-    { label: "Withdraw 10", action: () => g.withdraw(index, 10) },
-    { label: "Withdraw all", action: () => g.withdraw(index, s.count) },
-  ];
-  if (def.isEquippable) items.push({ label: "Wear from bank", action: () => g.equipFromBank(index) });
+  const items: MenuItem[] = [];
+  if (def.isEquippable) items.push({ label: def.slot === EquipSlot.MainHand && def.style !== CombatStyle.None ? "Wield" : "Wear", action: () => g.equipFromBank(index) });
   if (def.tool !== ToolType.None) items.push({ label: "Add to toolbelt", action: () => g.addToToolbeltFromBank(index) });
   items.push({ label: `Sell 1 (${fmt(g.sellPrice(def))} gold)`, action: () => g.sell(index, 1) });
   if (s.count > 1) items.push({ label: `Sell all ${fmt(s.count)} (${fmt(g.sellPrice(def) * s.count)} gold)`, action: () => g.sell(index, s.count) });
@@ -134,8 +111,7 @@ export function equipmentMenu(ctx: UiContext, slot: EquipSlot, x: number, y: num
   const def = g.equipment.getDef(slot);
   if (!def) return;
   const items: MenuItem[] = [
-    { label: "Remove to backpack", action: () => g.unequip(slot, false) },
-    { label: "Remove to bank", action: () => g.unequip(slot, true) },
+    { label: "Remove to bank", action: () => g.unequip(slot) },
   ];
   if (def.tool !== ToolType.None) items.push({ label: "Move to toolbelt", action: () => g.addToToolbeltFromEquipment(slot) });
   items.push({ label: "Examine", action: () => g.examine(def.id) });
@@ -147,8 +123,7 @@ export function toolbeltMenu(ctx: UiContext, type: ToolType, x: number, y: numbe
   const def = g.toolbelt.getDef(type);
   if (!def) return;
   openMenu(x, y, def.name, [
-    { label: "Take to backpack", action: () => g.takeFromToolbelt(type, false) },
-    { label: "Take to bank", action: () => g.takeFromToolbelt(type, true) },
+    { label: "Take to bank", action: () => g.takeFromToolbelt(type) },
     { label: "Examine", action: () => g.examine(def.id) },
   ]);
 }
@@ -156,23 +131,15 @@ export function toolbeltMenu(ctx: UiContext, type: ToolType, x: number, y: numbe
 /** Handles a drop from one inventory area onto another. */
 export function handleDrop(ctx: UiContext, from: DragPayload, to: DragPayload): void {
   const g = ctx.game;
-  if (from.area === "backpack") {
-    if (to.area === "backpack") g.swapBackpack(from.index, to.index);
-    else if (to.area === "bank") g.deposit(from.index);
-    else if (to.area === "equipment") g.equip(from.index);
-    else if (to.area === "toolbelt") g.addToToolbelt(from.index);
-  } else if (from.area === "bank") {
+  if (from.area === "bank") {
     if (to.area === "bank") g.moveBank(from.index, to.index);
-    else if (to.area === "backpack") g.withdraw(from.index, g.bank.get(from.index)?.count ?? 0);
     else if (to.area === "equipment") g.equipFromBank(from.index);
     else if (to.area === "toolbelt") g.addToToolbeltFromBank(from.index);
   } else if (from.area === "equipment") {
-    if (to.area === "backpack") g.unequip(from.index as EquipSlot, false);
-    else if (to.area === "bank") g.unequip(from.index as EquipSlot, true);
+    if (to.area === "bank") g.unequip(from.index as EquipSlot);
     else if (to.area === "toolbelt") g.addToToolbeltFromEquipment(from.index as EquipSlot);
   } else if (from.area === "toolbelt") {
-    if (to.area === "backpack") g.takeFromToolbelt(from.index as ToolType, false);
-    else if (to.area === "bank") g.takeFromToolbelt(from.index as ToolType, true);
+    if (to.area === "bank") g.takeFromToolbelt(from.index as ToolType);
   }
 }
 

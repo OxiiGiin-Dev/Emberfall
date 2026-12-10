@@ -11,8 +11,9 @@ import type { ItemStack } from "./basics";
  * 5: passive tree replaces talents, active skills, quests.
  * 6: Melee becomes Attack + Strength, new Vitality skill, training stances.
  * 7 (web only): feats replace the passive tree and prestige; regions and travel.
+ * 8 (web only): no backpack; storage boxes have 10 tiers (the old 4 are mapped onto them).
  */
-export const CurrentSaveVersion = 7;
+export const CurrentSaveVersion = 8;
 
 export interface ContainerSave {
   skill: number;
@@ -64,6 +65,7 @@ export interface SaveData {
   worn?: ItemStack[];
   toolbelt?: (string | null)[];
 
+  /** Version 7 and earlier: read for migration only. */
   bankLink?: boolean;
   activityId?: string | null;
   activityProgress?: number;
@@ -105,7 +107,6 @@ export function newSave(): SaveData {
     containers: [],
     workers: [],
     kills: [],
-    bankLink: true,
     autoEatThreshold: 0.5,
   };
 }

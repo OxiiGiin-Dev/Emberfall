@@ -2,9 +2,9 @@ import { SkillId, SkillInfo, isEmpty, toolName } from "../../core/basics";
 import { ContainerInfo, WorkerInfo } from "../../core/storage";
 import type { App, Tab } from "../app";
 import { button, clear, el, fmt, setText } from "../dom";
-import { bankMenu, fillSlot, wireSlot } from "../items";
+import { bankClick, bankMenu, fillSlot, wireSlot } from "../items";
 
-/** Ore cart, timber rack and fish creel: craft, buy, upgrade and empty them. */
+/** Ore cart, timber rack and fish creel: bank them and craft upgrades. */
 export class StorageTab implements Tab {
   readonly id = "storage";
   readonly label = "Storage";
@@ -12,8 +12,10 @@ export class StorageTab implements Tab {
   private readonly cards = new Map<SkillId, HTMLElement>();
 
   constructor(private readonly app: App) {
-    this.root.appendChild(el("div", "panel", el("div", "panel-title", "Storage containers"),
-      el("div", "muted", "While you gather a skill, its container fills first, so your backpack lasts longer. Production can use what's inside, and Deposit All on the Bank tab empties them.")));
+    this.root.appendChild(el("div", "panel", el("div", "panel-title", "Storage boxes"),
+      el("div", "muted", "Each gathering skill has a storage box, and everything you gather goes into it. "
+        + "When a box is full, gathering pauses until you bank it. Production can use what's inside. "
+        + `Boxes have ${ContainerInfo.MaxTier} tiers; every upgrade is crafted from logs and ingots (they can't be bought).`)));
     const grid = el("div", "card-grid");
     for (const s of ContainerInfo.skills) {
       const card = el("div", "panel");
@@ -28,30 +30,26 @@ export class StorageTab implements Tab {
     for (const [skill, card] of this.cards) {
       const c = g.getContainer(skill)!;
       clear(card);
-      card.appendChild(el("div", "panel-title", ContainerInfo.name(skill)));
-      card.appendChild(el("div", "muted", `Holds ${SkillInfo.name(skill)} output.`));
-      if (c.owned) {
-        const cap = g.containerCapacity(c);
-        card.appendChild(el("div", null, `${ContainerInfo.tierName(c.tier)}: ${fmt(c.total)} / ${fmt(cap)}`));
-        const contents = c.items.map(s => `${fmt(s.count)} ${g.def(s.itemId)?.name ?? s.itemId}`).join(", ");
-        card.appendChild(el("div", "muted", contents || "Empty."));
-        card.appendChild(el("div", "button-row", button("Empty to bank", () => g.emptyContainer(skill), "btn-small")));
-      } else {
-        card.appendChild(el("div", "muted", "You don't have one yet."));
-      }
+      const cap = g.containerCapacity(c);
+      card.appendChild(el("div", "panel-head", el("div", "panel-title", ContainerInfo.name(skill)),
+        el("span", "region-levels", `Tier ${c.tier} of ${ContainerInfo.MaxTier}`)));
+      card.appendChild(el("div", null, `${ContainerInfo.tierName(c.tier)} ${ContainerInfo.name(skill).toLowerCase()}: ${fmt(c.total)} / ${fmt(cap)}${g.containerFull(c) ? " (full)" : ""}`));
+      const contents = c.items.map(s => `${fmt(s.count)} ${g.def(s.itemId)?.name ?? s.itemId}`).join(", ");
+      card.appendChild(el("div", "muted", contents || "Empty."));
+      const bank = button("Bank it", () => g.emptyContainer(skill), "btn-small");
+      bank.disabled = c.total === 0;
+      card.appendChild(el("div", "button-row", bank));
       const next = g.nextContainerTier(c);
       if (next) {
-        card.appendChild(el("div", "section-title", `${c.owned ? "Upgrade to" : "Get a"} ${ContainerInfo.tierName(next.tier).toLowerCase()} ${ContainerInfo.name(skill).toLowerCase()} (holds ${next.capacity})`));
-        card.appendChild(el("div", "muted", `Craft: ${next.materials.map(m => `${m.count} ${g.def(m.itemId)?.name ?? m.itemId} (have ${fmt(g.countAnywhere(m.itemId))})`).join(", ")}. Needs Smithing ${next.smithingLevel} and Woodcutting ${next.woodcuttingLevel}.`));
+        card.appendChild(el("div", "section-title", `Upgrade to tier ${next.tier}: ${ContainerInfo.tierName(next.tier).toLowerCase()} (holds ${next.capacity})`));
+        card.appendChild(el("div", "muted", `Materials: ${next.materials.map(m => `${m.count} ${g.def(m.itemId)?.name.toLowerCase() ?? m.itemId} (have ${fmt(g.countAnywhere(m.itemId))})`).join(", ")}. Needs Smithing ${next.smithingLevel} and Woodcutting ${next.woodcuttingLevel}.`));
         const problem = g.craftContainerProblem(c);
-        const craft = button("Craft", () => g.craftContainer(skill), "btn-primary");
+        const craft = button("Craft upgrade", () => g.craftContainer(skill), "btn-primary");
         craft.disabled = !!problem;
         if (problem) craft.title = problem;
-        const buy = button(`Buy for ${fmt(next.goldCost)} gold`, () => g.buyContainer(skill));
-        buy.disabled = g.gold < next.goldCost;
-        card.appendChild(el("div", "button-row", craft, buy));
+        card.appendChild(el("div", "button-row", craft, problem ? el("span", "note bad", problem) : null));
       } else {
-        card.appendChild(el("div", "muted", "Fully upgraded."));
+        card.appendChild(el("div", "note", "Fully upgraded."));
       }
     }
   }
@@ -67,7 +65,7 @@ export class WorkersTab implements Tab {
 
   constructor(private readonly app: App) {
     this.root.appendChild(el("div", "panel", el("div", "panel-title", "Workers"),
-      el("div", "muted", "Workers gather into your bank at about a third of your speed for an hourly gold wage, online and offline. Give them a better tool from your backpack or bank to unlock better resources. They stop if you run out of gold or bank space.")));
+      el("div", "muted", "Workers gather into your bank at about a third of your speed for an hourly gold wage, online and offline. Give them a better tool from your bank to unlock better resources. They stop if you run out of gold or bank space.")));
     const grid = el("div", "card-grid");
     for (const s of ContainerInfo.skills) {
       const card = el("div", "panel");
@@ -118,7 +116,7 @@ export class WorkersTab implements Tab {
   }
 }
 
-/** The bank: every item stacks. Click to withdraw, right-click for more, drag to reorder. */
+/** The bank: every item stacks. Click to wear, right-click for more, drag to reorder. */
 export class BankTab implements Tab {
   readonly id = "bank";
   readonly label = "Bank";
@@ -138,8 +136,8 @@ export class BankTab implements Tab {
     });
     this.root.appendChild(el("div", "panel",
       el("div", "panel-head", this.title, this.search, el("span", "grow"),
-        button("Deposit all", () => g.depositAll(), "btn-small"), button("Sort", () => g.sortBank(), "btn-small")),
-      el("div", "muted", "Click an item to withdraw it. Right-click to withdraw some, wear it or sell it. With the bank open, clicking backpack items deposits them."),
+        button("Bank all boxes", () => g.depositAll(), "btn-small"), button("Sort", () => g.sortBank(), "btn-small")),
+      el("div", "muted", "Everything you own lives here. Click gear to wear it or a tool to put it on your toolbelt. Right-click to sell or examine. Drag to reorder, or onto your equipment. Food is eaten from here in combat."),
       this.grid));
   }
 
@@ -151,9 +149,7 @@ export class BankTab implements Tab {
       const index = this.slots.length;
       const s = el("div", "slot");
       wireSlot(this.app, s, () => ({ area: "bank", index }), () => (index < g.bank.usedSlots ? g.bank.get(index) : null));
-      s.addEventListener("click", () => {
-        if (index < g.bank.usedSlots) g.withdraw(index, g.bank.get(index).count);
-      });
+      s.addEventListener("click", () => bankClick(this.app, index));
       s.addEventListener("contextmenu", e => {
         e.preventDefault();
         bankMenu(this.app, index, e.clientX, e.clientY);

@@ -166,7 +166,7 @@ document.addEventListener("keydown", e => {
 
 /** What's being dragged: where it came from and its index or slot. */
 export interface DragPayload {
-  area: "backpack" | "bank" | "equipment" | "toolbelt";
+  area: "bank" | "equipment" | "toolbelt";
   index: number;
 }
 

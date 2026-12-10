@@ -8,7 +8,7 @@ import {
   CombatStyles, Dice, MonsterAbility, MonsterAbilityKind, MonsterDef, QuestDef, QuestObjectiveKind, QuestStatus,
   SpellDef, TrainingStances,
 } from "./combat";
-import { Backpack, Bank, Equipment, Toolbelt } from "./containers";
+import { Bank, Equipment, Toolbelt } from "./containers";
 import { GameContent, migrateItemId } from "./content";
 import { ActiveSkillDef, ActiveSkillTrigger, ActiveSkills, FeatDef, FeatInfo, FeatSet, PassiveStat } from "./feats";
 import { RegionDatabase, RegionDef } from "./regions";
@@ -62,15 +62,12 @@ export class EmberfallGame {
   readonly skills = new SkillSet();
   /** D&D feats: one at creation, one every 5 character levels, and one per boss quest. */
   readonly feats: FeatSet;
-  readonly backpack: Backpack;
   readonly bank: Bank;
   readonly equipment: Equipment;
   readonly toolbelt: Toolbelt;
   readonly containers: GatherContainer[];
   readonly workers: Worker[];
 
-  /** When on, production pulls missing inputs from the bank and output that doesn't fit goes to the bank. */
-  bankLink = true;
   gold = 0;
 
   /** Where you are. Gathering spots and monsters belong to regions. */
@@ -99,7 +96,6 @@ export class EmberfallGame {
   constructor(readonly content: GameContent, seed = 0) {
     this.feats = new FeatSet(content.feats);
     this.region = content.regions.start;
-    this.backpack = new Backpack(content.items, Backpack.DefaultSize, migrateItemId);
     this.bank = new Bank(content.items, Bank.DefaultCapacity, migrateItemId);
     this.equipment = new Equipment(content.items, migrateItemId);
     this.toolbelt = new Toolbelt(content.items, migrateItemId);
@@ -128,14 +124,13 @@ export class EmberfallGame {
     this.region = this.content.regions.start;
     this.cancelTravel();
     this.resetActiveSkills();
-    this.backpack.clear();
     this.bank.clear();
     this.equipment.clear();
     this.toolbelt.clear();
     for (const c of this.containers) c.reset();
     for (const w of this.workers) w.reset();
     this.gold = 0;
-    for (const item of this.content.starterBackpack) this.backpack.add(item.itemId, item.count);
+    for (const item of this.content.starterItems) this.bank.add(item.itemId, item.count);
     for (const item of this.content.starterBank) this.bank.add(item.itemId, item.count);
     for (const id of this.content.starterToolbelt) {
       const def = this.def(id);
@@ -183,16 +178,12 @@ export class EmberfallGame {
     return this.requirementProblem(def) === null;
   }
 
-  /** Best usable tool tier of a type on the toolbelt, in the backpack or worn. 0 if none. */
+  /** Best usable tool tier of a type on the toolbelt or worn. 0 if none. */
   bestToolTier(tool: ToolType): number {
     let best = 0;
     const consider = (def: ItemDef | null) => {
       if (def && def.tool === tool && def.toolTier > best && this.meetsRequirements(def)) best = def.toolTier;
     };
-    for (let i = 0; i < this.backpack.size; i++) {
-      const s = this.backpack.get(i);
-      if (!isEmpty(s)) consider(this.def(s.itemId));
-    }
     for (const def of this.equipment.worn()) consider(def);
     consider(this.toolbelt.getDef(tool));
     return best;
@@ -202,21 +193,19 @@ export class EmberfallGame {
     return this.containers.reduce((n, c) => n + c.count(itemId), 0);
   }
 
-  /** Items an activity can use: backpack, containers, plus the bank when Bank Link is on. */
+  /** Items an activity can use: your storage boxes and the bank. */
   availableInput(itemId: string): number {
-    let n = this.backpack.count(itemId) + this.containersCount(itemId);
-    if (this.bankLink) n += this.bank.count(itemId);
-    return n;
+    return this.containersCount(itemId) + this.bank.count(itemId);
   }
 
-  /** Everything you own of an item, wherever it is. */
+  /** Everything you own of an item, wherever it is (worn and toolbelt items aside). */
   countAnywhere(itemId: string): number {
-    return this.backpack.count(itemId) + this.containersCount(itemId) + this.bank.count(itemId);
+    return this.containersCount(itemId) + this.bank.count(itemId);
   }
 
-  /** Removes items from the backpack first, then containers, then the bank. */
+  /** Removes items from the storage boxes first, then the bank. */
   private consume(itemId: string, count: number): void {
-    let left = count - this.backpack.remove(itemId, count);
+    let left = count;
     for (const c of this.containers) {
       if (left <= 0) break;
       left -= c.remove(itemId, left);
@@ -241,53 +230,44 @@ export class EmberfallGame {
         return `You've run out of ${def ? def.name.toLowerCase() : input.itemId}.`;
       }
     }
-    if (!this.hasRoomFor(a)) return "Your backpack is full.";
+    const full = this.boxProblem(a);
+    if (full) return full;
+    if (!a.isGathering && !a.outputs.every(o => this.bank.canAdd(o.itemId))) return "Your bank is full.";
     return null;
+  }
+
+  /** Null unless this is gathering and its storage box has no room for another haul. */
+  boxProblem(a: ActivityDef): string | null {
+    const box = this.outputContainer(a);
+    if (!box || this.containerCapacity(box) - box.total >= this.outputCount(a)) return null;
+    return `Your ${ContainerInfo.name(box.skill).toLowerCase()} is full (${fmt(box.total)}/${fmt(this.containerCapacity(box))}). Bank it to keep ${ContainerInfo.verb(box.skill)}.`;
+  }
+
+  /** True while your gathering is paused because its storage box is full. */
+  get gatheringPaused(): boolean {
+    return !!this.currentActivity && this.boxProblem(this.currentActivity) !== null;
   }
 
   canRun(a: ActivityDef): boolean {
     return this.runProblem(a) === null;
   }
 
+  /** The storage box a gathering activity fills (null for production, which goes to the bank). */
   private outputContainer(a: ActivityDef): GatherContainer | null {
-    if (!a.isGathering) return null;
-    const c = this.getContainer(a.skill);
-    return c && c.owned ? c : null;
+    return a.isGathering ? this.getContainer(a.skill) : null;
+  }
+
+  private outputCount(a: ActivityDef): number {
+    return a.outputs.reduce((n, o) => n + o.count, 0);
   }
 
   containerCapacity(c: GatherContainer): number {
     return Math.floor(c.baseCapacity * (1 + this.passive(PassiveStat.ContainerCapacity)));
   }
 
-  private hasRoomFor(a: ActivityDef): boolean {
-    const container = this.outputContainer(a);
-    let containerSpace = container ? this.containerCapacity(container) - container.total : 0;
-
-    // Production frees backpack slots as it consumes inputs, so count those too.
-    let freed = 0;
-    for (const input of a.inputs) {
-      const def = this.def(input.itemId);
-      if (def && !def.stackable) freed += Math.min(input.count, this.backpack.count(input.itemId));
-    }
-    let needed = 0;
-    for (const output of a.outputs) {
-      const def = this.def(output.itemId);
-      if (!def) continue;
-      if (containerSpace >= output.count) {
-        containerSpace -= output.count;
-        continue;
-      }
-      if (def.stackable) {
-        if (this.backpack.spaceFor(output.itemId) > 0) continue;
-        if (this.bankLink && this.bank.canAdd(output.itemId)) continue;
-        needed += 1;
-      } else {
-        needed += output.count;
-      }
-    }
-    if (needed <= this.backpack.freeSlots + freed) return true;
-    if (!this.bankLink) return false;
-    return a.outputs.every(o => this.bank.canAdd(o.itemId));
+  /** True if a gathering box can't take another haul. */
+  containerFull(c: GatherContainer): boolean {
+    return this.containerCapacity(c) - c.total <= 0;
   }
 
   /** Speed for this activity: the skill's speed times the tool bonus. */
@@ -374,11 +354,16 @@ export class EmberfallGame {
     if (workers) this.tickWorkers(deltaSeconds);
   }
 
+  /** Advances your activity. Gathering waits (without losing progress) while its storage box is full. */
   private tickPlayer(deltaSeconds: number): void {
-    if (!this.currentActivity) return;
+    if (!this.currentActivity || this.gatheringPaused) return;
     this.progressSeconds += deltaSeconds * this.speedMultiplier(this.currentActivity);
     let guard = 0;
     while (this.currentActivity && this.progressSeconds >= this.currentActivity.seconds && guard++ < 200000) {
+      if (this.gatheringPaused) {
+        this.progressSeconds = this.currentActivity.seconds;
+        return;
+      }
       this.progressSeconds -= this.currentActivity.seconds;
       this.completeCycle(this.currentActivity);
     }
@@ -398,6 +383,7 @@ export class EmberfallGame {
     const container = this.outputContainer(a);
     for (const output of a.outputs) this.store(output.itemId, output.count * batches, container);
 
+    if (container && this.boxProblem(a)) this.say(this.boxProblem(a)!);
     if (a.isGathering) this.rollRareFind(a.skill);
     if (a.skill === SkillId.Mining) this.rollGem();
 
@@ -446,17 +432,20 @@ export class EmberfallGame {
     }
   }
 
-  /** Puts output in the container first (if any), then the backpack, then the bank when Bank Link is on. */
+  /**
+   * Gathering output goes into that skill's box (anything past its capacity is lost, so a double haul into an
+   * almost-full box only half fits). Everything else goes straight to the bank.
+   */
   private store(itemId: string, amount: number, container: GatherContainer | null): void {
-    let left = amount;
+    let stored = amount;
     if (container) {
-      const put = Math.min(left, Math.max(0, this.containerCapacity(container) - container.total));
-      container.add(itemId, put);
-      left -= put;
+      stored = Math.min(amount, Math.max(0, this.containerCapacity(container) - container.total));
+      container.add(itemId, stored);
+    } else if (!this.bank.add(itemId, amount)) {
+      stored = 0;
+      this.say(`Your bank is full: the ${this.def(itemId)?.name.toLowerCase() ?? itemId} is lost.`);
     }
-    if (left > 0) left -= this.backpack.add(itemId, left);
-    if (left > 0 && this.bankLink) this.bank.add(itemId, left);
-    if (amount > 0) this.onItemGained.emit(itemId, amount);
+    if (stored > 0) this.onItemGained.emit(itemId, stored);
   }
 
   /** Simulates time spent away, up to the offline cap. Returns a readable summary, or null if nothing happened. */
@@ -760,16 +749,6 @@ export class EmberfallGame {
     return list;
   }
 
-  private backpackCanTake(stacks: ItemStack[], extraFreeSlots: number): boolean {
-    let needed = 0;
-    for (const s of stacks) {
-      const d = this.def(s.itemId);
-      if (d && d.stackable && this.backpack.count(s.itemId) > 0) continue;
-      needed++;
-    }
-    return needed <= this.backpack.freeSlots + extraFreeSlots;
-  }
-
   private canWear(def: ItemDef | null): def is ItemDef {
     if (!def || !def.isEquippable) {
       this.say("You can't wear that.");
@@ -789,38 +768,14 @@ export class EmberfallGame {
     this.equipment.set(def.slot, stack(def.id, def.stackable ? count : 1));
   }
 
-  equip(backpackIndex: number): boolean {
-    const s = this.backpack.get(backpackIndex);
-    if (isEmpty(s)) return false;
-    const def = this.def(s.itemId);
-    if (!this.canWear(def)) return false;
-
-    const clear = this.slotsToClear(def);
-    const displaced = clear.map(slot => this.equipment.getStack(slot));
-    if (!this.backpackCanTake(displaced, 1)) {
-      this.say("You need more free backpack space to swap that.");
+  /** Wears an item from the bank by id (the whole stack for arrows). */
+  equipItem(itemId: string): boolean {
+    const i = this.bank.indexOf(itemId);
+    if (i < 0) {
+      this.say("You don't have that in your bank.");
       return false;
     }
-
-    this.backpack.takeAt(backpackIndex);
-    for (const slot of clear) this.equipment.take(slot);
-    this.putOn(def, def.stackable ? s.count : 1);
-
-    let usedFreedSlot = false;
-    for (const d of displaced) {
-      const dd = this.def(d.itemId);
-      const merges = !!dd && dd.stackable && this.backpack.count(d.itemId) > 0;
-      if (!usedFreedSlot && !merges && isEmpty(this.backpack.get(backpackIndex))) {
-        this.backpack.set(backpackIndex, d);
-        usedFreedSlot = true;
-      } else {
-        this.backpack.add(d.itemId, d.count);
-      }
-    }
-    if (def.twoHanded && clear.includes(EquipSlot.OffHand)) this.say("Two-handed: your off-hand item went to your backpack.");
-    this.clampVitals();
-    this.touch();
-    return true;
+    return this.equipFromBank(i);
   }
 
   equipFromBank(bankIndex: number): boolean {
@@ -847,22 +802,13 @@ export class EmberfallGame {
     return true;
   }
 
-  unequip(slot: EquipSlot, toBank: boolean): boolean {
+  /** Takes off an item; it goes to the bank. */
+  unequip(slot: EquipSlot): boolean {
     const s = this.equipment.getStack(slot);
     if (isEmpty(s)) return false;
-    if (toBank) {
-      if (!this.bank.add(s.itemId, s.count)) {
-        this.say("Your bank is full.");
-        return false;
-      }
-    } else {
-      const d = this.def(s.itemId);
-      const fits = d && d.stackable ? this.backpack.spaceFor(s.itemId) > 0 : this.backpack.freeSlots > 0;
-      if (!fits) {
-        this.say("Your backpack is full.");
-        return false;
-      }
-      this.backpack.add(s.itemId, s.count);
+    if (!this.bank.add(s.itemId, s.count)) {
+      this.say("Your bank is full.");
+      return false;
     }
     this.equipment.take(slot);
     this.clampVitals();
@@ -880,19 +826,6 @@ export class EmberfallGame {
       this.say(`Your toolbelt already has a ${current.name.toLowerCase()}.`);
       return false;
     }
-    return true;
-  }
-
-  addToToolbelt(backpackIndex: number): boolean {
-    const s = this.backpack.get(backpackIndex);
-    const def = isEmpty(s) ? null : this.def(s.itemId);
-    if (!this.canBelt(def)) return false;
-    const current = this.toolbelt.getDef(def.tool);
-    this.backpack.takeAt(backpackIndex);
-    if (current) this.backpack.set(backpackIndex, stack(current.id, 1));
-    this.toolbelt.set(def.tool, def.id);
-    this.say(`You add the ${def.name.toLowerCase()} to your toolbelt${current ? " (the old one went to your backpack)." : "."}`);
-    this.touch();
     return true;
   }
 
@@ -921,12 +854,12 @@ export class EmberfallGame {
     return true;
   }
 
-  takeFromToolbelt(type: ToolType, toBank: boolean): boolean {
+  /** Takes a tool off the toolbelt into the bank. */
+  takeFromToolbelt(type: ToolType): boolean {
     const id = this.toolbelt.get(type);
     if (!id) return false;
-    if (toBank) this.bank.add(id, 1);
-    else if (this.backpack.add(id, 1) === 0) {
-      this.say("Your backpack is full.");
+    if (!this.bank.add(id, 1)) {
+      this.say("Your bank is full.");
       return false;
     }
     this.toolbelt.set(type, null);
@@ -934,52 +867,15 @@ export class EmberfallGame {
     return true;
   }
 
-  /** RuneScape-style: depositing one ore deposits every ore of that kind. */
-  deposit(backpackIndex: number): boolean {
-    const s = this.backpack.get(backpackIndex);
-    if (isEmpty(s)) return false;
-    const total = this.backpack.count(s.itemId);
-    if (!this.bank.add(s.itemId, total)) {
-      this.say("Your bank is full.");
-      return false;
-    }
-    this.backpack.remove(s.itemId, total);
-    this.touch();
-    return true;
-  }
-
+  /** Banks everything in every storage box. Returns how many kinds of item moved. */
   depositAll(): number {
     let moved = 0;
-    for (let i = 0; i < this.backpack.size; i++) {
-      const s = this.backpack.get(i);
-      if (isEmpty(s)) continue;
-      if (this.bank.add(s.itemId, s.count)) {
-        this.backpack.takeAt(i);
-        moved++;
-      }
-    }
     for (const c of this.containers) moved += this.emptyContainerToBank(c);
-    if (moved > 0) this.touch();
-    return moved;
-  }
-
-  withdraw(bankIndex: number, amount: number): number {
-    if (bankIndex < 0 || bankIndex >= this.bank.usedSlots || amount <= 0) return 0;
-    const s = this.bank.get(bankIndex);
-    const added = this.backpack.add(s.itemId, Math.min(amount, s.count));
-    if (added === 0) {
-      this.say("Your backpack is full.");
-      return 0;
+    if (moved > 0) {
+      this.say("You bank everything in your storage boxes.");
+      this.touch();
     }
-    this.bank.remove(s.itemId, added);
-    this.touch();
-    return added;
-  }
-
-  swapBackpack(a: number, b: number): void {
-    if (a === b) return;
-    this.backpack.swap(a, b);
-    this.touch();
+    return moved;
   }
 
   moveBank(from: number, to: number): void {
@@ -987,36 +883,9 @@ export class EmberfallGame {
     this.touch();
   }
 
-  sortBackpack(): void {
-    this.backpack.sort();
-    this.touch();
-  }
-
   sortBank(): void {
     this.bank.sort();
     this.touch();
-  }
-
-  sellFromBackpack(backpackIndex: number): number {
-    const s = this.backpack.get(backpackIndex);
-    const def = isEmpty(s) ? null : this.def(s.itemId);
-    if (!def) return 0;
-    const sold = this.backpack.remove(def.id, this.backpack.count(def.id));
-    const earned = sold * this.sellPrice(def);
-    this.gold += earned;
-    this.say(`Sold ${fmt(sold)} x ${def.name} for ${fmt(earned)} gold.`);
-    this.touch();
-    return earned;
-  }
-
-  drop(backpackIndex: number): boolean {
-    const s = this.backpack.get(backpackIndex);
-    const def = isEmpty(s) ? null : this.def(s.itemId);
-    if (!def) return false;
-    this.backpack.takeAt(backpackIndex);
-    this.say(`You drop the ${def.name.toLowerCase()}${s.count > 1 ? ` (x${fmt(s.count)}).` : "."}`);
-    this.touch();
-    return true;
   }
 
   examine(itemId: string): void {
@@ -1036,7 +905,7 @@ export class EmberfallGame {
   claimSkillcape(skill: SkillId): boolean {
     if (!this.canClaimSkillcape(skill)) return false;
     const id = GameContent.skillcapeId(skill);
-    if (this.backpack.add(id, 1) === 0) this.bank.add(id, 1);
+    this.bank.add(id, 1);
     this.say(`You claim the ${SkillInfo.name(skill)} mastery cloak. Congratulations!`);
     this.touch();
     return true;
@@ -1329,21 +1198,6 @@ export class EmberfallGame {
     return true;
   }
 
-  buyContainer(skill: SkillId): boolean {
-    const c = this.getContainer(skill);
-    const next = c ? this.nextContainerTier(c) : null;
-    if (!c || !next) return false;
-    if (this.gold < next.goldCost) {
-      this.say(`You need ${fmt(next.goldCost)} gold.`);
-      return false;
-    }
-    this.gold -= next.goldCost;
-    c.tier = next.tier;
-    this.say(`You buy a ${ContainerInfo.tierName(c.tier).toLowerCase()} ${ContainerInfo.name(skill).toLowerCase()} (holds ${this.containerCapacity(c)}).`);
-    this.touch();
-    return true;
-  }
-
   private emptyContainerToBank(c: GatherContainer): number {
     let moved = 0;
     for (const s of [...c.items]) {
@@ -1354,10 +1208,12 @@ export class EmberfallGame {
     return moved;
   }
 
+  /** Banks everything in one storage box. If you were gathering into it, you carry on. */
   emptyContainer(skill: SkillId): boolean {
     const c = this.getContainer(skill);
     if (!c || c.total === 0) return false;
     this.emptyContainerToBank(c);
+    if (c.total > 0) this.say("Your bank is full.");
     this.touch();
     return true;
   }
@@ -1462,7 +1318,7 @@ export class EmberfallGame {
     let best: ItemDef | null = null;
     for (const def of this.content.items.all) {
       if (def.tool !== type || def.toolTier <= w.toolTier) continue;
-      if (this.backpack.count(def.id) + this.bank.count(def.id) <= 0) continue;
+      if (this.bank.count(def.id) <= 0) continue;
       if (!best || def.toolTier > best.toolTier) best = def;
     }
     return best;
@@ -1476,7 +1332,7 @@ export class EmberfallGame {
       this.say(`You don't have a better ${toolName(WorkerInfo.toolFor(skill))} to give them. Worn tools don't count.`);
       return false;
     }
-    if (this.backpack.remove(tool.id, 1) === 0) this.bank.remove(tool.id, 1);
+    this.bank.remove(tool.id, 1);
     w.toolTier = tool.toolTier;
     this.say(`You give the ${WorkerInfo.title(skill).toLowerCase()} your ${tool.name.toLowerCase()}. Wage is now ${fmt(this.workerWagePerHour(w))} gold/hour.`);
     this.touch();
@@ -2174,14 +2030,14 @@ export class EmberfallGame {
     return damage;
   }
 
-  /** Eats backpack food closest to the missing HP while below the auto-eat threshold. */
+  /** Eats banked food closest to the missing HP while below the auto-eat threshold. */
   private tryAutoEat(): void {
     if (this.autoEatThreshold <= 0) return;
     while (this.playerHp > 0 && this.playerHp < this.maxHitpoints * this.autoEatThreshold) {
       const missing = this.maxHitpoints - this.playerHp;
       let best: ItemDef | null = null;
-      for (let i = 0; i < this.backpack.size; i++) {
-        const s = this.backpack.get(i);
+      for (let i = 0; i < this.bank.usedSlots; i++) {
+        const s = this.bank.get(i);
         const def = isEmpty(s) ? null : this.def(s.itemId);
         if (!def || def.heals <= 0) continue;
         const better = !best
@@ -2190,7 +2046,7 @@ export class EmberfallGame {
         if (better) best = def;
       }
       if (!best) return;
-      this.backpack.remove(best.id, 1);
+      this.bank.remove(best.id, 1);
       this.playerHp = Math.min(this.maxHitpoints, this.playerHp + best.heals);
       this.log(`You eat the ${best.name.toLowerCase()} (+${best.heals} HP).`);
     }
@@ -2521,11 +2377,9 @@ export class EmberfallGame {
     save.region = this.region.id;
     save.travelTo = this.travelTarget ? this.travelTarget.id : null;
     save.travelLeft = this.travelLeft;
-    save.backpack = this.backpack.toArray();
     save.bank = this.bank.toList();
     save.worn = this.equipment.toArray();
     save.toolbelt = this.toolbelt.toArray();
-    save.bankLink = this.bankLink;
     save.activityId = this.currentActivity ? this.currentActivity.id : null;
     save.activityProgress = this.progressSeconds;
     save.gold = this.gold;
@@ -2564,17 +2418,22 @@ export class EmberfallGame {
     this.skills.read(save.skillXp);
     const splitLevels = version < 6 ? this.splitOldMeleeSkill() : 0;
     this.feats.load(save.feats);
-    this.backpack.load(save.backpack);
     this.bank.load(save.bank);
+    // The backpack is gone (save version 8): anything that was in it goes to the bank.
+    let carried = 0;
+    for (const st of save.backpack ?? []) {
+      if (isEmpty(st)) continue;
+      const def = this.def(migrateItemId(st.itemId));
+      if (def && this.bank.add(def.id, st.count)) carried++;
+    }
     if (version >= 3) this.equipment.load(save.worn);
     else this.equipment.loadLegacy(save.equipment);
     this.toolbelt.load(save.toolbelt);
-    this.bankLink = save.bankLink ?? true;
     this.currentActivity = this.content.activities.get(save.activityId);
     this.progressSeconds = this.currentActivity ? Math.max(0, save.activityProgress || 0) : 0;
     this.gold = Math.max(0, save.gold || 0);
 
-    for (const c of this.containers) c.load(save.containers?.find(s => s && s.skill === c.skill), this.content.items, migrateItemId);
+    for (const c of this.containers) c.load(save.containers?.find(s => s && s.skill === c.skill), this.content.items, migrateItemId, version);
     for (const w of this.workers) w.load(save.workers?.find(s => s && s.skill === w.skill));
 
     // Quests and active skills.
@@ -2631,8 +2490,13 @@ export class EmberfallGame {
       this.playerTimer = this.playerAttackSeconds;
     }
 
+    if (version < 8 && this.character.creationComplete)
+      this.loadNotice = "The backpack is gone"
+        + (carried > 0 ? `: ${carried} kind${carried > 1 ? "s" : ""} of item moved to your bank` : "")
+        + ". Gathering now fills each skill's storage box; when a box is full, gathering pauses until you bank it. "
+        + "Everything else (loot, crafting, quest rewards) goes straight to the bank, and you wear gear and eat food from there.";
     if (version < 7 && this.character.creationComplete)
-      this.loadNotice = "The skill tree and prestige are gone. In their place you choose D&D feats: one at creation, one every 5 character levels and one per boss quest. "
+      this.loadNotice = (this.loadNotice ? this.loadNotice + " " : "") + "The skill tree and prestige are gone. In their place you choose D&D feats: one at creation, one every 5 character levels and one per boss quest. "
         + `You have ${this.featPicksLeft} to choose on the Feats tab. Monsters and gathering spots now belong to regions: use the Travel tab to move between them.`;
 
     if (version < 6 && version >= 4)
@@ -2658,11 +2522,11 @@ export class EmberfallGame {
       if (this.toolbelt.get(type)) continue;
       let best: ItemDef | null = null;
       for (const def of this.content.items.all) {
-        if (def.tool !== type || this.backpack.count(def.id) + this.bank.count(def.id) === 0) continue;
+        if (def.tool !== type || this.bank.count(def.id) === 0) continue;
         if (!best || def.toolTier > best.toolTier) best = def;
       }
       if (!best) continue;
-      if (this.backpack.remove(best.id, 1) === 0) this.bank.remove(best.id, 1);
+      this.bank.remove(best.id, 1);
       this.toolbelt.set(type, best.id);
     }
   }
