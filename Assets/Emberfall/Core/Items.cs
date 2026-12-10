@@ -1,0 +1,164 @@
+using System;
+using System.Collections.Generic;
+
+namespace Emberfall.Core
+{
+    public enum ItemType
+    {
+        Resource,
+        Material,
+        Tool,
+        Weapon,
+        Armour,
+        Food
+    }
+
+    public enum EquipSlot
+    {
+        None = 0,
+        Head = 1,
+        Neck = 2,
+        Body = 3,
+        Legs = 4,
+        Hands = 5,
+        Feet = 6,
+        MainHand = 7,
+        OffHand = 8,
+        Ring = 9
+    }
+
+    public static class EquipSlots
+    {
+        public const int ArraySize = 10;
+
+        public static readonly EquipSlot[] All =
+        {
+            EquipSlot.Head, EquipSlot.Neck, EquipSlot.Body, EquipSlot.Legs, EquipSlot.Hands,
+            EquipSlot.Feet, EquipSlot.MainHand, EquipSlot.OffHand, EquipSlot.Ring
+        };
+
+        public static string Label(EquipSlot s)
+        {
+            switch (s)
+            {
+                case EquipSlot.MainHand: return "Weapon";
+                case EquipSlot.OffHand: return "Off-hand";
+                default: return s.ToString();
+            }
+        }
+    }
+
+    public enum ToolType
+    {
+        None,
+        Pickaxe,
+        Hatchet,
+        FishingGear
+    }
+
+    public static class ToolInfo
+    {
+        public static string Name(ToolType t)
+        {
+            switch (t)
+            {
+                case ToolType.Pickaxe: return "pickaxe";
+                case ToolType.Hatchet: return "hatchet";
+                case ToolType.FishingGear: return "fishing gear";
+                default: return "";
+            }
+        }
+    }
+
+    /// <summary>Static definition of an item. Instances live in <see cref="ItemDatabase"/>.</summary>
+    public sealed class ItemDef
+    {
+        public string Id;
+        public string Name;
+        /// <summary>Short text glyph shown in a slot until real icons exist.</summary>
+        public string Icon;
+        public string Description = "";
+        public ItemType Type;
+        /// <summary>0 = untiered, 1 bronze, 2 iron, 3 steel, 4 mithril...</summary>
+        public int Tier;
+        public bool Stackable;
+        public int Value;
+
+        public EquipSlot Slot = EquipSlot.None;
+        public int Attack;
+        public int Defense;
+        /// <summary>Ability bonuses while worn, indexed by <see cref="Ability"/>. May be null.</summary>
+        public int[] AbilityBonus;
+
+        public ToolType Tool = ToolType.None;
+        public int ToolTier;
+
+        public int Heals;
+
+        public int RequiredCharacterLevel = 1;
+        public bool HasSkillRequirement;
+        public SkillId RequiredSkill;
+        public int RequiredSkillLevel = 1;
+
+        public bool IsEquippable => Slot != EquipSlot.None;
+
+        public int Bonus(Ability a)
+        {
+            return AbilityBonus == null ? 0 : AbilityBonus[(int)a];
+        }
+    }
+
+    [Serializable]
+    public struct ItemStack
+    {
+        public string itemId;
+        public int count;
+
+        public ItemStack(string itemId, int count)
+        {
+            this.itemId = itemId;
+            this.count = count;
+        }
+
+        public bool IsEmpty => string.IsNullOrEmpty(itemId) || count <= 0;
+
+        public static readonly ItemStack Empty = new ItemStack(null, 0);
+    }
+
+    public sealed class ItemAmount
+    {
+        public readonly string ItemId;
+        public readonly int Count;
+
+        public ItemAmount(string itemId, int count)
+        {
+            ItemId = itemId;
+            Count = count;
+        }
+    }
+
+    public sealed class ItemDatabase
+    {
+        readonly Dictionary<string, ItemDef> _byId = new Dictionary<string, ItemDef>();
+        readonly List<ItemDef> _all = new List<ItemDef>();
+
+        public IReadOnlyList<ItemDef> All => _all;
+
+        public ItemDef Add(ItemDef def)
+        {
+            if (_byId.ContainsKey(def.Id)) throw new ArgumentException("Duplicate item id " + def.Id);
+            _byId.Add(def.Id, def);
+            _all.Add(def);
+            return def;
+        }
+
+        public ItemDef Get(string id)
+        {
+            if (id == null) return null;
+            ItemDef def;
+            return _byId.TryGetValue(id, out def) ? def : null;
+        }
+
+        public bool Contains(string id) => id != null && _byId.ContainsKey(id);
+    }
+}

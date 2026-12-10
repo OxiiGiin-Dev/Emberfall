@@ -1,0 +1,106 @@
+using System;
+
+namespace Emberfall.Core
+{
+    public enum SkillId
+    {
+        Mining = 0,
+        Woodcutting = 1,
+        Fishing = 2,
+        Smithing = 3,
+        Fletching = 4,
+        Cooking = 5
+    }
+
+    public enum SkillCategory
+    {
+        Gathering,
+        Production
+    }
+
+    public static class SkillInfo
+    {
+        public const int Count = 6;
+
+        public static readonly SkillId[] All =
+        {
+            SkillId.Mining, SkillId.Woodcutting, SkillId.Fishing,
+            SkillId.Smithing, SkillId.Fletching, SkillId.Cooking
+        };
+
+        public static string Name(SkillId s) => s.ToString();
+
+        public static SkillCategory Category(SkillId s)
+        {
+            switch (s)
+            {
+                case SkillId.Mining:
+                case SkillId.Woodcutting:
+                case SkillId.Fishing:
+                    return SkillCategory.Gathering;
+                default:
+                    return SkillCategory.Production;
+            }
+        }
+
+        public static string Description(SkillId s)
+        {
+            switch (s)
+            {
+                case SkillId.Mining: return "Mine ore and coal for smithing. Better pickaxes open richer rocks.";
+                case SkillId.Woodcutting: return "Chop logs for fletching. Better hatchets fell tougher trees.";
+                case SkillId.Fishing: return "Catch fish to cook. Better gear reaches deeper water.";
+                case SkillId.Smithing: return "Smelt bars and forge tools, weapons and armour.";
+                case SkillId.Fletching: return "Carve logs into bows, shafts and fishing rods.";
+                case SkillId.Cooking: return "Cook raw fish into food.";
+                default: return "";
+            }
+        }
+    }
+
+    public sealed class SkillSet
+    {
+        readonly double[] _xp = new double[SkillInfo.Count];
+
+        public double Xp(SkillId s) => _xp[(int)s];
+        public int Level(SkillId s) => XpTable.LevelForXp(_xp[(int)s]);
+        public float Progress(SkillId s) => XpTable.ProgressToNext(_xp[(int)s]);
+
+        public int TotalLevel
+        {
+            get
+            {
+                int total = 0;
+                for (int i = 0; i < SkillInfo.Count; i++) total += XpTable.LevelForXp(_xp[i]);
+                return total;
+            }
+        }
+
+        /// <summary>Adds XP and returns how many levels were gained.</summary>
+        public int AddXp(SkillId s, double amount)
+        {
+            if (amount <= 0) return 0;
+            int before = Level(s);
+            _xp[(int)s] += amount;
+            return Level(s) - before;
+        }
+
+        public void Reset()
+        {
+            for (int i = 0; i < _xp.Length; i++) _xp[i] = 0;
+        }
+
+        public void WriteTo(SaveData save)
+        {
+            save.skillXp = (double[])_xp.Clone();
+        }
+
+        public void ReadFrom(SaveData save)
+        {
+            Reset();
+            if (save.skillXp == null) return;
+            int n = Math.Min(save.skillXp.Length, _xp.Length);
+            for (int i = 0; i < n; i++) _xp[i] = Math.Max(0, save.skillXp[i]);
+        }
+    }
+}
