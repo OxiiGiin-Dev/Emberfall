@@ -1,0 +1,115 @@
+import type { ItemStack } from "./basics";
+
+/**
+ * Plain JSON snapshot of the game. Field names match the Unity version's emberfall_save.json, so a Unity save
+ * can be imported as-is.
+ *
+ * Versions:
+ * 2: gold, skill points, talents, prestige, containers, workers.
+ * 3: ten abilities, worn stacks (ammo), toolbelt.
+ * 4: combat (hit points, mana, target, spell, auto-eat, kill counts).
+ * 5: passive tree replaces talents, active skills, quests.
+ * 6: Melee becomes Attack + Strength, new Vitality skill, training stances.
+ */
+export const CurrentSaveVersion = 6;
+
+export interface ContainerSave {
+  skill: number;
+  tier: number;
+  items: ItemStack[];
+}
+
+export interface WorkerSave {
+  skill: number;
+  hired: boolean;
+  toolTier: number;
+  activityId: string | null;
+  progress: number;
+  paused: boolean;
+}
+
+export interface QuestSave {
+  id: string;
+  /** 2 = active, 3 = complete. */
+  status: number;
+  /** Kill counts when the quest was accepted, one per objective (0 for other objectives). */
+  baselines: number[];
+}
+
+export interface KillCount {
+  monster: string;
+  count: number;
+}
+
+export interface SaveData {
+  version: number;
+  /** Unity save time: .NET ticks (100 ns since 0001-01-01 UTC). */
+  savedUtcTicks?: number;
+  /** Web save time: Unix milliseconds. */
+  savedAtMs?: number;
+
+  characterName?: string;
+  baseScores?: number[];
+  creationComplete?: boolean;
+  characterXp?: number;
+  unspentPoints?: number;
+
+  skillXp?: number[];
+
+  backpack?: ItemStack[];
+  bank?: ItemStack[];
+  /** Version 1-2 worn items (ids only). Read for migration, no longer written. */
+  equipment?: string[];
+  worn?: ItemStack[];
+  toolbelt?: (string | null)[];
+
+  bankLink?: boolean;
+  activityId?: string | null;
+  activityProgress?: number;
+
+  gold?: number;
+  prestigeLevel?: number;
+  skillPoints?: number;
+  /** Version 2-4 talent ranks. Read once to refund their points into the passive tree. */
+  talentRanks?: number[];
+  passiveNodes?: string[];
+  manualSkills?: string[];
+  quests?: QuestSave[];
+  meleeStance?: number;
+  rangedStance?: number;
+  magicStance?: number;
+  containers?: ContainerSave[];
+  workers?: WorkerSave[];
+
+  playerHp?: number;
+  mana?: number;
+  combatMonsterId?: string | null;
+  selectedSpellId?: string | null;
+  autoEatThreshold?: number;
+  kills?: KillCount[];
+}
+
+export function newSave(): SaveData {
+  return {
+    version: CurrentSaveVersion,
+    bank: [],
+    passiveNodes: [],
+    manualSkills: [],
+    quests: [],
+    containers: [],
+    workers: [],
+    kills: [],
+    bankLink: true,
+    autoEatThreshold: 0.5,
+  };
+}
+
+/** .NET ticks at the Unix epoch. */
+const TicksAtUnixEpoch = 621355968000000000;
+
+/** When a save was written, in Unix ms (from either the web or the Unity format). 0 if unknown. */
+export function savedAt(save: SaveData): number {
+  if (save.savedAtMs) return save.savedAtMs;
+  if (save.savedUtcTicks) return (save.savedUtcTicks - TicksAtUnixEpoch) / 10000;
+  return 0;
+}

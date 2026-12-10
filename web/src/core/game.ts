@@ -1,0 +1,2397 @@
+import {
+  Ability, AbilityCount, AbilityInfo, ActivityDef, AllEquipSlots, AllSkills, ArmourWeight, CombatStyle, EquipSlot, ItemDef,
+  ItemStack, Rng, SkillCategory, SkillCount, SkillId, SkillInfo, SkillSet, ToolType, XpTable, MaxLevel, isEmpty, stack,
+  toolName, EmptyStack,
+} from "./basics";
+import { CharacterSheet } from "./character";
+import {
+  CombatStyles, Dice, MonsterAbility, MonsterAbilityKind, MonsterDef, QuestDef, QuestObjectiveKind, QuestStatus,
+  SpellDef, TrainingStances,
+} from "./combat";
+import { Backpack, Bank, Equipment, Toolbelt } from "./containers";
+import { GameContent, migrateItemId } from "./content";
+import { ActiveSkillDef, ActiveSkillTrigger, ActiveSkills, PassiveNode, PassiveNodeKind, PassiveStat, PassiveStats, PassiveTree } from "./passiveTree";
+import { ContainerSave, CurrentSaveVersion, QuestSave, SaveData, WorkerSave, newSave } from "./save";
+import { ContainerInfo, ContainerTierDef, GatherContainer, Worker, WorkerInfo } from "./storage";
+
+type Listener<T extends unknown[]> = (...args: T) => void;
+
+/** Minimal event: subscribe with on(), unsubscribe with the function it returns. */
+export class GameEvent<T extends unknown[]> {
+  private readonly listeners = new Set<Listener<T>>();
+  on(fn: Listener<T>): () => void {
+    this.listeners.add(fn);
+    return () => this.listeners.delete(fn);
+  }
+  emit(...args: T): void {
+    for (const fn of [...this.listeners]) fn(...args);
+  }
+}
+
+interface QuestProgress {
+  status: QuestStatus;
+  baselines: number[];
+}
+
+const clamp = (v: number, min: number, max: number) => (v < min ? min : v > max ? max : v);
+const fmt = (n: number) => Math.round(n).toLocaleString("en-US");
+
+/**
+ * The whole game simulation: character, skills, storage, the idle activity loop, combat, quests, the passive
+ * tree, containers and workers. DOM-free so it can be unit tested and simulated offline.
+ */
+export class EmberfallGame {
+  static readonly PrestigeXpBonusPerLevel = 0.10;
+  static readonly PrestigeSellBonusPerLevel = 0.05;
+  static readonly PrestigePointsPerLevel = 3;
+  static readonly BaseOfflineHours = 8;
+  static readonly OfflineHoursPerEndurance = 0.5;
+  static readonly BaseRareFindChance = 1 / 400;
+  static readonly BaseGemChance = 1 / 60;
+  /** Combat XP per point of damage: 25% to Vitality, the rest split by your training stance. */
+  static readonly XpPerDamage = 16 / 3;
+  static readonly ArrowRecoverChance = 0.25;
+  /** Share of max HP recovered after each kill. */
+  static readonly HealOnKill = 0.10;
+  static readonly VampiricShare = 0.08;
+  static readonly PoisonTickSeconds = 2.0;
+  static readonly SecondWindThreshold = 0.4;
+  static readonly SecondWindHeal = 0.35;
+
+  readonly character = new CharacterSheet();
+  readonly skills = new SkillSet();
+  /** Path of Exile-style passive tree, bought with skill points. Resets on prestige. */
+  readonly tree: PassiveTree;
+  readonly backpack: Backpack;
+  readonly bank: Bank;
+  readonly equipment: Equipment;
+  readonly toolbelt: Toolbelt;
+  readonly containers: GatherContainer[];
+  readonly workers: Worker[];
+
+  /** When on, production pulls missing inputs from the bank and output that doesn't fit goes to the bank. */
+  bankLink = true;
+  gold = 0;
+  prestigeLevel = 0;
+
+  /** A one-off message produced while loading (for example a save migration). */
+  loadNotice: string | null = null;
+  /** Bumped on every state change so the UI knows when to redraw. */
+  revision = 0;
+
+  currentActivity: ActivityDef | null = null;
+  private progressSeconds = 0;
+  private readonly rng: Rng;
+
+  readonly onMessage = new GameEvent<[string]>();
+  readonly onCombatLog = new GameEvent<[string]>();
+  readonly onItemGained = new GameEvent<[string, number]>();
+  readonly onXpGained = new GameEvent<[SkillId, number]>();
+
+  constructor(readonly content: GameContent, seed = 0) {
+    this.tree = new PassiveTree(content.tree);
+    this.backpack = new Backpack(content.items, Backpack.DefaultSize, migrateItemId);
+    this.bank = new Bank(content.items, Bank.DefaultCapacity, migrateItemId);
+    this.equipment = new Equipment(content.items, migrateItemId);
+    this.toolbelt = new Toolbelt(content.items, migrateItemId);
+    this.containers = ContainerInfo.skills.map(s => new GatherContainer(s));
+    this.workers = ContainerInfo.skills.map(s => new Worker(s));
+    this.rng = new Rng(seed === 0 ? (Date.now() ^ Math.floor(Math.random() * 0x7fffffff)) : seed);
+  }
+
+  // ------------------------------------------------------------------ setup
+
+  newGame(): void {
+    this.character.resetToCreation();
+    this.prestigeLevel = 0;
+    this.quests.clear();
+    this.kills.clear();
+    this.manualOnly.clear();
+    this.resetRun();
+    this.say(`Welcome to Emberfall. Spend your ${CharacterSheet.CreationPointBudget} ability points, then pick a skill to train.`);
+  }
+
+  /** Resets everything a prestige resets: skills, tree, items, gold, containers, workers. */
+  private resetRun(): void {
+    this.stopActivity(null);
+    this.stopCombat(null);
+    this.skills.reset();
+    this.tree.reset(this.prestigeStartingPoints);
+    this.resetActiveSkills();
+    this.backpack.clear();
+    this.bank.clear();
+    this.equipment.clear();
+    this.toolbelt.clear();
+    for (const c of this.containers) c.reset();
+    for (const w of this.workers) w.reset();
+    this.gold = 0;
+    for (const item of this.content.starterBackpack) this.backpack.add(item.itemId, item.count);
+    for (const item of this.content.starterBank) this.bank.add(item.itemId, item.count);
+    for (const id of this.content.starterToolbelt) {
+      const def = this.def(id);
+      if (def) this.toolbelt.set(def.tool, def.id);
+    }
+    this.resetVitals();
+    this.touch();
+  }
+
+  touch(): void {
+    this.revision++;
+  }
+
+  private say(text: string): void {
+    this.onMessage.emit(text);
+  }
+
+  def(id: string | null | undefined): ItemDef | null {
+    return this.content.items.get(id);
+  }
+
+  getContainer(skill: SkillId): GatherContainer | null {
+    const i = ContainerInfo.skills.indexOf(skill);
+    return i < 0 ? null : this.containers[i];
+  }
+
+  getWorker(skill: SkillId): Worker | null {
+    const i = ContainerInfo.skills.indexOf(skill);
+    return i < 0 ? null : this.workers[i];
+  }
+
+  // ------------------------------------------------------------------ requirements
+
+  /** Returns null if the item can be worn/used, otherwise the reason it can't. */
+  requirementProblem(def: ItemDef): string | null {
+    if (this.character.level < def.requiredCharacterLevel) return `Requires character level ${def.requiredCharacterLevel}.`;
+    if (def.hasSkillRequirement && this.skills.level(def.requiredSkill) < def.requiredSkillLevel)
+      return `Requires ${SkillInfo.name(def.requiredSkill)} level ${def.requiredSkillLevel}.`;
+    if (def.requiredDefenseLevel > 1 && this.skills.level(SkillId.Defense) < def.requiredDefenseLevel)
+      return `Requires Defense level ${def.requiredDefenseLevel}.`;
+    return null;
+  }
+
+  meetsRequirements(def: ItemDef): boolean {
+    return this.requirementProblem(def) === null;
+  }
+
+  /** Best usable tool tier of a type on the toolbelt, in the backpack or worn. 0 if none. */
+  bestToolTier(tool: ToolType): number {
+    let best = 0;
+    const consider = (def: ItemDef | null) => {
+      if (def && def.tool === tool && def.toolTier > best && this.meetsRequirements(def)) best = def.toolTier;
+    };
+    for (let i = 0; i < this.backpack.size; i++) {
+      const s = this.backpack.get(i);
+      if (!isEmpty(s)) consider(this.def(s.itemId));
+    }
+    for (const def of this.equipment.worn()) consider(def);
+    consider(this.toolbelt.getDef(tool));
+    return best;
+  }
+
+  private containersCount(itemId: string): number {
+    return this.containers.reduce((n, c) => n + c.count(itemId), 0);
+  }
+
+  /** Items an activity can use: backpack, containers, plus the bank when Bank Link is on. */
+  availableInput(itemId: string): number {
+    let n = this.backpack.count(itemId) + this.containersCount(itemId);
+    if (this.bankLink) n += this.bank.count(itemId);
+    return n;
+  }
+
+  /** Everything you own of an item, wherever it is. */
+  countAnywhere(itemId: string): number {
+    return this.backpack.count(itemId) + this.containersCount(itemId) + this.bank.count(itemId);
+  }
+
+  /** Removes items from the backpack first, then containers, then the bank. */
+  private consume(itemId: string, count: number): void {
+    let left = count - this.backpack.remove(itemId, count);
+    for (const c of this.containers) {
+      if (left <= 0) break;
+      left -= c.remove(itemId, left);
+    }
+    if (left > 0) this.bank.remove(itemId, left);
+  }
+
+  levelMet(a: ActivityDef): boolean {
+    return this.skills.level(a.skill) >= a.level;
+  }
+
+  /** Returns null if the activity can run now, otherwise why not. */
+  runProblem(a: ActivityDef): string | null {
+    if (!this.levelMet(a)) return `Requires ${SkillInfo.name(a.skill)} level ${a.level}.`;
+    if (a.tool !== ToolType.None && this.bestToolTier(a.tool) < a.toolTier)
+      return `You need ${this.content.toolTierName(a.tool, a.toolTier)} or better.`;
+    for (const input of a.inputs) {
+      if (this.availableInput(input.itemId) < input.count) {
+        const def = this.def(input.itemId);
+        return `You've run out of ${def ? def.name.toLowerCase() : input.itemId}.`;
+      }
+    }
+    if (!this.hasRoomFor(a)) return "Your backpack is full.";
+    return null;
+  }
+
+  canRun(a: ActivityDef): boolean {
+    return this.runProblem(a) === null;
+  }
+
+  private outputContainer(a: ActivityDef): GatherContainer | null {
+    if (!a.isGathering) return null;
+    const c = this.getContainer(a.skill);
+    return c && c.owned ? c : null;
+  }
+
+  containerCapacity(c: GatherContainer): number {
+    return Math.floor(c.baseCapacity * (1 + this.passive(PassiveStat.ContainerCapacity)));
+  }
+
+  private hasRoomFor(a: ActivityDef): boolean {
+    const container = this.outputContainer(a);
+    let containerSpace = container ? this.containerCapacity(container) - container.total : 0;
+
+    // Production frees backpack slots as it consumes inputs, so count those too.
+    let freed = 0;
+    for (const input of a.inputs) {
+      const def = this.def(input.itemId);
+      if (def && !def.stackable) freed += Math.min(input.count, this.backpack.count(input.itemId));
+    }
+    let needed = 0;
+    for (const output of a.outputs) {
+      const def = this.def(output.itemId);
+      if (!def) continue;
+      if (containerSpace >= output.count) {
+        containerSpace -= output.count;
+        continue;
+      }
+      if (def.stackable) {
+        if (this.backpack.spaceFor(output.itemId) > 0) continue;
+        if (this.bankLink && this.bank.canAdd(output.itemId)) continue;
+        needed += 1;
+      } else {
+        needed += output.count;
+      }
+    }
+    if (needed <= this.backpack.freeSlots + freed) return true;
+    if (!this.bankLink) return false;
+    return a.outputs.every(o => this.bank.canAdd(o.itemId));
+  }
+
+  /** Speed for this activity: the skill's speed times the tool bonus. */
+  speedMultiplier(a: ActivityDef): number {
+    let speed = this.skillSpeed(a.skill);
+    if (a.tool !== ToolType.None) speed *= 1 + 0.15 * Math.max(0, this.bestToolTier(a.tool) - a.toolTier);
+    return speed;
+  }
+
+  /** Real seconds one cycle of this activity takes for this character. */
+  cycleSeconds(a: ActivityDef): number {
+    return a.seconds / this.speedMultiplier(a);
+  }
+
+  get activityProgress(): number {
+    if (!this.currentActivity) return 0;
+    return clamp(this.progressSeconds / this.currentActivity.seconds, 0, 1);
+  }
+
+  // ------------------------------------------------------------------ activity loop
+
+  startActivity(activityId: string): boolean {
+    const a = this.content.activities.get(activityId);
+    if (!a) return false;
+    if (!this.character.creationComplete) {
+      this.say("Finish creating your character first (Character tab).");
+      return false;
+    }
+    const problem = this.runProblem(a);
+    if (problem) {
+      this.say(problem);
+      return false;
+    }
+    if (this.currentActivity !== a) this.progressSeconds = 0;
+    this.stopCombat(null);
+    this.currentActivity = a;
+    this.say(`You begin: ${a.name}.`);
+    this.touch();
+    return true;
+  }
+
+  stopActivity(reason: string | null): void {
+    if (!this.currentActivity) return;
+    this.currentActivity = null;
+    this.progressSeconds = 0;
+    if (reason) this.say(reason);
+    this.touch();
+  }
+
+  /** Advances the player's activity, combat and every hired worker by real seconds. */
+  tick(deltaSeconds: number): void {
+    if (!(deltaSeconds > 0)) return;
+    if (!this.inCombat) {
+      if (this.currentActivity && this.hasSkillingSkill) {
+        // Small steps so skilling buffs last the right time offline too.
+        let left = deltaSeconds;
+        while (left > 0 && this.currentActivity) {
+          const step = Math.min(left, 2.0);
+          this.tickActiveSkills(step);
+          this.useSkillingSkills();
+          this.tickPlayer(step);
+          left -= step;
+        }
+      } else {
+        this.tickActiveSkills(deltaSeconds);
+        this.tickPlayer(deltaSeconds);
+      }
+    } else {
+      this.tickPlayer(deltaSeconds);
+    }
+    this.tickCombat(deltaSeconds);
+    this.tickWorkers(deltaSeconds);
+  }
+
+  private tickPlayer(deltaSeconds: number): void {
+    if (!this.currentActivity) return;
+    this.progressSeconds += deltaSeconds * this.speedMultiplier(this.currentActivity);
+    let guard = 0;
+    while (this.currentActivity && this.progressSeconds >= this.currentActivity.seconds && guard++ < 200000) {
+      this.progressSeconds -= this.currentActivity.seconds;
+      this.completeCycle(this.currentActivity);
+    }
+  }
+
+  private completeCycle(a: ActivityDef): void {
+    const problem = this.runProblem(a);
+    if (problem) {
+      this.stopActivity(`${problem} You stop ${a.name.toLowerCase()}.`);
+      return;
+    }
+
+    const conserved = !a.isGathering && a.inputs.length > 0 && this.rng.nextDouble() < this.conservationChance;
+    if (!conserved) for (const input of a.inputs) this.consume(input.itemId, input.count);
+
+    const batches = a.isGathering && this.rng.nextDouble() < this.bonusYieldChance ? 2 : 1;
+    const container = this.outputContainer(a);
+    for (const output of a.outputs) this.store(output.itemId, output.count * batches, container);
+
+    if (a.isGathering) this.rollRareFind(a.skill);
+    if (a.skill === SkillId.Mining) this.rollGem();
+
+    const xp = a.xp * this.xpMultiplier;
+    const skillLevels = this.skills.addXp(a.skill, xp);
+    this.onXpGained.emit(a.skill, xp);
+    if (skillLevels > 0) {
+      this.tree.addPoints(skillLevels);
+      this.say(`Level up! ${SkillInfo.name(a.skill)} is now level ${this.skills.level(a.skill)}. +${skillLevels} skill point${skillLevels > 1 ? "s" : ""}.`);
+      if (this.skills.level(a.skill) >= MaxLevel)
+        this.say(`You've mastered ${SkillInfo.name(a.skill)}! Claim its mastery cloak on the Skills tab.`);
+    }
+    this.giveCharacterXp(xp);
+    this.touch();
+  }
+
+  private giveCharacterXp(xp: number): void {
+    const charLevels = this.character.addXp(xp * CharacterSheet.CharacterXpShare);
+    if (charLevels > 0)
+      this.say(`Character level ${this.character.level}! You gained ${charLevels * CharacterSheet.PointsPerLevel} ability point(s).`);
+  }
+
+  private rollRareFind(skill: SkillId): void {
+    const rareId = this.content.rareFind(skill);
+    if (!rareId || this.rng.nextDouble() >= this.rareFindChance) return;
+    this.store(rareId, 1, null);
+    const def = this.def(rareId);
+    this.say(`Rare find! You discover a ${def ? def.name.toLowerCase() : rareId}.`);
+  }
+
+  private rollGem(): void {
+    if (this.rng.nextDouble() >= this.gemChance) return;
+    const table = this.content.gemTable();
+    const total = table.reduce((t, g) => t + g.weight, 0);
+    let roll = this.rng.next(0, total);
+    for (const g of table) {
+      roll -= g.weight;
+      if (roll >= 0) continue;
+      this.store(g.itemId, 1, null);
+      const def = this.def(g.itemId);
+      this.say(`You find an ${def ? def.name.toLowerCase() : g.itemId}.`);
+      return;
+    }
+  }
+
+  /** Puts output in the container first (if any), then the backpack, then the bank when Bank Link is on. */
+  private store(itemId: string, amount: number, container: GatherContainer | null): void {
+    let left = amount;
+    if (container) {
+      const put = Math.min(left, Math.max(0, this.containerCapacity(container) - container.total));
+      container.add(itemId, put);
+      left -= put;
+    }
+    if (left > 0) left -= this.backpack.add(itemId, left);
+    if (left > 0 && this.bankLink) this.bank.add(itemId, left);
+    if (amount > 0) this.onItemGained.emit(itemId, amount);
+  }
+
+  /** Simulates time spent away, up to the offline cap. Returns a readable summary, or null if nothing happened. */
+  applyOfflineProgress(secondsAway: number): string | null {
+    if (secondsAway < 5) return null;
+    const anyWorker = this.workers.some(w => w.hired && !w.paused && w.activityId);
+    if (!this.currentActivity && !this.inCombat && !anyWorker) return null;
+
+    const seconds = Math.min(secondsAway, this.offlineCapSeconds);
+    const items = new Map<string, number>();
+    const xp = new Map<SkillId, number>();
+    const offItem = this.onItemGained.on((id, n) => items.set(id, (items.get(id) ?? 0) + n));
+    const offXp = this.onXpGained.on((s, x) => xp.set(s, (xp.get(s) ?? 0) + x));
+    const totalBefore = this.skills.totalLevel;
+    const goldBefore = this.gold;
+    try {
+      this.tick(seconds);
+    } finally {
+      offItem();
+      offXp();
+    }
+
+    if (items.size === 0 && xp.size === 0) return null;
+    const parts: string[] = [];
+    for (const [s, x] of xp) parts.push(`+${fmt(x)} ${SkillInfo.name(s)} XP`);
+    for (const [id, n] of items) parts.push(`${n} x ${this.def(id)?.name ?? id}`);
+    const goldChange = this.gold - goldBefore;
+    if (goldChange >= 1) parts.push(`+${fmt(goldChange)} gold`);
+    else if (goldChange <= -1) parts.push(`${fmt(-goldChange)} gold spent on wages`);
+    const levelsGained = this.skills.totalLevel - totalBefore;
+    let tail = levelsGained > 0 ? ` (+${levelsGained} skill levels)` : "";
+    if (secondsAway > seconds) tail += ` Your offline cap is ${formatDuration(this.offlineCapSeconds)} (Endurance raises it).`;
+    return `While you were away (${formatDuration(seconds)}): ${parts.join(", ")}${tail}`;
+  }
+
+  // ------------------------------------------------------------------ character
+
+  increaseAbility(a: Ability): boolean {
+    const ok = this.character.increase(a);
+    if (ok) this.touch();
+    return ok;
+  }
+
+  decreaseAbility(a: Ability): boolean {
+    const ok = this.character.decrease(a);
+    if (ok) this.touch();
+    return ok;
+  }
+
+  confirmAbilities(): void {
+    const wasCreation = !this.character.creationComplete;
+    if (!this.character.confirm()) return;
+    this.say(wasCreation ? `${this.character.name} is ready for adventure.` : "Ability points spent.");
+    this.resetVitalsIfIdle();
+    this.touch();
+  }
+
+  resetPendingAbilities(): void {
+    this.character.clearPending();
+    this.touch();
+  }
+
+  rename(name: string): void {
+    name = (name ?? "").trim();
+    if (name.length === 0 || name.length > 20) return;
+    this.character.name = name;
+    this.touch();
+  }
+
+  private resetVitalsIfIdle(): void {
+    if (!this.inCombat) this.resetVitals();
+  }
+
+  // ================================================================== derived stats
+
+  equipmentBonus(a: Ability): number {
+    return this.equipment.worn().reduce((t, d) => t + d.bonus(a), 0);
+  }
+
+  effectiveScore(a: Ability): number {
+    return this.character.baseScore(a) + this.equipmentBonus(a) + this.passiveInt(a as number as PassiveStat);
+  }
+
+  /** Total of a stat from allocated passive nodes. */
+  passive(s: PassiveStat): number {
+    return this.tree.value(s);
+  }
+
+  passiveInt(s: PassiveStat): number {
+    return Math.round(this.tree.value(s));
+  }
+
+  private static styleDamageStat(style: CombatStyle): PassiveStat {
+    switch (style) {
+      case CombatStyle.Ranged: return PassiveStat.ArcheryDamage;
+      case CombatStyle.Magic: return PassiveStat.SpellDamage;
+      default: return PassiveStat.MeleeDamage;
+    }
+  }
+
+  /** Multiplier on all damage you deal: passives, Glass Cannon and Hunter's Mark. */
+  get damageMultiplier(): number {
+    return (1 + this.passive(PassiveStat.DamagePct))
+      * (this.tree.has(PassiveStat.KsGlassCannon) ? 1.4 : 1)
+      * (this.isActive(ActiveSkills.HuntersMark) ? 1.2 : 1);
+  }
+
+  mod(a: Ability): number {
+    return AbilityInfo.modifier(this.effectiveScore(a));
+  }
+
+  private gearDefense(): number {
+    return this.equipment.worn().reduce((t, d) => t + d.defense, 0);
+  }
+
+  static proficiency(skillLevel: number): number {
+    return 2 + Math.floor(skillLevel / 10);
+  }
+
+  get maxHitpoints(): number {
+    const base = 40 + 4 * this.character.level + 5 * (this.skills.level(SkillId.Vitality) - 1)
+      + 10 * this.mod(Ability.Constitution) + 5 * this.mod(Ability.Endurance);
+    return Math.max(10, Math.round(base * (1 + this.passive(PassiveStat.MaxHpPct)) * (this.tree.has(PassiveStat.KsGlassCannon) ? 0.75 : 1)));
+  }
+
+  get maxMana(): number {
+    const base = 20 + 3 * this.skills.level(SkillId.Magic) + 10 * this.mod(Ability.Intelligence);
+    return Math.max(10, Math.round(base * (1 + this.passive(PassiveStat.ManaPct))
+      * (this.tree.has(PassiveStat.KsArcaneOverflow) ? 2 : 1) * (this.tree.has(PassiveStat.KsGracefulPlate) ? 0.85 : 1)));
+  }
+
+  get manaRegen(): number {
+    return Math.max(0.2, 0.5 + 0.03 * this.skills.level(SkillId.Magic) + 0.25 * this.mod(Ability.Wisdom) + this.passive(PassiveStat.ManaRegen));
+  }
+
+  /** Heaviest armour category worn. */
+  get heaviestArmour(): ArmourWeight {
+    let w: ArmourWeight = ArmourWeight.None;
+    for (const d of this.equipment.worn()) if (d.weight > w) w = d.weight;
+    return w;
+  }
+
+  /** Pieces of heavy armour worn. Each costs -1 to spell attacks and spell save DC. */
+  get heavyArmourPieces(): number {
+    if (this.tree.has(PassiveStat.KsGracefulPlate)) return 0;
+    return this.equipment.worn().filter(d => d.weight === ArmourWeight.Heavy).length;
+  }
+
+  /** Most DEX can add to AC: +3 in robes or no armour, +2 in leathers, 0 in any heavy armour. */
+  get dexCapForAC(): number {
+    if (this.tree.has(PassiveStat.KsGracefulPlate)) return 3;
+    switch (this.heaviestArmour) {
+      case ArmourWeight.Heavy: return 0;
+      case ArmourWeight.Medium: return 2;
+      default: return 3;
+    }
+  }
+
+  /** Armor Class: 10 + DEX (capped by armour) + gear defense / 6 + Defense level / 10 + passives. */
+  get armorClass(): number {
+    return 10 + Math.min(this.dexCapForAC, this.mod(Ability.Dexterity)) + Math.floor(this.gearDefense() / 6)
+      + Math.floor(this.skills.level(SkillId.Defense) / 10) + this.passiveInt(PassiveStat.ArmorClass);
+  }
+
+  /** Saving throw bonus: ability modifier + Defense proficiency. */
+  saveBonus(a: Ability): number {
+    return this.mod(a) + EmberfallGame.proficiency(this.skills.level(SkillId.Defense)) + this.passiveInt(PassiveStat.SavingThrows);
+  }
+
+  get weapon(): ItemDef | null {
+    return this.equipment.getDef(EquipSlot.MainHand);
+  }
+
+  /** Your combat style comes from your main-hand weapon (unarmed or a tool = Melee). */
+  get style(): CombatStyle {
+    const w = this.weapon;
+    return !w || w.style === CombatStyle.None ? CombatStyle.Melee : w.style;
+  }
+
+  private styleLevel(style: CombatStyle): number {
+    return this.skills.level(CombatStyles.skill(style));
+  }
+
+  /** Attack roll bonus: proficiency (2 + level/10) + ability modifier + weapon tier. */
+  toHit(style: CombatStyle): number {
+    const w = this.weapon;
+    const weaponTier = w && w.style === style ? w.tier : 0;
+    let bonus = EmberfallGame.proficiency(this.styleLevel(style)) + this.mod(CombatStyles.governingAbility(style)) + weaponTier
+      + this.passiveInt(PassiveStat.AccuracyAll);
+    if (style === CombatStyle.Magic) bonus -= this.heavyArmourPieces;
+    return bonus;
+  }
+
+  /** Flat damage: ability modifier + level/10 (Strength for melee) + gear power/4 + passives. */
+  damageBonus(style: CombatStyle): number {
+    let power = 0;
+    for (const def of this.equipment.worn()) {
+      const matches = style === CombatStyle.Magic ? def.style === CombatStyle.Magic
+        : style === CombatStyle.Ranged ? def.ranged
+        : !def.ranged && def.style !== CombatStyle.Magic;
+      if (matches) power += def.attack;
+    }
+    const damageLevel = style === CombatStyle.Melee ? this.skills.level(SkillId.Strength) : this.styleLevel(style);
+    return this.mod(CombatStyles.governingAbility(style)) + Math.floor(damageLevel / 10) + Math.floor(power / 4)
+      + this.passiveInt(EmberfallGame.styleDamageStat(style));
+  }
+
+  get spellSaveDC(): number {
+    return 8 + EmberfallGame.proficiency(this.skills.level(SkillId.Magic)) + this.mod(Ability.Intelligence) - this.heavyArmourPieces
+      + this.passiveInt(PassiveStat.SpellDC);
+  }
+
+  get damageReduction(): number {
+    return clamp(0.01 * this.mod(Ability.Constitution) + this.passive(PassiveStat.DamageReduction), 0, 0.5);
+  }
+
+  get evasion(): number {
+    if (this.tree.has(PassiveStat.KsUnwavering)) return 0;
+    return clamp(0.02 * this.mod(Ability.Agility) + this.passive(PassiveStat.Evasion) + (this.isActive(ActiveSkills.Shadowstep) ? 0.3 : 0), 0, 0.6);
+  }
+
+  get attackSpeed(): number {
+    return Math.max(0.5, 1 + 0.03 * this.mod(Ability.Agility) + this.passive(PassiveStat.AttackSpeed));
+  }
+
+  /** How many d20 faces crit: 1 (20 only), +1 per Perception modifier, up to 5 (16-20). */
+  get critRange(): number {
+    return Math.max(1, Math.min(5, 1 + this.mod(Ability.Perception)));
+  }
+
+  get critChance(): number {
+    return this.critRange * 0.05;
+  }
+
+  get critDamage(): number {
+    return Math.max(1.5, 2.0 + 0.1 * this.mod(Ability.Luck) + this.passive(PassiveStat.CritDamage));
+  }
+
+  get combatLevel(): number {
+    const melee = Math.floor((this.skills.level(SkillId.Attack) + this.skills.level(SkillId.Strength)) / 2);
+    const best = Math.max(melee, this.skills.level(SkillId.Archery), this.skills.level(SkillId.Magic));
+    return Math.max(1, Math.floor((best + this.skills.level(SkillId.Defense) + this.skills.level(SkillId.Vitality)) / 3)
+      + Math.floor(this.character.level / 4));
+  }
+
+  skillSpeed(skill: SkillId): number {
+    let speed = 1 + 0.04 * this.mod(SkillInfo.governingAbility(skill)) + 0.015 * this.mod(Ability.Agility);
+    const category = SkillInfo.category(skill);
+    if (category === SkillCategory.Gathering) {
+      speed += this.passive(PassiveStat.GatherSpeed);
+      if (this.tree.has(PassiveStat.KsPatientGatherer)) speed -= 0.2;
+    } else if (category === SkillCategory.Production) {
+      speed += this.passive(PassiveStat.ProductionSpeed);
+      if (this.tree.has(PassiveStat.KsMasterArtisan)) speed -= 0.15;
+      if (this.isActive(ActiveSkills.ArtisansFocus)) speed += 0.5;
+    }
+    return Math.max(0.5, speed);
+  }
+
+  get xpMultiplier(): number {
+    return Math.max(0.5, 1 + 0.03 * this.mod(Ability.Wisdom) + this.passive(PassiveStat.XpPct)
+      + EmberfallGame.PrestigeXpBonusPerLevel * this.prestigeLevel);
+  }
+
+  get bonusYieldChance(): number {
+    if (this.isActive(ActiveSkills.BountifulHarvest)) return 1;
+    return Math.max(0, 0.02 * this.mod(Ability.Luck) + this.passive(PassiveStat.YieldChance) + (this.tree.has(PassiveStat.KsPatientGatherer) ? 0.25 : 0));
+  }
+
+  get conservationChance(): number {
+    return Math.min(0.75, Math.max(0, 0.02 * this.mod(Ability.Luck) + this.passive(PassiveStat.SaveMaterials)
+      + (this.tree.has(PassiveStat.KsMasterArtisan) ? 0.25 : 0)));
+  }
+
+  get rareFindChance(): number {
+    return EmberfallGame.BaseRareFindChance * Math.max(0.25, 1 + 0.15 * this.mod(Ability.Perception)) * (1 + this.passive(PassiveStat.RareFind));
+  }
+
+  get gemChance(): number {
+    return EmberfallGame.BaseGemChance * Math.max(0.25, 1 + 0.15 * this.mod(Ability.Perception)) * (1 + this.passive(PassiveStat.RareFind));
+  }
+
+  get offlineCapSeconds(): number {
+    return Math.max(4, EmberfallGame.BaseOfflineHours + EmberfallGame.OfflineHoursPerEndurance * this.mod(Ability.Endurance)
+      + this.passive(PassiveStat.OfflineHours)) * 3600;
+  }
+
+  // ================================================================== items and equipment
+
+  private slotsToClear(def: ItemDef): EquipSlot[] {
+    const list: EquipSlot[] = [];
+    const current = this.equipment.getStack(def.slot);
+    const merge = def.stackable && !isEmpty(current) && current.itemId === def.id;
+    if (!isEmpty(current) && !merge) list.push(def.slot);
+    if (def.twoHanded && !this.equipment.isEmpty(EquipSlot.OffHand)) list.push(EquipSlot.OffHand);
+    if (def.slot === EquipSlot.OffHand) {
+      const main = this.equipment.getDef(EquipSlot.MainHand);
+      if (main && main.twoHanded) list.push(EquipSlot.MainHand);
+    }
+    return list;
+  }
+
+  private backpackCanTake(stacks: ItemStack[], extraFreeSlots: number): boolean {
+    let needed = 0;
+    for (const s of stacks) {
+      const d = this.def(s.itemId);
+      if (d && d.stackable && this.backpack.count(s.itemId) > 0) continue;
+      needed++;
+    }
+    return needed <= this.backpack.freeSlots + extraFreeSlots;
+  }
+
+  private canWear(def: ItemDef | null): def is ItemDef {
+    if (!def || !def.isEquippable) {
+      this.say("You can't wear that.");
+      return false;
+    }
+    const problem = this.requirementProblem(def);
+    if (problem) {
+      this.say(problem);
+      return false;
+    }
+    return true;
+  }
+
+  private putOn(def: ItemDef, count: number): void {
+    const current = this.equipment.getStack(def.slot);
+    if (def.stackable && !isEmpty(current) && current.itemId === def.id) count += current.count;
+    this.equipment.set(def.slot, stack(def.id, def.stackable ? count : 1));
+  }
+
+  equip(backpackIndex: number): boolean {
+    const s = this.backpack.get(backpackIndex);
+    if (isEmpty(s)) return false;
+    const def = this.def(s.itemId);
+    if (!this.canWear(def)) return false;
+
+    const clear = this.slotsToClear(def);
+    const displaced = clear.map(slot => this.equipment.getStack(slot));
+    if (!this.backpackCanTake(displaced, 1)) {
+      this.say("You need more free backpack space to swap that.");
+      return false;
+    }
+
+    this.backpack.takeAt(backpackIndex);
+    for (const slot of clear) this.equipment.take(slot);
+    this.putOn(def, def.stackable ? s.count : 1);
+
+    let usedFreedSlot = false;
+    for (const d of displaced) {
+      const dd = this.def(d.itemId);
+      const merges = !!dd && dd.stackable && this.backpack.count(d.itemId) > 0;
+      if (!usedFreedSlot && !merges && isEmpty(this.backpack.get(backpackIndex))) {
+        this.backpack.set(backpackIndex, d);
+        usedFreedSlot = true;
+      } else {
+        this.backpack.add(d.itemId, d.count);
+      }
+    }
+    if (def.twoHanded && clear.includes(EquipSlot.OffHand)) this.say("Two-handed: your off-hand item went to your backpack.");
+    this.clampVitals();
+    this.touch();
+    return true;
+  }
+
+  equipFromBank(bankIndex: number): boolean {
+    if (bankIndex < 0 || bankIndex >= this.bank.usedSlots) return false;
+    const s = this.bank.get(bankIndex);
+    const def = this.def(s.itemId);
+    if (!this.canWear(def)) return false;
+    const clear = this.slotsToClear(def);
+    for (const slot of clear) {
+      if (!this.bank.canAdd(this.equipment.get(slot)!)) {
+        this.say("Your bank is full.");
+        return false;
+      }
+    }
+    const count = def.stackable ? s.count : 1;
+    this.bank.remove(def.id, count);
+    for (const slot of clear) {
+      const t = this.equipment.take(slot);
+      this.bank.add(t.itemId, t.count);
+    }
+    this.putOn(def, count);
+    this.clampVitals();
+    this.touch();
+    return true;
+  }
+
+  unequip(slot: EquipSlot, toBank: boolean): boolean {
+    const s = this.equipment.getStack(slot);
+    if (isEmpty(s)) return false;
+    if (toBank) {
+      if (!this.bank.add(s.itemId, s.count)) {
+        this.say("Your bank is full.");
+        return false;
+      }
+    } else {
+      const d = this.def(s.itemId);
+      const fits = d && d.stackable ? this.backpack.spaceFor(s.itemId) > 0 : this.backpack.freeSlots > 0;
+      if (!fits) {
+        this.say("Your backpack is full.");
+        return false;
+      }
+      this.backpack.add(s.itemId, s.count);
+    }
+    this.equipment.take(slot);
+    this.clampVitals();
+    this.touch();
+    return true;
+  }
+
+  private canBelt(def: ItemDef | null): def is ItemDef {
+    if (!def || def.tool === ToolType.None) {
+      this.say("Only gathering tools go on the toolbelt.");
+      return false;
+    }
+    const current = this.toolbelt.getDef(def.tool);
+    if (current && current.toolTier >= def.toolTier) {
+      this.say(`Your toolbelt already has a ${current.name.toLowerCase()}.`);
+      return false;
+    }
+    return true;
+  }
+
+  addToToolbelt(backpackIndex: number): boolean {
+    const s = this.backpack.get(backpackIndex);
+    const def = isEmpty(s) ? null : this.def(s.itemId);
+    if (!this.canBelt(def)) return false;
+    const current = this.toolbelt.getDef(def.tool);
+    this.backpack.takeAt(backpackIndex);
+    if (current) this.backpack.set(backpackIndex, stack(current.id, 1));
+    this.toolbelt.set(def.tool, def.id);
+    this.say(`You add the ${def.name.toLowerCase()} to your toolbelt${current ? " (the old one went to your backpack)." : "."}`);
+    this.touch();
+    return true;
+  }
+
+  addToToolbeltFromBank(bankIndex: number): boolean {
+    if (bankIndex < 0 || bankIndex >= this.bank.usedSlots) return false;
+    const def = this.def(this.bank.get(bankIndex).itemId);
+    if (!this.canBelt(def)) return false;
+    const current = this.toolbelt.getDef(def.tool);
+    this.bank.remove(def.id, 1);
+    if (current) this.bank.add(current.id, 1);
+    this.toolbelt.set(def.tool, def.id);
+    this.say(`You add the ${def.name.toLowerCase()} to your toolbelt.`);
+    this.touch();
+    return true;
+  }
+
+  addToToolbeltFromEquipment(slot: EquipSlot): boolean {
+    const def = this.equipment.getDef(slot);
+    if (!this.canBelt(def)) return false;
+    const current = this.toolbelt.getDef(def.tool);
+    this.equipment.take(slot);
+    if (current) this.equipment.set(slot, stack(current.id, 1));
+    this.toolbelt.set(def.tool, def.id);
+    this.say(`You add the ${def.name.toLowerCase()} to your toolbelt.`);
+    this.touch();
+    return true;
+  }
+
+  takeFromToolbelt(type: ToolType, toBank: boolean): boolean {
+    const id = this.toolbelt.get(type);
+    if (!id) return false;
+    if (toBank) this.bank.add(id, 1);
+    else if (this.backpack.add(id, 1) === 0) {
+      this.say("Your backpack is full.");
+      return false;
+    }
+    this.toolbelt.set(type, null);
+    this.touch();
+    return true;
+  }
+
+  /** RuneScape-style: depositing one ore deposits every ore of that kind. */
+  deposit(backpackIndex: number): boolean {
+    const s = this.backpack.get(backpackIndex);
+    if (isEmpty(s)) return false;
+    const total = this.backpack.count(s.itemId);
+    if (!this.bank.add(s.itemId, total)) {
+      this.say("Your bank is full.");
+      return false;
+    }
+    this.backpack.remove(s.itemId, total);
+    this.touch();
+    return true;
+  }
+
+  depositAll(): number {
+    let moved = 0;
+    for (let i = 0; i < this.backpack.size; i++) {
+      const s = this.backpack.get(i);
+      if (isEmpty(s)) continue;
+      if (this.bank.add(s.itemId, s.count)) {
+        this.backpack.takeAt(i);
+        moved++;
+      }
+    }
+    for (const c of this.containers) moved += this.emptyContainerToBank(c);
+    if (moved > 0) this.touch();
+    return moved;
+  }
+
+  withdraw(bankIndex: number, amount: number): number {
+    if (bankIndex < 0 || bankIndex >= this.bank.usedSlots || amount <= 0) return 0;
+    const s = this.bank.get(bankIndex);
+    const added = this.backpack.add(s.itemId, Math.min(amount, s.count));
+    if (added === 0) {
+      this.say("Your backpack is full.");
+      return 0;
+    }
+    this.bank.remove(s.itemId, added);
+    this.touch();
+    return added;
+  }
+
+  swapBackpack(a: number, b: number): void {
+    if (a === b) return;
+    this.backpack.swap(a, b);
+    this.touch();
+  }
+
+  moveBank(from: number, to: number): void {
+    this.bank.move(from, to);
+    this.touch();
+  }
+
+  sortBackpack(): void {
+    this.backpack.sort();
+    this.touch();
+  }
+
+  sortBank(): void {
+    this.bank.sort();
+    this.touch();
+  }
+
+  sellFromBackpack(backpackIndex: number): number {
+    const s = this.backpack.get(backpackIndex);
+    const def = isEmpty(s) ? null : this.def(s.itemId);
+    if (!def) return 0;
+    const sold = this.backpack.remove(def.id, this.backpack.count(def.id));
+    const earned = sold * this.sellPrice(def);
+    this.gold += earned;
+    this.say(`Sold ${fmt(sold)} x ${def.name} for ${fmt(earned)} gold.`);
+    this.touch();
+    return earned;
+  }
+
+  drop(backpackIndex: number): boolean {
+    const s = this.backpack.get(backpackIndex);
+    const def = isEmpty(s) ? null : this.def(s.itemId);
+    if (!def) return false;
+    this.backpack.takeAt(backpackIndex);
+    this.say(`You drop the ${def.name.toLowerCase()}${s.count > 1 ? ` (x${fmt(s.count)}).` : "."}`);
+    this.touch();
+    return true;
+  }
+
+  examine(itemId: string): void {
+    const def = this.def(itemId);
+    if (def) this.say(`${def.name}: ${def.description}`);
+  }
+
+  ownsItem(itemId: string): boolean {
+    if (this.countAnywhere(itemId) > 0) return true;
+    return AllEquipSlots.some(slot => this.equipment.get(slot) === itemId);
+  }
+
+  canClaimSkillcape(skill: SkillId): boolean {
+    return this.skills.level(skill) >= MaxLevel && !this.ownsItem(GameContent.skillcapeId(skill));
+  }
+
+  claimSkillcape(skill: SkillId): boolean {
+    if (!this.canClaimSkillcape(skill)) return false;
+    const id = GameContent.skillcapeId(skill);
+    if (this.backpack.add(id, 1) === 0) this.bank.add(id, 1);
+    this.say(`You claim the ${SkillInfo.name(skill)} mastery cloak. Congratulations!`);
+    this.touch();
+    return true;
+  }
+
+  // ================================================================== economy, tree, prestige, containers, workers
+
+  get sellMultiplier(): number {
+    return Math.max(0.5, 1 + 0.02 * this.mod(Ability.Charisma) + this.passive(PassiveStat.SellPrice)
+      + EmberfallGame.PrestigeSellBonusPerLevel * this.prestigeLevel);
+  }
+
+  sellPrice(def: ItemDef | null): number {
+    return def ? Math.max(1, Math.floor(def.value * this.sellMultiplier)) : 0;
+  }
+
+  sell(bankIndex: number, amount: number): number {
+    if (bankIndex < 0 || bankIndex >= this.bank.usedSlots || amount <= 0) return 0;
+    const s = this.bank.get(bankIndex);
+    const def = this.def(s.itemId);
+    if (!def) return 0;
+    const sold = this.bank.remove(def.id, Math.min(amount, s.count));
+    const earned = sold * this.sellPrice(def);
+    this.gold += earned;
+    this.say(`Sold ${fmt(sold)} x ${def.name} for ${fmt(earned)} gold.`);
+    this.touch();
+    return earned;
+  }
+
+  /** Skill points you start each run with: 3 per prestige plus permanent quest rewards. */
+  get prestigeStartingPoints(): number {
+    return EmberfallGame.PrestigePointsPerLevel * this.prestigeLevel + this.questSkillPoints;
+  }
+
+  /** Gold to take one node back off the tree. */
+  get refundCost(): number {
+    return 25 + 10 * this.character.level;
+  }
+
+  get prestigeRequirement(): number {
+    return 100 + 25 * this.prestigeLevel;
+  }
+
+  get canPrestige(): boolean {
+    return this.skills.totalLevel >= this.prestigeRequirement;
+  }
+
+  /** Allocates a node, and every node on the cheapest path to it if it isn't connected yet. */
+  allocatePassive(nodeId: string): boolean {
+    if (this.tree.isAllocated(nodeId)) return false;
+    const path = this.tree.pathTo(nodeId);
+    if (path.length === 0) {
+      this.say("That node can't be reached.");
+      return false;
+    }
+    const cost = this.tree.pathCost(path);
+    if (this.tree.points < cost) {
+      this.say(`That needs ${cost} skill points (you have ${this.tree.points}).`);
+      return false;
+    }
+    for (const id of path) {
+      this.tree.allocate(id);
+      const node = this.content.tree.get(id)!;
+      if (node.activeSkillId)
+        this.say(`New active skill: ${ActiveSkills.get(node.activeSkillId)!.name}. It's used automatically; toggle it on the Combat tab.`);
+      if (node.kind === PassiveNodeKind.Keystone && node.mods.length > 0)
+        this.say(`Keystone: ${node.name}. ${PassiveStats.describe(node.mods[0].stat, node.mods[0].value)}`);
+    }
+    this.clampVitals();
+    this.touch();
+    return true;
+  }
+
+  /** Takes a node back for gold, if the rest of the tree stays connected. */
+  refundPassive(nodeId: string): boolean {
+    if (!this.tree.isAllocated(nodeId)) return false;
+    if (!this.tree.canRefund(nodeId)) {
+      this.say("Other nodes depend on that one. Refund the outer ones first.");
+      return false;
+    }
+    if (this.gold < this.refundCost) {
+      this.say(`Refunding a node costs ${this.refundCost} gold.`);
+      return false;
+    }
+    this.gold -= this.refundCost;
+    this.tree.refund(nodeId);
+    this.clampVitals();
+    this.touch();
+    return true;
+  }
+
+  get resetTreeCost(): number {
+    return this.refundCost * this.tree.allocatedCount;
+  }
+
+  resetTree(): boolean {
+    if (this.tree.allocatedCount === 0) return false;
+    const cost = this.resetTreeCost;
+    if (this.gold < cost) {
+      this.say(`Resetting the tree costs ${fmt(cost)} gold.`);
+      return false;
+    }
+    this.gold -= cost;
+    const points = this.tree.refundAll();
+    this.clampVitals();
+    this.say(`Passive tree reset. ${points} skill points returned.`);
+    this.touch();
+    return true;
+  }
+
+  prestige(): boolean {
+    if (!this.canPrestige) {
+      this.say(`Prestige needs a total skill level of ${this.prestigeRequirement}.`);
+      return false;
+    }
+    this.prestigeLevel++;
+    this.resetRun();
+    this.say(`You prestige! Prestige ${this.prestigeLevel}: +${Math.round(EmberfallGame.PrestigeXpBonusPerLevel * this.prestigeLevel * 100)}% skill XP, and you start with ${this.prestigeStartingPoints} skill points.`);
+    return true;
+  }
+
+  nextContainerTier(c: GatherContainer): ContainerTierDef | null {
+    return c.tier >= ContainerInfo.MaxTier ? null : ContainerInfo.getTier(c.tier + 1);
+  }
+
+  /** Null if the next tier can be crafted now, otherwise why not. */
+  craftContainerProblem(c: GatherContainer): string | null {
+    const next = this.nextContainerTier(c);
+    if (!next) return "Fully upgraded.";
+    if (this.skills.level(SkillId.Smithing) < next.smithingLevel || this.skills.level(SkillId.Woodcutting) < next.woodcuttingLevel)
+      return `Needs Smithing ${next.smithingLevel} and Woodcutting ${next.woodcuttingLevel}.`;
+    for (const m of next.materials) {
+      if (this.countAnywhere(m.itemId) < m.count) return `Needs ${m.count} ${this.def(m.itemId)?.name.toLowerCase() ?? m.itemId}.`;
+    }
+    return null;
+  }
+
+  craftContainer(skill: SkillId): boolean {
+    const c = this.getContainer(skill);
+    if (!c) return false;
+    const problem = this.craftContainerProblem(c);
+    if (problem) {
+      this.say(problem);
+      return false;
+    }
+    const next = this.nextContainerTier(c)!;
+    for (const m of next.materials) this.consume(m.itemId, m.count);
+    c.tier = next.tier;
+    // Crafting is real work: it trains the skills that built it.
+    this.skills.addXp(SkillId.Smithing, 25 * next.tier * this.xpMultiplier);
+    this.skills.addXp(SkillId.Woodcutting, 15 * next.tier * this.xpMultiplier);
+    this.say(`You build a ${ContainerInfo.tierName(c.tier).toLowerCase()} ${ContainerInfo.name(skill).toLowerCase()} (holds ${this.containerCapacity(c)}).`);
+    this.touch();
+    return true;
+  }
+
+  buyContainer(skill: SkillId): boolean {
+    const c = this.getContainer(skill);
+    const next = c ? this.nextContainerTier(c) : null;
+    if (!c || !next) return false;
+    if (this.gold < next.goldCost) {
+      this.say(`You need ${fmt(next.goldCost)} gold.`);
+      return false;
+    }
+    this.gold -= next.goldCost;
+    c.tier = next.tier;
+    this.say(`You buy a ${ContainerInfo.tierName(c.tier).toLowerCase()} ${ContainerInfo.name(skill).toLowerCase()} (holds ${this.containerCapacity(c)}).`);
+    this.touch();
+    return true;
+  }
+
+  private emptyContainerToBank(c: GatherContainer): number {
+    let moved = 0;
+    for (const s of [...c.items]) {
+      if (!this.bank.add(s.itemId, s.count)) continue;
+      c.remove(s.itemId, s.count);
+      moved++;
+    }
+    return moved;
+  }
+
+  emptyContainer(skill: SkillId): boolean {
+    const c = this.getContainer(skill);
+    if (!c || c.total === 0) return false;
+    this.emptyContainerToBank(c);
+    this.touch();
+    return true;
+  }
+
+  get workerSpeedMultiplier(): number {
+    return Math.max(0.3, (1 + this.passive(PassiveStat.WorkerSpeed) + 0.03 * this.mod(Ability.Charisma))
+      * (this.tree.has(PassiveStat.KsIronPurse) ? 0.65 : 1));
+  }
+
+  get wageMultiplier(): number {
+    if (this.tree.has(PassiveStat.KsIronPurse)) return 0;
+    return Math.max(0.4, 1 - this.passive(PassiveStat.WageReduction) - 0.03 * this.mod(Ability.Charisma));
+  }
+
+  workerWagePerHour(w: Worker): number {
+    return WorkerInfo.wagePerHour(w.toolTier) * this.wageMultiplier;
+  }
+
+  workerCycleSeconds(w: Worker, a: ActivityDef): number {
+    const speed = WorkerInfo.BaseSpeed * (1 + 0.15 * Math.max(0, w.toolTier - a.toolTier)) * this.workerSpeedMultiplier;
+    return a.seconds / speed;
+  }
+
+  /** Null if the worker can do this activity, otherwise why not. */
+  workerProblem(w: Worker, a: ActivityDef | null): string | null {
+    if (!a || a.skill !== w.skill || !a.isGathering) return "They can't do that.";
+    if (a.toolTier > w.toolTier) return `Give them ${this.content.toolTierName(a.tool, a.toolTier)}.`;
+    if (this.skills.level(a.skill) < a.level) return `You need ${SkillInfo.name(a.skill)} ${a.level} to show them how.`;
+    return null;
+  }
+
+  private bestWorkerActivity(w: Worker): ActivityDef | null {
+    let best: ActivityDef | null = null;
+    for (const a of this.content.activities.forSkill(w.skill))
+      if (!this.workerProblem(w, a) && (!best || a.level >= best.level)) best = a;
+    return best;
+  }
+
+  hireWorker(skill: SkillId): boolean {
+    const w = this.getWorker(skill);
+    if (!w || w.hired) return false;
+    if (!this.character.creationComplete) {
+      this.say("Finish creating your character first (Character tab).");
+      return false;
+    }
+    const wage = this.workerWagePerHour(w);
+    if (this.gold < wage) {
+      this.say(`You need at least ${fmt(Math.ceil(wage))} gold (one hour's wages) to hire them.`);
+      return false;
+    }
+    w.hired = true;
+    w.paused = false;
+    w.progress = 0;
+    const best = this.bestWorkerActivity(w);
+    w.activityId = best ? best.id : null;
+    this.say(`${WorkerInfo.title(skill)} joins you${best ? " and starts on: " + best.name.toLowerCase() : ""}.`);
+    this.touch();
+    return true;
+  }
+
+  dismissWorker(skill: SkillId): void {
+    const w = this.getWorker(skill);
+    if (!w || !w.hired) return;
+    // They keep the tools you gave them, so rehiring later keeps the upgrade.
+    w.hired = false;
+    w.paused = false;
+    w.activityId = null;
+    w.progress = 0;
+    this.say(`${WorkerInfo.title(skill)} heads home.`);
+    this.touch();
+  }
+
+  resumeWorker(skill: SkillId): boolean {
+    const w = this.getWorker(skill);
+    if (!w || !w.hired || !w.paused) return false;
+    if (this.gold < 1 && this.wageMultiplier > 0) {
+      this.say("You can't pay them yet.");
+      return false;
+    }
+    w.paused = false;
+    this.touch();
+    return true;
+  }
+
+  assignWorker(skill: SkillId, activityId: string): boolean {
+    const w = this.getWorker(skill);
+    const a = this.content.activities.get(activityId);
+    if (!w || !w.hired) return false;
+    const problem = this.workerProblem(w, a);
+    if (problem) {
+      this.say(problem);
+      return false;
+    }
+    if (w.activityId !== a!.id) w.progress = 0;
+    w.activityId = a!.id;
+    this.touch();
+    return true;
+  }
+
+  workerToolUpgrade(w: Worker): ItemDef | null {
+    const type = WorkerInfo.toolFor(w.skill);
+    let best: ItemDef | null = null;
+    for (const def of this.content.items.all) {
+      if (def.tool !== type || def.toolTier <= w.toolTier) continue;
+      if (this.backpack.count(def.id) + this.bank.count(def.id) <= 0) continue;
+      if (!best || def.toolTier > best.toolTier) best = def;
+    }
+    return best;
+  }
+
+  upgradeWorker(skill: SkillId): boolean {
+    const w = this.getWorker(skill);
+    if (!w) return false;
+    const tool = this.workerToolUpgrade(w);
+    if (!tool) {
+      this.say(`You don't have a better ${toolName(WorkerInfo.toolFor(skill))} to give them. Worn tools don't count.`);
+      return false;
+    }
+    if (this.backpack.remove(tool.id, 1) === 0) this.bank.remove(tool.id, 1);
+    w.toolTier = tool.toolTier;
+    this.say(`You give the ${WorkerInfo.title(skill).toLowerCase()} your ${tool.name.toLowerCase()}. Wage is now ${fmt(this.workerWagePerHour(w))} gold/hour.`);
+    this.touch();
+    return true;
+  }
+
+  private tickWorkers(deltaSeconds: number): void {
+    for (const w of this.workers) {
+      if (!w.hired || w.paused || !w.activityId) continue;
+      const a = this.content.activities.get(w.activityId);
+      const problem = this.workerProblem(w, a);
+      if (problem || !a) {
+        w.activityId = null;
+        this.say(`${WorkerInfo.title(w.skill)} stopped: ${problem}`);
+        this.touch();
+        continue;
+      }
+
+      // Wages are charged continuously while they work. If you run out, they stop.
+      const wagePerSecond = this.workerWagePerHour(w) / 3600;
+      let time = deltaSeconds;
+      let ranOut = false;
+      if (wagePerSecond > 0 && this.gold < time * wagePerSecond) {
+        time = this.gold / wagePerSecond;
+        ranOut = true;
+      }
+      this.gold = Math.max(0, this.gold - time * wagePerSecond);
+
+      w.progress += time / this.workerCycleSeconds(w, a);
+      const cycles = Math.floor(w.progress);
+      if (cycles > 0) {
+        w.progress -= cycles;
+        for (const output of a.outputs) {
+          const amount = output.count * cycles;
+          if (!this.bank.add(output.itemId, amount)) {
+            w.paused = true;
+            this.say(`${WorkerInfo.title(w.skill)} stopped: your bank is full.`);
+            break;
+          }
+          this.onItemGained.emit(output.itemId, amount);
+        }
+        this.touch();
+      }
+      if (ranOut) {
+        w.paused = true;
+        this.say(`${WorkerInfo.title(w.skill)} stopped working: you ran out of gold for wages.`);
+        this.touch();
+      }
+    }
+  }
+
+  // ================================================================== combat
+
+  private readonly stances = [0, 0, 0, 0];
+  combatTarget: MonsterDef | null = null;
+  monsterHp = 0;
+  monsterAlive = false;
+  playerHp = 1;
+  mana = 0;
+  selectedSpellId = "ember_bolt";
+  autoEatThreshold = 0.5;
+  private readonly kills = new Map<string, number>();
+
+  private playerTimer = 0;
+  private monsterTimer = 0;
+  private respawnTimer = 0;
+  private regen = 0;
+
+  // Monster ability state, reset on each spawn.
+  private breathTimer = Number.MAX_VALUE;
+  private monsterRegen = 0;
+  private regenBlocked = 0;
+  monsterEnraged = false;
+
+  // Your poison, from monster attacks.
+  private poisonLeft = 0;
+  private poisonTick = 0;
+  private poisonDiceCount = 0;
+  private poisonDiceSides = 0;
+
+  private powerStrikeReady = false;
+
+  get isPoisoned(): boolean {
+    return this.poisonLeft > 0;
+  }
+
+  stance(style: CombatStyle): number {
+    return this.stances[style === CombatStyle.None ? CombatStyle.Melee : style];
+  }
+
+  setStance(style: CombatStyle, stance: number): void {
+    if (style === CombatStyle.None) style = CombatStyle.Melee;
+    this.stances[style] = clamp(Math.floor(stance), 0, TrainingStances.count(style) - 1);
+    this.touch();
+  }
+
+  /** Gives combat XP: 25% to Vitality, the rest split evenly by the style's training stance. */
+  private giveCombatXp(style: CombatStyle, total: number, quest: boolean): void {
+    if (!(total > 0)) return;
+    if (style === CombatStyle.None) style = CombatStyle.Melee;
+    const vitality = total * TrainingStances.VitalityShare;
+    const skills = TrainingStances.skills(style, this.stance(style));
+    const each = (total - vitality) / skills.length;
+    for (const s of skills) {
+      if (quest) this.grantQuestXp(s, each);
+      else this.awardCombatXp(s, each);
+    }
+    if (quest) this.grantQuestXp(SkillId.Vitality, vitality);
+    else this.awardCombatXp(SkillId.Vitality, vitality);
+  }
+
+  /** HP regained per second in combat: 0.5% of max HP, +10% per CON modifier, plus passives. */
+  get hpRegenPerSecond(): number {
+    if (this.tree.has(PassiveStat.KsVampiric)) return 0;
+    const regen = this.maxHitpoints * 0.005 * Math.max(0.5, 1 + 0.1 * this.mod(Ability.Constitution)) * (1 + this.passive(PassiveStat.HpRegenPct));
+    return this.tree.has(PassiveStat.KsArcaneOverflow) ? regen / 2 : regen;
+  }
+
+  private get monsterAttackSeconds(): number {
+    const t = this.combatTarget!;
+    return this.monsterEnraged ? t.attackSeconds / 1.3 : t.attackSeconds;
+  }
+
+  get inCombat(): boolean {
+    return this.combatTarget !== null;
+  }
+
+  killCount(monsterId: string): number {
+    return this.kills.get(monsterId) ?? 0;
+  }
+
+  get playerAttackSeconds(): number {
+    const w = this.weapon;
+    const base = w && w.style !== CombatStyle.None ? w.attackSeconds : 2.4;
+    return base / this.attackSpeed;
+  }
+
+  get playerSwingProgress(): number {
+    return this.inCombat ? clamp(1 - this.playerTimer / this.playerAttackSeconds, 0, 1) : 0;
+  }
+
+  get monsterSwingProgress(): number {
+    return this.inCombat && this.monsterAlive ? clamp(1 - this.monsterTimer / this.monsterAttackSeconds, 0, 1) : 0;
+  }
+
+  /** Seconds until the monster's breath attack, or -1 if it has none. */
+  get breathCountdown(): number {
+    return this.inCombat && this.monsterAlive && this.combatTarget!.findAbility(MonsterAbilityKind.Breath) ? this.breathTimer : -1;
+  }
+
+  /** Bosses stay locked until their quest is complete. Null if unlocked, otherwise why not. */
+  lockReason(m: MonsterDef | null): string | null {
+    if (!m || !m.unlockedByQuest) return null;
+    if (this.questState(m.unlockedByQuest) === QuestStatus.Complete) return null;
+    const q = this.content.quests.get(m.unlockedByQuest);
+    return `Complete the quest "${q ? q.name : m.unlockedByQuest}" to face ${m.name}.`;
+  }
+
+  isUnlocked(m: MonsterDef | null): boolean {
+    return this.lockReason(m) === null;
+  }
+
+  private log(line: string): void {
+    this.onCombatLog.emit(line);
+  }
+
+  private resetVitals(): void {
+    this.playerHp = this.maxHitpoints;
+    this.mana = this.maxMana;
+    this.poisonLeft = 0;
+  }
+
+  /** Keeps HP and mana inside their maximums after gear or passives change. */
+  private clampVitals(): void {
+    if (this.playerHp > this.maxHitpoints) this.playerHp = this.maxHitpoints;
+    if (this.mana > this.maxMana) this.mana = this.maxMana;
+  }
+
+  startCombat(monsterId: string): boolean {
+    const m = this.content.monsters.get(monsterId);
+    if (!m) return false;
+    if (!this.character.creationComplete) {
+      this.say("Finish creating your character first (Character tab).");
+      return false;
+    }
+    const problem = this.lockReason(m) ?? this.fightProblem();
+    if (problem) {
+      this.say(problem);
+      return false;
+    }
+    this.stopActivity(null);
+    this.combatTarget = m;
+    this.spawnMonster();
+    this.playerTimer = this.playerAttackSeconds;
+    if (this.playerHp <= 0) this.playerHp = this.maxHitpoints;
+    this.say(`You head out to fight: ${m.name} (level ${m.level}).`);
+    this.touch();
+    return true;
+  }
+
+  stopCombat(reason: string | null): void {
+    if (!this.inCombat) return;
+    this.combatTarget = null;
+    this.monsterAlive = false;
+    this.playerHp = this.maxHitpoints;
+    this.poisonLeft = 0;
+    this.endCombatBuffs();
+    if (reason) this.say(reason);
+    this.touch();
+  }
+
+  private fightProblem(): string | null {
+    if (this.style === CombatStyle.Ranged && this.equipment.isEmpty(EquipSlot.Ammo)) return "You need arrows in your ammo slot to fight with a bow.";
+    return null;
+  }
+
+  private spawnMonster(): void {
+    const t = this.combatTarget!;
+    this.monsterHp = t.hitpoints;
+    this.monsterAlive = true;
+    this.monsterEnraged = false;
+    this.monsterTimer = t.attackSeconds;
+    this.monsterRegen = 0;
+    this.regenBlocked = 0;
+    const breath = t.findAbility(MonsterAbilityKind.Breath);
+    this.breathTimer = breath ? breath.seconds : Number.MAX_VALUE;
+    if (t.isBoss) this.log(`${t.name} appears!`);
+  }
+
+  private tickCombat(deltaSeconds: number): void {
+    this.mana = Math.min(this.maxMana, this.mana + this.manaRegen * deltaSeconds);
+    if (!this.inCombat) {
+      this.playerHp = this.maxHitpoints;
+      return;
+    }
+
+    let remaining = deltaSeconds;
+    let guard = 0;
+    while (remaining > 0 && this.inCombat && guard++ < 1000000) {
+      this.useCombatSkills();
+      if (!this.inCombat) break;
+
+      if (!this.monsterAlive) {
+        let wait = Math.min(remaining, this.respawnTimer);
+        if (this.isPoisoned) wait = Math.min(wait, this.poisonTick);
+        this.respawnTimer -= wait;
+        remaining -= wait;
+        this.regenerate(wait);
+        this.tickPoison(wait);
+        if (this.inCombat && this.respawnTimer <= 0) this.spawnMonster();
+        continue;
+      }
+
+      let step = Math.min(remaining, this.playerTimer, this.monsterTimer, this.breathTimer);
+      if (this.isPoisoned) step = Math.min(step, this.poisonTick);
+      step = Math.max(0, Math.min(step, this.nextActiveSkillEvent()));
+      this.playerTimer -= step;
+      this.monsterTimer -= step;
+      this.breathTimer -= step;
+      remaining -= step;
+      this.regenerate(step);
+      this.tickPoison(step);
+      if (!this.inCombat) break;
+
+      if (this.playerTimer <= 0) {
+        this.playerTimer += this.playerAttackSeconds;
+        this.playerAttack();
+        if (!this.inCombat || !this.monsterAlive) continue;
+      }
+      if (this.breathTimer <= 0) {
+        const breath = this.combatTarget!.findAbility(MonsterAbilityKind.Breath)!;
+        this.breathTimer = breath.seconds;
+        this.breathAttack(breath);
+        if (!this.inCombat) continue;
+      }
+      if (this.monsterTimer <= 0) {
+        this.monsterTimer += this.monsterAttackSeconds;
+        this.monsterTurn();
+      }
+    }
+  }
+
+  /** Seconds of combat time until a buff or cooldown changes (keeps active skills responsive). */
+  private nextActiveSkillEvent(): number {
+    let next = Number.MAX_VALUE;
+    for (const v of this.cooldowns.values()) if (v > 0 && v < next) next = v;
+    for (const v of this.buffs.values()) if (v > 0 && v < next) next = v;
+    return next < 0.05 ? 0.05 : next;
+  }
+
+  private regenerate(seconds: number): void {
+    this.tickActiveSkills(seconds);
+    this.regen += seconds * this.hpRegenPerSecond;
+    if (this.regen >= 1) {
+      const whole = Math.floor(this.regen);
+      this.regen -= whole;
+      this.playerHp = Math.min(this.maxHitpoints, this.playerHp + whole);
+    }
+
+    const t = this.combatTarget;
+    if (!this.monsterAlive || !t) return;
+    const regen = t.findAbility(MonsterAbilityKind.Regenerate);
+    if (!regen) return;
+    if (this.regenBlocked > 0) {
+      this.regenBlocked -= seconds;
+      return;
+    }
+    this.monsterRegen += seconds * regen.value;
+    if (this.monsterRegen < 1) return;
+    const heal = Math.floor(this.monsterRegen);
+    this.monsterRegen -= heal;
+    this.monsterHp = Math.min(t.hitpoints, this.monsterHp + heal);
+  }
+
+  private tickPoison(seconds: number): void {
+    if (!this.isPoisoned) return;
+    this.poisonLeft -= seconds;
+    this.poisonTick -= seconds;
+    if (this.poisonTick > 0) return;
+    this.poisonTick += EmberfallGame.PoisonTickSeconds;
+    const dmg = Math.max(1, Dice.roll(this.rng, this.poisonDiceCount, this.poisonDiceSides));
+    this.takeDamage(dmg, `Poison burns you for ${dmg}.`, "the poison");
+  }
+
+  /** A saving throw: d20 + ability modifier + Defense proficiency vs DC. Natural 20 always saves. */
+  private playerSave(ability: Ability, dc: number): { saved: boolean; total: number } {
+    const roll = this.rng.next(1, 21);
+    const total = roll + this.saveBonus(ability);
+    return { saved: roll === 20 || (roll !== 1 && total >= dc), total };
+  }
+
+  private styleMultiplier(style: CombatStyle): number {
+    const t = this.combatTarget!;
+    if (t.weakness === style) return 1.25;
+    if (t.resistance === style) return 0.75;
+    return 1;
+  }
+
+  /** d20 + bonus vs AC. Natural 1 misses; your crit range always hits and crits. */
+  private rollAttack(bonus: number, ac: number): { hit: boolean; crit: boolean; roll: number } {
+    const roll = this.rng.next(1, 21);
+    const crit = roll >= 21 - this.critRange;
+    if (roll === 1) return { hit: false, crit: false, roll };
+    if (crit) return { hit: true, crit, roll };
+    return { hit: roll + bonus >= ac, crit: false, roll };
+  }
+
+  private playerAttack(): void {
+    const style = this.style;
+    if (style === CombatStyle.Ranged && !this.spendArrow()) {
+      this.stopCombat("You've run out of arrows. You retreat.");
+      return;
+    }
+    if (style === CombatStyle.Magic) {
+      this.castSpell();
+      return;
+    }
+    const power = style === CombatStyle.Melee && this.powerStrikeReady;
+    this.powerStrikeReady = false;
+    this.weaponAttack(style, power ? "Power Strike: " : "", power);
+  }
+
+  /** One weapon attack roll. Power Strike adds +5 to hit and rolls the damage dice twice. */
+  private weaponAttack(style: CombatStyle, prefix: string, power: boolean): void {
+    if (!this.monsterAlive) return;
+    const t = this.combatTarget!;
+    const w = this.weapon;
+    let count = w && w.style === style ? w.diceCount : 1;
+    let sides = w && w.style === style ? w.diceSides : 2;
+    if (count <= 0) {
+      count = 1;
+      sides = 2;
+    }
+    const bonus = this.toHit(style) + (power ? 5 : 0) + (this.isActive(ActiveSkills.WarCry) ? 2 : 0);
+    const r = this.rollAttack(bonus, t.armorClass);
+    if (!r.hit) {
+      this.log(`${prefix}You miss the ${t.name} (${r.roll}+${bonus} vs AC ${t.armorClass}).`);
+      return;
+    }
+    let dice = Dice.roll(this.rng, count, sides);
+    if (power) dice += Dice.roll(this.rng, count, sides);
+    let damage = Math.max(1, dice + this.damageBonus(style));
+    if (r.crit) damage = Math.round(damage * this.critDamage);
+    damage = Math.max(1, Math.round(damage * this.styleMultiplier(style) * this.damageMultiplier));
+    this.log(`${prefix}${r.crit ? "CRITICAL! " : ""}You hit the ${t.name} for ${damage} (${r.roll}+${bonus} vs AC ${t.armorClass}).`);
+    this.dealDamage(style, damage);
+  }
+
+  /** Uses one arrow (a quarter are recovered). False if the quiver is empty. */
+  private spendArrow(): boolean {
+    const ammo = this.equipment.getStack(EquipSlot.Ammo);
+    if (isEmpty(ammo)) return false;
+    if (this.rng.nextDouble() >= EmberfallGame.ArrowRecoverChance) {
+      const left = ammo.count - 1;
+      this.equipment.set(EquipSlot.Ammo, left > 0 ? stack(ammo.itemId, left) : EmptyStack);
+    }
+    return true;
+  }
+
+  /** The spell you'll cast: your chosen one if you know it and can afford it, otherwise the free cantrip. */
+  get activeSpell(): SpellDef | null {
+    let chosen = this.content.spells.get(this.selectedSpellId);
+    if (!chosen || this.skills.level(SkillId.Magic) < chosen.level) chosen = this.content.spells.cantrip;
+    if (chosen && this.mana < chosen.mana) chosen = this.content.spells.cantrip;
+    return chosen;
+  }
+
+  selectSpell(spellId: string): boolean {
+    const s = this.content.spells.get(spellId);
+    if (!s) return false;
+    if (this.skills.level(SkillId.Magic) < s.level) {
+      this.say(`${s.name} needs Magic level ${s.level}.`);
+      return false;
+    }
+    this.selectedSpellId = s.id;
+    this.touch();
+    return true;
+  }
+
+  private castSpell(): void {
+    const spell = this.activeSpell;
+    const t = this.combatTarget!;
+    if (!spell) return;
+    this.mana -= spell.mana;
+
+    const attackBonus = this.toHit(CombatStyle.Magic) + (this.isActive(ActiveSkills.WarCry) ? 2 : 0);
+    const flat = this.damageBonus(CombatStyle.Magic);
+    let total = 0;
+    const parts: string[] = [];
+    for (let i = 0; i < spell.hits; i++) {
+      let dmg = Dice.roll(this.rng, spell.diceCount, spell.diceSides) + spell.perHitBonus + (i === 0 ? flat : 0);
+      let crit = false;
+      if (spell.saveForHalf) {
+        const save = this.rng.next(1, 21) + t.saveBonus;
+        if (save >= this.spellSaveDC) {
+          dmg = Math.trunc(dmg / 2);
+          parts.push(`saved (${save} vs DC ${this.spellSaveDC})`);
+        } else parts.push(`failed save (${save} vs DC ${this.spellSaveDC})`);
+      } else if (!spell.autoHit) {
+        const r = this.rollAttack(attackBonus, t.armorClass);
+        if (!r.hit) {
+          parts.push(`miss (${r.roll}+${attackBonus})`);
+          continue;
+        }
+        crit = r.crit;
+        parts.push(`${crit ? "crit" : "hit"} (${r.roll}+${attackBonus})`);
+      }
+      if (crit) dmg = Math.round(dmg * this.critDamage);
+      total += Math.max(0, dmg);
+    }
+
+    total = Math.round(total * this.styleMultiplier(CombatStyle.Magic) * this.damageMultiplier);
+    const detail = parts.length > 0 ? ` [${parts.join(", ")}]` : "";
+    if (total <= 0) {
+      this.log(`Your ${spell.name} fizzles against the ${t.name}${detail}.`);
+      return;
+    }
+    this.log(`Your ${spell.name} hits the ${t.name} for ${total}${detail}.`);
+    this.dealDamage(CombatStyle.Magic, total);
+  }
+
+  private dealDamage(style: CombatStyle, damage: number): void {
+    const t = this.combatTarget!;
+    const dealt = Math.min(damage, this.monsterHp);
+    this.monsterHp -= dealt;
+    this.giveCombatXp(style, dealt * EmberfallGame.XpPerDamage, false);
+
+    if (this.tree.has(PassiveStat.KsVampiric) && dealt > 0)
+      this.playerHp = Math.min(this.maxHitpoints, this.playerHp + Math.max(1, Math.round(dealt * EmberfallGame.VampiricShare)));
+
+    const regen = t.findAbility(MonsterAbilityKind.Regenerate);
+    if (regen && regen.stopStyle === style && style !== CombatStyle.None && dealt > 0) {
+      if (this.regenBlocked <= 0) this.log(`The ${t.name} stops regenerating!`);
+      this.regenBlocked = regen.seconds;
+    }
+
+    if (this.monsterHp <= 0) {
+      this.killMonster();
+    } else {
+      const enrage = t.findAbility(MonsterAbilityKind.Enrage);
+      if (enrage && !this.monsterEnraged && this.monsterHp <= t.hitpoints * enrage.value) {
+        this.monsterEnraged = true;
+        this.log(`${enrage.name}! The ${t.name} becomes enraged.`);
+      }
+    }
+    this.touch();
+  }
+
+  private awardCombatXp(skill: SkillId, baseXp: number): void {
+    const xp = baseXp * (this.xpMultiplier + this.passive(PassiveStat.CombatXpPct));
+    const levels = this.skills.addXp(skill, xp);
+    this.onXpGained.emit(skill, xp);
+    if (levels > 0) {
+      this.tree.addPoints(levels);
+      this.say(`Level up! ${SkillInfo.name(skill)} is now level ${this.skills.level(skill)}. +${levels} skill point${levels > 1 ? "s" : ""}.`);
+    }
+    this.giveCharacterXp(xp);
+  }
+
+  private killMonster(): void {
+    const m = this.combatTarget!;
+    this.monsterAlive = false;
+    this.respawnTimer = m.respawnSeconds;
+    this.monsterEnraged = false;
+    this.kills.set(m.id, (this.kills.get(m.id) ?? 0) + 1);
+
+    this.playerHp = Math.min(this.maxHitpoints, this.playerHp + Math.ceil(this.maxHitpoints * (EmberfallGame.HealOnKill + this.passive(PassiveStat.HealOnKill))));
+    const gold = Math.round(this.rng.next(m.goldMin, m.goldMax + 1) * (1 + this.passive(PassiveStat.GoldFind)));
+    this.gold += gold;
+    const loot = [`${gold} gold`];
+    const luck = Math.max(0.5, 1 + 0.1 * this.mod(Ability.Luck) + this.passive(PassiveStat.DropChance));
+    for (const d of m.drops) {
+      if (this.rng.nextDouble() >= d.chance * luck) continue;
+      const amount = this.rng.next(d.min, d.max + 1);
+      this.store(d.itemId, amount, null);
+      loot.push(`${amount} x ${this.def(d.itemId)?.name ?? d.itemId}`);
+    }
+    this.log(`The ${m.name} is defeated! Loot: ${loot.join(", ")}.`);
+    if (m.isBoss) this.say(`${m.name} is defeated! Loot: ${loot.join(", ")}.`);
+    this.checkQuestProgress();
+  }
+
+  /** The monster's turn: one attack, or several with Multiattack. */
+  private monsterTurn(): void {
+    const multi = this.combatTarget!.findAbility(MonsterAbilityKind.Multiattack);
+    const attacks = multi ? Math.max(1, Math.floor(multi.value)) : 1;
+    for (let i = 0; i < attacks && this.inCombat && this.monsterAlive; i++) this.monsterAttack();
+  }
+
+  private monsterAttack(): void {
+    const m = this.combatTarget!;
+    if (this.rng.nextDouble() < this.evasion) {
+      this.log(`You dodge the ${m.name}'s attack.`);
+      return;
+    }
+    const toHit = m.toHit - (this.isActive(ActiveSkills.WarCry) ? 2 : 0);
+    const roll = this.rng.next(1, 21);
+    const crit = roll === 20;
+    const ac = this.armorClass;
+    if (roll === 1 || (!crit && roll + toHit < ac)) {
+      this.log(`The ${m.name} misses you (${roll}+${toHit} vs your AC ${ac}).`);
+      return;
+    }
+    let damage = Dice.roll(this.rng, m.diceCount, m.diceSides) + m.damageBonus;
+    if (crit) damage += Dice.roll(this.rng, m.diceCount, m.diceSides);
+    if (this.monsterEnraged) damage = Math.round(damage * 1.5);
+    damage = Math.max(1, Math.round(damage * (1 - this.damageReduction)));
+    const taken = this.takeDamage(damage, `${crit ? "CRITICAL! " : ""}The ${m.name} hits you for ${damage}.`, `the ${m.name}`);
+    if (!this.inCombat) return;
+
+    const drain = m.findAbility(MonsterAbilityKind.Drain);
+    if (drain && taken > 0) {
+      const heal = Math.max(1, Math.round(taken * drain.value));
+      this.monsterHp = Math.min(m.hitpoints, this.monsterHp + heal);
+      this.log(`${drain.name}: the ${m.name} heals ${heal}.`);
+    }
+    const poison = m.findAbility(MonsterAbilityKind.Poison);
+    if (poison && this.rng.nextDouble() < poison.chance) {
+      const s = this.playerSave(poison.save, poison.dc);
+      const save = `${AbilityInfo.shortName(poison.save)} save ${s.total} vs DC ${poison.dc}`;
+      if (s.saved) this.log(`You resist the ${poison.name.toLowerCase()} (${save}).`);
+      else {
+        if (!this.isPoisoned) this.poisonTick = EmberfallGame.PoisonTickSeconds;
+        this.poisonLeft = poison.seconds;
+        this.poisonDiceCount = poison.diceCount;
+        this.poisonDiceSides = poison.diceSides;
+        this.log(`${poison.name}: you are poisoned (${save}).`);
+      }
+    }
+    const stun = m.findAbility(MonsterAbilityKind.Stun);
+    if (stun && this.rng.nextDouble() < stun.chance) {
+      if (this.tree.has(PassiveStat.KsUnwavering)) {
+        this.log(`${stun.name} has no effect: your stance is unwavering.`);
+      } else {
+        const s = this.playerSave(stun.save, stun.dc);
+        const save = `${AbilityInfo.shortName(stun.save)} save ${s.total} vs DC ${stun.dc}`;
+        if (s.saved) this.log(`You shrug off the ${stun.name.toLowerCase()} (${save}).`);
+        else {
+          this.playerTimer += stun.seconds;
+          this.log(`${stun.name}: you are stunned for ${stun.seconds}s (${save}).`);
+        }
+      }
+    }
+  }
+
+  private breathAttack(breath: MonsterAbility): void {
+    let damage = Dice.roll(this.rng, breath.diceCount, breath.diceSides);
+    const s = this.playerSave(breath.save, breath.dc);
+    if (s.saved) damage = Math.trunc(damage / 2);
+    damage = Math.max(1, Math.round(damage * (1 - this.damageReduction)));
+    this.takeDamage(damage, `${breath.name}! You take ${damage} (${AbilityInfo.shortName(breath.save)} save ${s.total} vs DC ${breath.dc}${s.saved ? ", half" : ", failed"}).`,
+      `the ${this.combatTarget!.name}`);
+  }
+
+  /** Applies damage to you (through Mana Shield), eats food if needed, and handles defeat. Returns HP lost. */
+  private takeDamage(damage: number, logLine: string, source: string): number {
+    if (this.isActive(ActiveSkills.ManaShield) && this.mana >= 1) {
+      const absorbed = Math.min(damage, Math.floor(this.mana));
+      this.mana -= absorbed;
+      damage -= absorbed;
+      logLine += ` (Mana Shield absorbs ${absorbed})`;
+    }
+    this.playerHp -= damage;
+    this.log(logLine);
+    this.useLowHealthSkills();
+    this.tryAutoEat();
+    if (this.playerHp <= 0) {
+      this.playerHp = 0;
+      this.stopCombat(`You were defeated by ${source}! You stagger back to safety. (Nothing was lost.)`);
+    }
+    this.touch();
+    return damage;
+  }
+
+  /** Eats backpack food closest to the missing HP while below the auto-eat threshold. */
+  private tryAutoEat(): void {
+    if (this.autoEatThreshold <= 0) return;
+    while (this.playerHp > 0 && this.playerHp < this.maxHitpoints * this.autoEatThreshold) {
+      const missing = this.maxHitpoints - this.playerHp;
+      let best: ItemDef | null = null;
+      for (let i = 0; i < this.backpack.size; i++) {
+        const s = this.backpack.get(i);
+        const def = isEmpty(s) ? null : this.def(s.itemId);
+        if (!def || def.heals <= 0) continue;
+        const better = !best
+          || (def.heals <= missing && (best.heals > missing || def.heals > best.heals))
+          || (def.heals > missing && best.heals > missing && def.heals < best.heals);
+        if (better) best = def;
+      }
+      if (!best) return;
+      this.backpack.remove(best.id, 1);
+      this.playerHp = Math.min(this.maxHitpoints, this.playerHp + best.heals);
+      this.log(`You eat the ${best.name.toLowerCase()} (+${best.heals} HP).`);
+    }
+  }
+
+  setAutoEat(threshold: number): void {
+    this.autoEatThreshold = clamp(threshold, 0, 0.9);
+    this.touch();
+  }
+
+  // ================================================================== active skills
+
+  private readonly cooldowns = new Map<string, number>();
+  private readonly buffs = new Map<string, number>();
+  private readonly manualOnly = new Set<string>();
+
+  /** True if the passive tree has this skill's node allocated. */
+  hasActiveSkill(id: string): boolean {
+    const node = this.content.tree.findSkillNode(id);
+    return !!node && this.tree.isAllocated(node.id);
+  }
+
+  get unlockedActiveSkills(): ActiveSkillDef[] {
+    return ActiveSkills.ids.filter(id => this.hasActiveSkill(id)).map(id => ActiveSkills.get(id)!);
+  }
+
+  isActive(id: string): boolean {
+    return (this.buffs.get(id) ?? 0) > 0;
+  }
+
+  buffLeft(id: string): number {
+    return Math.max(0, this.buffs.get(id) ?? 0);
+  }
+
+  cooldownLeft(id: string): number {
+    return Math.max(0, this.cooldowns.get(id) ?? 0);
+  }
+
+  isAutoUse(id: string): boolean {
+    return !this.manualOnly.has(id);
+  }
+
+  setAutoUse(id: string, auto: boolean): void {
+    if (auto) this.manualOnly.delete(id);
+    else this.manualOnly.add(id);
+    this.touch();
+  }
+
+  /** Null if the skill can be used now, otherwise why not. */
+  activeSkillProblem(id: string): string | null {
+    const def = ActiveSkills.get(id);
+    if (!def || !this.hasActiveSkill(id)) return "Unlock it on the passive tree first.";
+    if (this.cooldownLeft(id) > 0) return `${def.name} is ready in ${Math.ceil(this.cooldownLeft(id))}s.`;
+    if (def.style !== CombatStyle.None && this.style !== def.style) return `${def.name} needs a ${CombatStyles.name(def.style).toLowerCase()} weapon.`;
+    switch (def.trigger) {
+      case ActiveSkillTrigger.Gathering:
+        return this.currentActivity && this.currentActivity.isGathering ? null : "Use it while gathering.";
+      case ActiveSkillTrigger.Production:
+        return this.currentActivity && !this.currentActivity.isGathering ? null : "Use it while making things.";
+      default:
+        if (!this.inCombat) return "Use it in a fight.";
+        if (id === ActiveSkills.Volley && this.equipment.isEmpty(EquipSlot.Ammo)) return "No arrows.";
+        if (id !== ActiveSkills.SecondWind && !this.monsterAlive) return "Wait for the next monster.";
+        return null;
+    }
+  }
+
+  /** Uses a skill by hand. */
+  useActiveSkill(id: string): boolean {
+    const problem = this.activeSkillProblem(id);
+    if (problem) {
+      this.say(problem);
+      return false;
+    }
+    this.activate(ActiveSkills.get(id)!);
+    this.touch();
+    return true;
+  }
+
+  private activate(def: ActiveSkillDef): void {
+    this.cooldowns.set(def.id, def.cooldown);
+    if (def.duration > 0) this.buffs.set(def.id, def.duration);
+    switch (def.id) {
+      case ActiveSkills.PowerStrike:
+        this.powerStrikeReady = true;
+        this.log("You wind up a Power Strike.");
+        break;
+      case ActiveSkills.Volley:
+        this.log("You loose a Volley!");
+        for (let i = 0; i < 3 && this.inCombat && this.monsterAlive; i++) {
+          if (!this.spendArrow()) break;
+          this.weaponAttack(CombatStyle.Ranged, "Volley: ", false);
+        }
+        break;
+      case ActiveSkills.SecondWind: {
+        const heal = Math.ceil(this.maxHitpoints * EmberfallGame.SecondWindHeal);
+        this.playerHp = Math.min(this.maxHitpoints, this.playerHp + heal);
+        this.log(`Second Wind! You recover ${heal} HP.`);
+        break;
+      }
+      case ActiveSkills.ArtisansFocus:
+      case ActiveSkills.BountifulHarvest:
+        this.say(`${def.name}! ${def.description}`);
+        break;
+      default:
+        this.log(`${def.name}! ${def.description}`);
+    }
+  }
+
+  private tickActiveSkills(seconds: number): void {
+    for (const map of [this.cooldowns, this.buffs]) {
+      for (const [key, value] of [...map]) {
+        const left = value - seconds;
+        if (left <= 0) map.delete(key);
+        else map.set(key, left);
+      }
+    }
+  }
+
+  /** Auto-uses combat skills that are ready. Second Wind waits for low health. */
+  private useCombatSkills(): void {
+    if (!this.inCombat) return;
+    for (const id of ActiveSkills.ids) {
+      const def = ActiveSkills.get(id)!;
+      if (def.trigger !== ActiveSkillTrigger.InCombat || !this.isAutoUse(id)) continue;
+      if (id === ActiveSkills.PowerStrike && this.powerStrikeReady) continue;
+      if (!this.activeSkillProblem(id)) this.activate(def);
+      if (!this.inCombat) return;
+    }
+    this.useLowHealthSkills();
+  }
+
+  private useLowHealthSkills(): void {
+    if (!this.inCombat || this.playerHp <= 0 || this.playerHp >= this.maxHitpoints * EmberfallGame.SecondWindThreshold) return;
+    if (!this.isAutoUse(ActiveSkills.SecondWind)) return;
+    if (!this.activeSkillProblem(ActiveSkills.SecondWind)) this.activate(ActiveSkills.get(ActiveSkills.SecondWind)!);
+  }
+
+  private useSkillingSkills(): void {
+    if (!this.currentActivity) return;
+    for (const id of [ActiveSkills.ArtisansFocus, ActiveSkills.BountifulHarvest]) {
+      if (!this.isAutoUse(id)) continue;
+      if (!this.activeSkillProblem(id)) this.activate(ActiveSkills.get(id)!);
+    }
+  }
+
+  private get hasSkillingSkill(): boolean {
+    return this.hasActiveSkill(ActiveSkills.ArtisansFocus) || this.hasActiveSkill(ActiveSkills.BountifulHarvest);
+  }
+
+  /** Combat buffs end when the fight does. Cooldowns keep running. */
+  private endCombatBuffs(): void {
+    this.powerStrikeReady = false;
+    for (const id of [ActiveSkills.ManaShield, ActiveSkills.HuntersMark, ActiveSkills.WarCry, ActiveSkills.Shadowstep]) this.buffs.delete(id);
+  }
+
+  private resetActiveSkills(): void {
+    this.cooldowns.clear();
+    this.buffs.clear();
+    this.powerStrikeReady = false;
+  }
+
+  // ================================================================== quests
+
+  private readonly quests = new Map<string, QuestProgress>();
+  private readonly questsReadyNotified = new Set<string>();
+
+  questState(questId: string): QuestStatus {
+    const p = this.quests.get(questId);
+    if (p) return p.status;
+    const q = this.content.quests.get(questId);
+    if (!q) return QuestStatus.Locked;
+    for (const req of q.requires) if (this.quests.get(req)?.status !== QuestStatus.Complete) return QuestStatus.Locked;
+    return QuestStatus.Available;
+  }
+
+  get questPoints(): number {
+    return this.content.quests.all.reduce((n, q) => n + (this.questState(q.id) === QuestStatus.Complete ? q.questPoints : 0), 0);
+  }
+
+  get questPointsTotal(): number {
+    return this.content.quests.all.reduce((n, q) => n + q.questPoints, 0);
+  }
+
+  /** Permanent skill points earned from quests (added to every run's starting points). */
+  get questSkillPoints(): number {
+    return this.content.quests.all.reduce((n, q) => n + (this.questState(q.id) === QuestStatus.Complete ? q.rewardSkillPoints : 0), 0);
+  }
+
+  acceptQuest(questId: string): boolean {
+    const q = this.content.quests.get(questId);
+    if (!q) return false;
+    const state = this.questState(questId);
+    if (state !== QuestStatus.Available) {
+      this.say(state === QuestStatus.Locked ? "Finish the earlier quests first." : "You've already taken that quest.");
+      return false;
+    }
+    const baselines = q.objectives.map(o => (o.kind === QuestObjectiveKind.Kill ? this.killCount(o.target) : 0));
+    this.quests.set(questId, { status: QuestStatus.Active, baselines });
+    this.say(`Quest accepted: ${q.name}.`);
+    this.touch();
+    return true;
+  }
+
+  /** Progress toward one objective, capped at its amount. */
+  objectiveProgress(q: QuestDef, index: number): number {
+    const o = q.objectives[index];
+    const state = this.questState(q.id);
+    if (state === QuestStatus.Complete) return o.amount;
+    switch (o.kind) {
+      case QuestObjectiveKind.Kill: {
+        const p = this.quests.get(q.id);
+        if (state !== QuestStatus.Active || !p) return 0;
+        const baseline = p.baselines[index] ?? 0;
+        return Math.min(o.amount, Math.max(0, this.killCount(o.target) - baseline));
+      }
+      case QuestObjectiveKind.Deliver:
+        return Math.min(o.amount, this.countAnywhere(o.target));
+      case QuestObjectiveKind.ReachLevel:
+        return Math.min(o.amount, this.skills.level(o.skill));
+    }
+  }
+
+  canHandIn(questId: string): boolean {
+    const q = this.content.quests.get(questId);
+    if (!q || this.questState(questId) !== QuestStatus.Active) return false;
+    return q.objectives.every((o, i) => this.objectiveProgress(q, i) >= o.amount);
+  }
+
+  handInQuest(questId: string): boolean {
+    const q = this.content.quests.get(questId);
+    if (!q || !this.canHandIn(questId)) {
+      this.say("That quest isn't finished yet.");
+      return false;
+    }
+    for (const o of q.objectives) if (o.kind === QuestObjectiveKind.Deliver) this.consume(o.target, o.amount);
+    this.quests.get(questId)!.status = QuestStatus.Complete;
+    this.questsReadyNotified.delete(questId);
+
+    const rewards: string[] = [];
+    if (q.rewardGold > 0) {
+      this.gold += q.rewardGold;
+      rewards.push(`${fmt(q.rewardGold)} gold`);
+    }
+    if (q.rewardCombatXp > 0) {
+      this.giveCombatXp(this.style, q.rewardCombatXp, true);
+      rewards.push(`${fmt(q.rewardCombatXp)} combat XP (${TrainingStances.describe(this.style, this.stance(this.style))}, 25% Vitality)`);
+    }
+    for (const r of q.rewardXp) {
+      this.grantQuestXp(r.skill, r.xp);
+      rewards.push(`${fmt(r.xp)} ${SkillInfo.name(r.skill)} XP`);
+    }
+    for (const item of q.rewardItems) {
+      this.store(item.itemId, item.count, null);
+      rewards.push(`${item.count} x ${this.def(item.itemId)?.name ?? item.itemId}`);
+    }
+    if (q.rewardSkillPoints > 0) {
+      this.tree.addPoints(q.rewardSkillPoints);
+      rewards.push(`${q.rewardSkillPoints} permanent skill point${q.rewardSkillPoints > 1 ? "s" : ""}`);
+    }
+    this.say(`Quest complete: ${q.name}! Rewards: ${rewards.join(", ")}.${q.unlocks ? ` Unlocked: ${q.unlocks}.` : ""}`);
+    this.touch();
+    return true;
+  }
+
+  /** Quest XP isn't boosted by your XP multipliers, but does grant skill points on level-ups. */
+  private grantQuestXp(skill: SkillId, xp: number): void {
+    const levels = this.skills.addXp(skill, xp);
+    this.onXpGained.emit(skill, xp);
+    if (levels > 0) {
+      this.tree.addPoints(levels);
+      this.say(`Level up! ${SkillInfo.name(skill)} is now level ${this.skills.level(skill)}.`);
+    }
+  }
+
+  /** Lets you know once when an active quest is ready to hand in. */
+  private checkQuestProgress(): void {
+    for (const [id, p] of this.quests) {
+      if (p.status !== QuestStatus.Active || this.questsReadyNotified.has(id) || !this.canHandIn(id)) continue;
+      this.questsReadyNotified.add(id);
+      this.say(`Quest ready to hand in: ${this.content.quests.get(id)!.name} (Quests tab).`);
+    }
+  }
+
+  get activeQuestsReady(): number {
+    let n = 0;
+    for (const [id, p] of this.quests) if (p.status === QuestStatus.Active && this.canHandIn(id)) n++;
+    return n;
+  }
+
+  // ================================================================== save / load
+
+  toSave(nowMs = Date.now()): SaveData {
+    const save = newSave();
+    save.savedAtMs = nowMs;
+    this.character.writeTo(save);
+    save.skillXp = this.skills.write();
+    this.tree.writeTo(save);
+    save.backpack = this.backpack.toArray();
+    save.bank = this.bank.toList();
+    save.worn = this.equipment.toArray();
+    save.toolbelt = this.toolbelt.toArray();
+    save.bankLink = this.bankLink;
+    save.activityId = this.currentActivity ? this.currentActivity.id : null;
+    save.activityProgress = this.progressSeconds;
+    save.gold = this.gold;
+    save.prestigeLevel = this.prestigeLevel;
+
+    save.meleeStance = this.stances[CombatStyle.Melee];
+    save.rangedStance = this.stances[CombatStyle.Ranged];
+    save.magicStance = this.stances[CombatStyle.Magic];
+    save.playerHp = this.playerHp;
+    save.mana = this.mana;
+    save.combatMonsterId = this.combatTarget ? this.combatTarget.id : null;
+    save.selectedSpellId = this.selectedSpellId;
+    save.autoEatThreshold = this.autoEatThreshold;
+    save.kills = [...this.kills].map(([monster, count]) => ({ monster, count }));
+
+    save.manualSkills = [...this.manualOnly];
+    save.quests = [...this.quests].map(([id, p]): QuestSave => ({ id, status: p.status, baselines: [...p.baselines] }));
+    save.containers = this.containers.map(c => c.toSave());
+    save.workers = this.workers.map(w => w.toSave());
+    return save;
+  }
+
+  /**
+   * Save version 6: the old Melee skill (id 7) is now Attack; Strength gets the same XP, and Vitality gets
+   * Defense's XP (Vitality would have earned about as much). Returns the levels gained, for skill points.
+   */
+  private splitOldMeleeSkill(): number {
+    const melee = this.skills.getXp(SkillId.Attack);
+    const defense = this.skills.getXp(SkillId.Defense);
+    return this.skills.addXp(SkillId.Strength, melee) + this.skills.addXp(SkillId.Vitality, defense);
+  }
+
+  load(save: SaveData): void {
+    const version = save.version ?? 1;
+    this.loadNotice = null;
+    const newAbilities = this.character.readFrom(save);
+    this.skills.read(save.skillXp);
+    const splitLevels = version < 6 ? this.splitOldMeleeSkill() : 0;
+    this.tree.readFrom(save);
+    if (splitLevels > 0) this.tree.addPoints(splitLevels);
+    this.backpack.load(save.backpack);
+    this.bank.load(save.bank);
+    if (version >= 3) this.equipment.load(save.worn);
+    else this.equipment.loadLegacy(save.equipment);
+    this.toolbelt.load(save.toolbelt);
+    this.bankLink = save.bankLink ?? true;
+    this.currentActivity = this.content.activities.get(save.activityId);
+    this.progressSeconds = this.currentActivity ? Math.max(0, save.activityProgress || 0) : 0;
+    this.gold = Math.max(0, save.gold || 0);
+    this.prestigeLevel = Math.max(0, save.prestigeLevel || 0);
+
+    for (const c of this.containers) c.load(save.containers?.find(s => s && s.skill === c.skill), this.content.items, migrateItemId);
+    for (const w of this.workers) w.load(save.workers?.find(s => s && s.skill === w.skill));
+
+    // Quests and active skills.
+    this.quests.clear();
+    this.questsReadyNotified.clear();
+    for (const qs of save.quests ?? []) {
+      if (!qs || !this.content.quests.get(qs.id)) continue;
+      this.quests.set(qs.id, {
+        status: qs.status === QuestStatus.Complete ? QuestStatus.Complete : QuestStatus.Active,
+        baselines: qs.baselines ? [...qs.baselines] : [],
+      });
+    }
+    this.resetActiveSkills();
+    this.manualOnly.clear();
+    for (const id of save.manualSkills ?? []) if (ActiveSkills.get(id)) this.manualOnly.add(id);
+
+    // Combat.
+    this.stances[CombatStyle.Melee] = clamp(save.meleeStance || 0, 0, TrainingStances.count(CombatStyle.Melee) - 1);
+    this.stances[CombatStyle.Ranged] = clamp(save.rangedStance || 0, 0, TrainingStances.count(CombatStyle.Ranged) - 1);
+    this.stances[CombatStyle.Magic] = clamp(save.magicStance || 0, 0, TrainingStances.count(CombatStyle.Magic) - 1);
+    this.kills.clear();
+    for (const k of save.kills ?? []) if (k && k.monster) this.kills.set(k.monster, k.count);
+    this.selectedSpellId = this.content.spells.get(save.selectedSpellId) ? save.selectedSpellId! : "ember_bolt";
+    this.autoEatThreshold = version >= 4 ? clamp(save.autoEatThreshold ?? 0.5, 0, 0.9) : 0.5;
+    this.resetVitals();
+    if (version >= 4) {
+      if ((save.playerHp ?? 0) > 0) this.playerHp = Math.min(this.maxHitpoints, save.playerHp!);
+      this.mana = clamp(save.mana ?? 0, 0, this.maxMana);
+    }
+    this.combatTarget = this.content.monsters.get(save.combatMonsterId);
+    if (this.combatTarget && !this.isUnlocked(this.combatTarget)) this.combatTarget = null;
+    if (this.combatTarget) {
+      this.currentActivity = null;
+      this.spawnMonster();
+      this.playerTimer = this.playerAttackSeconds;
+    }
+
+    // Saves from before the passive tree: refund every skill point spent on the old upgrades.
+    if (version < 5 && save.talentRanks) {
+      let refunded = 0;
+      for (const rank of save.talentRanks) {
+        const r = clamp(rank || 0, 0, 5);
+        refunded += (r * (r + 1)) / 2;
+      }
+      this.tree.addPoints(refunded);
+      this.loadNotice = "Skill points now buy nodes on the new passive tree (Skill tree tab). "
+        + (refunded > 0 ? `${refunded} points from your old upgrades were refunded. ` : "")
+        + `You have ${this.tree.points} points to spend.`;
+    }
+
+    if (version < 6 && version >= 4)
+      this.loadNotice = (this.loadNotice ? this.loadNotice + " " : "")
+        + "Melee is now Attack + Strength, and the new Vitality skill holds your hit points. Your Melee XP went to both, Vitality took over from Defense's HP"
+        + (splitLevels > 0 ? `, and you got ${splitLevels} skill points for the new levels.` : ".")
+        + " Pick a training stance on the Combat tab.";
+
+    // Saves from before skill points existed: award one point per level already earned.
+    if (version < 2) this.tree.addPoints(this.skills.totalLevel - SkillCount);
+
+    const beltEmpty = Toolbelt.Types.every(t => !this.toolbelt.get(t));
+    if (version < 3 || beltEmpty) this.moveCarriedToolsToToolbelt();
+
+    if (newAbilities) {
+      this.loadNotice = this.character.creationComplete
+        ? `New abilities (Perception, Luck, Agility, Endurance) were added. You received ${CharacterSheet.CreationPointBudget - 27} ability points to spend on the Character tab.`
+        : `New abilities (Perception, Luck, Agility, Endurance) were added, and point-buy is now ${CharacterSheet.CreationPointBudget} points. Your character sheet is open again: spend the extra points and confirm.`;
+      if (!this.character.creationComplete) this.currentActivity = null;
+    }
+    this.touch();
+  }
+
+  /** Older saves carried tools in the backpack or bank. Put the best of each type on the toolbelt. */
+  private moveCarriedToolsToToolbelt(): void {
+    for (const type of Toolbelt.Types) {
+      if (this.toolbelt.get(type)) continue;
+      let best: ItemDef | null = null;
+      for (const def of this.content.items.all) {
+        if (def.tool !== type || this.backpack.count(def.id) + this.bank.count(def.id) === 0) continue;
+        if (!best || def.toolTier > best.toolTier) best = def;
+      }
+      if (!best) continue;
+      if (this.backpack.remove(best.id, 1) === 0) this.bank.remove(best.id, 1);
+      this.toolbelt.set(type, best.id);
+    }
+  }
+}
+
+export function formatDuration(seconds: number): string {
+  const total = Math.max(0, Math.floor(seconds));
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  if (h >= 1) return `${h}h ${m}m`;
+  if (m >= 1) return `${m}m ${s}s`;
+  return `${s}s`;
+}

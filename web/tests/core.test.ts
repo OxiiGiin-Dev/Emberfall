@@ -1,0 +1,749 @@
+// Ported from the Unity EditMode tests (Assets/Emberfall/Tests/Editor/CoreTests.cs).
+import { describe, expect, test } from "bun:test";
+import {
+  Ability, AbilityInfo, ArmourWeight, CombatStyle, EquipSlot, SkillCount, SkillId, ToolType, XpTable,
+} from "../src/core/basics";
+import { CharacterSheet } from "../src/core/character";
+import { QuestObjectiveKind, QuestStatus } from "../src/core/combat";
+import { GameContent, legacyItemIds, migrateItemId } from "../src/core/content";
+import { EmberfallGame } from "../src/core/game";
+import { ActiveSkills, PassiveStat, PassiveTreeDef } from "../src/core/passiveTree";
+
+const content = GameContent.create();
+
+function newGame(seed = 12345): EmberfallGame {
+  const game = new EmberfallGame(content, seed);
+  game.newGame();
+  game.confirmAbilities();
+  return game;
+}
+
+function indexOf(game: EmberfallGame, itemId: string): number {
+  for (let i = 0; i < game.backpack.size; i++) if (game.backpack.get(i).itemId === itemId) return i;
+  return -1;
+}
+
+function wield(game: EmberfallGame, itemId: string, count = 1): void {
+  game.backpack.add(itemId, count);
+  const ok = game.equip(indexOf(game, itemId));
+  if (!ok) throw new Error("could not equip " + itemId);
+}
+
+function collectLog(game: EmberfallGame): string[] {
+  const lines: string[] = [];
+  game.onCombatLog.on(l => lines.push(l));
+  return lines;
+}
+
+/** JSON round trip, like a real save to localStorage. */
+function roundTrip(game: EmberfallGame, seed = 1): EmberfallGame {
+  const save = JSON.parse(JSON.stringify(game.toSave()));
+  const loaded = new EmberfallGame(content, seed);
+  loaded.load(save);
+  return loaded;
+}
+
+describe("character and skills", () => {
+  test("XP curve matches the classic curve", () => {
+    expect(XpTable.xpForLevel(2)).toBe(83);
+    expect(XpTable.xpForLevel(10)).toBe(1154);
+    expect(XpTable.xpForLevel(99)).toBe(13034431);
+    expect(XpTable.levelForXp(82)).toBe(1);
+    expect(XpTable.levelForXp(83)).toBe(2);
+  });
+
+  test("point-buy spends 45 across ten abilities", () => {
+    const c = new CharacterSheet();
+    expect(c.creationPointsRemaining).toBe(45);
+    for (const a of [Ability.Strength, Ability.Dexterity, Ability.Constitution, Ability.Perception, Ability.Luck])
+      for (let i = 0; i < 7; i++) c.increase(a);
+    expect(c.baseScore(Ability.Strength)).toBe(15);
+    expect(c.creationPointsRemaining).toBe(0);
+    expect(c.canIncrease(Ability.Wisdom)).toBe(false);
+    expect(c.increase(Ability.Strength)).toBe(false);
+  });
+
+  test("level-ups grant pending points that confirm", () => {
+    const c = new CharacterSheet();
+    c.confirm();
+    c.addXp(XpTable.xpForLevel(3));
+    expect(c.level).toBe(3);
+    expect(c.availablePoints).toBe(2);
+    c.increase(Ability.Wisdom);
+    expect(c.displayScore(Ability.Wisdom)).toBe(9);
+    expect(c.baseScore(Ability.Wisdom)).toBe(8);
+    c.confirm();
+    expect(c.baseScore(Ability.Wisdom)).toBe(9);
+    expect(c.availablePoints).toBe(1);
+  });
+
+  test("modifiers follow D&D rules", () => {
+    expect(AbilityInfo.modifier(8)).toBe(-1);
+    expect(AbilityInfo.modifier(10)).toBe(0);
+    expect(AbilityInfo.modifier(11)).toBe(0);
+    expect(AbilityInfo.modifier(15)).toBe(2);
+  });
+
+  test("governing ability speeds up its skill", () => {
+    const game = new EmberfallGame(content, 3);
+    game.newGame();
+    const before = game.skillSpeed(SkillId.Mining);
+    for (let i = 0; i < 7; i++) game.increaseAbility(Ability.Strength);
+    game.confirmAbilities();
+    expect(game.skillSpeed(SkillId.Mining)).toBeGreaterThan(before);
+  });
+});
+
+describe("skilling", () => {
+  test("mining produces ore and XP", () => {
+    const game = newGame();
+    expect(game.startActivity("mine_copper")).toBe(true);
+    game.tick(60);
+    expect(game.backpack.count("copper_ore")).toBeGreaterThan(0);
+    expect(game.skills.getXp(SkillId.Mining)).toBeGreaterThan(0);
+    expect(game.character.xp).toBeGreaterThan(0);
+  });
+
+  test("mining without a pickaxe fails", () => {
+    const game = newGame();
+    game.toolbelt.set(ToolType.Pickaxe, null);
+    expect(game.startActivity("mine_copper")).toBe(false);
+  });
+
+  test("training requires a confirmed character", () => {
+    const game = new EmberfallGame(content, 1);
+    game.newGame();
+    expect(game.startActivity("mine_copper")).toBe(false);
+  });
+
+  test("a full backpack overflows to the bank when Bank Link is on", () => {
+    const game = newGame();
+    game.bankLink = true;
+    game.startActivity("chop_birch");
+    game.tick(3600);
+    expect(game.backpack.freeSlots).toBe(0);
+    expect(game.bank.count("birch_logs")).toBeGreaterThan(0);
+    expect(game.currentActivity).not.toBeNull();
+  });
+
+  test("a full backpack stops the activity when Bank Link is off", () => {
+    const game = newGame();
+    game.bankLink = false;
+    game.startActivity("chop_birch");
+    game.tick(3600);
+    expect(game.currentActivity).toBeNull();
+    expect(game.bank.count("birch_logs")).toBe(0);
+  });
+
+  test("smelting consumes ore from the bank", () => {
+    const game = newGame();
+    game.bank.add("copper_ore", 5);
+    game.bank.add("tin_ore", 5);
+    expect(game.startActivity("smelt_bronze")).toBe(true);
+    game.tick(600);
+    expect(game.backpack.count("bronze_ingot") + game.bank.count("bronze_ingot")).toBe(5);
+    expect(game.bank.count("copper_ore")).toBe(0);
+    expect(game.currentActivity).toBeNull();
+  });
+
+  test("offline progress returns a summary", () => {
+    const game = newGame();
+    game.startActivity("fish_minnow");
+    const summary = game.applyOfflineProgress(600);
+    expect(summary).not.toBeNull();
+    expect(summary!).toContain("Fishing");
+  });
+
+  test("every activity references real items", () => {
+    for (const a of content.activities.all) {
+      for (const i of a.inputs) expect(content.items.contains(i.itemId)).toBe(true);
+      for (const o of a.outputs) expect(content.items.contains(o.itemId)).toBe(true);
+    }
+  });
+
+  test("mining sometimes finds gems", () => {
+    const game = newGame();
+    game.startActivity("mine_copper");
+    game.tick(4 * 3600);
+    const gems = ["uncut_lapis", "uncut_jade", "uncut_garnet", "uncut_opal", "uncut_sunstone"].reduce((n, g) => n + game.countAnywhere(g), 0);
+    expect(gems).toBeGreaterThan(0);
+  });
+
+  test("crafting cuts gems and makes jewellery", () => {
+    const game = newGame();
+    game.bank.add("uncut_lapis", 2);
+    game.bank.add("gold_ingot", 1);
+    game.skills.addXp(SkillId.Crafting, XpTable.xpForLevel(10));
+    expect(game.startActivity("cut_lapis")).toBe(true);
+    game.tick(10);
+    expect(game.countAnywhere("lapis")).toBeGreaterThan(0);
+    expect(game.startActivity("craft_lapis_ring")).toBe(true);
+    game.tick(10);
+    expect(game.countAnywhere("lapis_ring")).toBe(1);
+  });
+
+  test("every non-combat skill has content near the max level", () => {
+    for (const skill of [SkillId.Mining, SkillId.Woodcutting, SkillId.Fishing, SkillId.Smithing, SkillId.Fletching, SkillId.Cooking, SkillId.Crafting]) {
+      const top = Math.max(...content.activities.forSkill(skill).map(a => a.level));
+      expect(top).toBeGreaterThanOrEqual(70);
+    }
+  });
+
+  test("flax spins into linen", () => {
+    const game = newGame();
+    expect(game.startActivity("gather_flax")).toBe(true);
+    game.tick(120);
+    expect(game.countAnywhere("flax")).toBeGreaterThan(1);
+    expect(game.startActivity("spin_linen")).toBe(true);
+    game.tick(30);
+    expect(game.countAnywhere("linen")).toBeGreaterThan(0);
+  });
+});
+
+describe("items and equipment", () => {
+  test("equipping swaps with the backpack", () => {
+    const game = newGame();
+    game.backpack.add("bronze_sword", 1);
+    expect(game.equip(indexOf(game, "bronze_sword"))).toBe(true);
+    expect(game.equipment.get(EquipSlot.MainHand)).toBe("bronze_sword");
+    expect(game.backpack.count("bronze_sword")).toBe(0);
+    expect(game.toHit(CombatStyle.Melee)).toBeGreaterThan(0);
+  });
+
+  test("equipping respects requirements", () => {
+    const game = newGame();
+    game.backpack.add("moonsilver_breastplate", 1);
+    expect(game.equip(indexOf(game, "moonsilver_breastplate"))).toBe(false);
+  });
+
+  test("deposit and withdraw round trip", () => {
+    const game = newGame();
+    game.backpack.add("birch_logs", 5);
+    expect(game.deposit(indexOf(game, "birch_logs"))).toBe(true);
+    expect(game.backpack.count("birch_logs")).toBe(0);
+    expect(game.bank.count("birch_logs")).toBe(5);
+    expect(game.withdraw(game.bank.indexOf("birch_logs"), 3)).toBe(3);
+    expect(game.bank.count("birch_logs")).toBe(2);
+  });
+
+  test("starter tools are on the toolbelt", () => {
+    const game = newGame();
+    expect(game.toolbelt.get(ToolType.Pickaxe)).toBe("bronze_pickaxe");
+    expect(game.toolbelt.get(ToolType.Hatchet)).toBe("bronze_hatchet");
+    expect(game.toolbelt.get(ToolType.FishingGear)).toBe("small_net");
+    expect(game.backpack.freeSlots).toBe(28);
+  });
+
+  test("the toolbelt only accepts better tools", () => {
+    const game = newGame();
+    game.backpack.add("bronze_pickaxe", 1);
+    expect(game.addToToolbelt(indexOf(game, "bronze_pickaxe"))).toBe(false);
+    game.backpack.add("iron_pickaxe", 1);
+    game.skills.addXp(SkillId.Mining, XpTable.xpForLevel(10));
+    expect(game.addToToolbelt(indexOf(game, "iron_pickaxe"))).toBe(true);
+    expect(game.toolbelt.get(ToolType.Pickaxe)).toBe("iron_pickaxe");
+    expect(game.backpack.count("bronze_pickaxe")).toBe(2);
+  });
+
+  test("a two-handed bow removes the shield", () => {
+    const game = newGame();
+    wield(game, "bronze_shield");
+    expect(game.equipment.get(EquipSlot.OffHand)).toBe("bronze_shield");
+    wield(game, "birch_shortbow");
+    expect(game.equipment.get(EquipSlot.MainHand)).toBe("birch_shortbow");
+    expect(game.equipment.isEmpty(EquipSlot.OffHand)).toBe(true);
+    expect(game.backpack.count("bronze_shield")).toBe(1);
+  });
+
+  test("arrows equip as a whole stack", () => {
+    const game = newGame();
+    game.backpack.add("bronze_arrows", 50);
+    expect(game.equip(indexOf(game, "bronze_arrows"))).toBe(true);
+    expect(game.equipment.getStack(EquipSlot.Ammo).count).toBe(50);
+    game.backpack.add("bronze_arrows", 25);
+    expect(game.equip(indexOf(game, "bronze_arrows"))).toBe(true);
+    expect(game.equipment.getStack(EquipSlot.Ammo).count).toBe(75);
+  });
+
+  test("sort groups and packs the backpack", () => {
+    const game = newGame();
+    game.backpack.set(10, { itemId: "copper_ore", count: 1 });
+    game.backpack.set(3, { itemId: "bronze_sword", count: 1 });
+    game.backpack.set(20, { itemId: "cooked_minnow", count: 1 });
+    game.sortBackpack();
+    expect(game.backpack.get(0).itemId).toBe("bronze_sword");
+    expect(game.backpack.get(1).itemId).toBe("cooked_minnow");
+    expect(game.backpack.get(2).itemId).toBe("copper_ore");
+    expect(game.backpack.freeSlots).toBe(25);
+  });
+
+  test("heavy armour removes DEX from AC and hinders spells", () => {
+    const game = new EmberfallGame(content, 4);
+    game.newGame();
+    for (let i = 0; i < 7; i++) game.increaseAbility(Ability.Dexterity);
+    game.confirmAbilities();
+    const ac = game.armorClass;
+    const spell = game.toHit(CombatStyle.Magic);
+    wield(game, "bronze_breastplate");
+    expect(game.heaviestArmour).toBe(ArmourWeight.Heavy);
+    expect(game.armorClass).toBe(ac - 2);
+    expect(game.toHit(CombatStyle.Magic)).toBe(spell - 1);
+  });
+
+  test("robes and leathers equip and count as their armour types", () => {
+    const game = newGame();
+    const magic = game.damageBonus(CombatStyle.Magic);
+    const archery = game.damageBonus(CombatStyle.Ranged);
+    wield(game, "linen_robe_top");
+    wield(game, "rough_leather_vambraces");
+    wield(game, "rough_leather_coif");
+    wield(game, "linen_gloves");
+    expect(game.damageBonus(CombatStyle.Magic)).toBeGreaterThanOrEqual(magic);
+    expect(game.damageBonus(CombatStyle.Ranged)).toBeGreaterThanOrEqual(archery);
+    expect(game.heaviestArmour).toBe(ArmourWeight.Medium);
+  });
+
+  test("robes and leathers also need Defense", () => {
+    const game = newGame();
+    const hood = content.items.get("jade_hood")!;
+    expect(hood.requiredSkill).toBe(SkillId.Magic);
+    expect(hood.requiredDefenseLevel).toBe(20);
+    game.skills.addXp(SkillId.Magic, XpTable.xpForLevel(20));
+    expect(game.requirementProblem(hood)).toContain("Defense");
+    game.skills.addXp(SkillId.Defense, XpTable.xpForLevel(20));
+    expect(game.requirementProblem(hood)).toBeNull();
+  });
+});
+
+describe("saves and migrations", () => {
+  test("save and load round trip", () => {
+    const game = newGame();
+    game.startActivity("mine_copper");
+    game.tick(120);
+    const loaded = roundTrip(game);
+    expect(loaded.skills.getXp(SkillId.Mining)).toBe(game.skills.getXp(SkillId.Mining));
+    expect(loaded.backpack.count("copper_ore")).toBe(game.backpack.count("copper_ore"));
+    expect(loaded.currentActivity?.id).toBe("mine_copper");
+    expect(loaded.character.creationComplete).toBe(true);
+  });
+
+  test("save and load keeps the economy", () => {
+    const game = newGame();
+    game.gold = 2000;
+    game.buyContainer(SkillId.Fishing);
+    game.hireWorker(SkillId.Woodcutting);
+    game.tree.addPoints(1);
+    game.allocatePassive("merchant_1");
+    const loaded = roundTrip(game);
+    expect(loaded.gold).toBeCloseTo(game.gold, 3);
+    expect(loaded.getContainer(SkillId.Fishing)!.tier).toBe(1);
+    expect(loaded.getWorker(SkillId.Woodcutting)!.hired).toBe(true);
+    expect(loaded.tree.isAllocated("merchant_1")).toBe(true);
+    expect(loaded.tree.points).toBe(0);
+  });
+
+  test("an old save reopens point-buy for the new abilities", () => {
+    const game = new EmberfallGame(content, 1);
+    game.load({ version: 2, creationComplete: true, characterName: "Old", baseScores: [8, 15, 12, 14, 14, 8], backpack: [{ itemId: "bronze_pickaxe", count: 1 }] });
+    expect(game.character.creationComplete).toBe(false);
+    expect(game.character.baseScore(Ability.Dexterity)).toBe(15);
+    expect(game.character.baseScore(Ability.Luck)).toBe(8);
+    expect(game.character.creationPointsRemaining).toBe(45 - 27);
+    expect(game.loadNotice).not.toBeNull();
+    expect(game.toolbelt.get(ToolType.Pickaxe)).toBe("bronze_pickaxe");
+  });
+
+  test("old item ids migrate to Emberfall names", () => {
+    expect(migrateItemId("mithril_bar")).toBe("moonsilver_ingot");
+    expect(migrateItemId("rune_platebody")).toBe("emberheart_breastplate");
+    expect(migrateItemId("steel_full_helm")).toBe("cindersteel_helm");
+    expect(migrateItemId("bronze_bar")).toBe("bronze_ingot");
+    expect(migrateItemId("logs")).toBe("birch_logs");
+    expect(migrateItemId("ruby_amulet")).toBe("garnet_amulet");
+    expect(migrateItemId("iron_pickaxe")).toBe("iron_pickaxe");
+    for (const id of Object.values(legacyItemIds())) expect(content.items.contains(id)).toBe(true);
+
+    const game = new EmberfallGame(content, 1);
+    game.load({
+      version: 3, creationComplete: true, baseScores: new Array(10).fill(10),
+      backpack: [{ itemId: "bronze_bar", count: 1 }],
+      bank: [{ itemId: "cooked_shrimp", count: 4 }, { itemId: "mithril_ore", count: 2 }],
+      toolbelt: [null, "bronze_pickaxe", "bronze_hatchet", "small_net"],
+    });
+    expect(game.backpack.count("bronze_ingot")).toBe(1);
+    expect(game.bank.count("cooked_minnow")).toBe(4);
+    expect(game.bank.count("moonsilver_ore")).toBe(2);
+  });
+
+  test("an old save refunds talent points into the tree", () => {
+    const save = newGame().toSave();
+    save.version = 4;
+    save.skillPoints = 2;
+    save.talentRanks = [2, 0, 1, 0, 0, 0, 0, 0];
+    const loaded = new EmberfallGame(content, 3);
+    loaded.load(save);
+    expect(loaded.tree.points).toBe(2 + 3 + 1);
+    expect(loaded.loadNotice).not.toBeNull();
+  });
+
+  test("an old save splits Melee into Attack and Strength", () => {
+    const save = newGame().toSave();
+    save.version = 5;
+    save.skillXp = new Array(11).fill(0);
+    save.skillXp[7] = XpTable.xpForLevel(20);
+    save.skillXp[10] = XpTable.xpForLevel(15);
+    save.skillPoints = 0;
+    const loaded = new EmberfallGame(content, 7);
+    loaded.load(save);
+    expect(loaded.skills.level(SkillId.Attack)).toBe(20);
+    expect(loaded.skills.level(SkillId.Strength)).toBe(20);
+    expect(loaded.skills.level(SkillId.Vitality)).toBe(15);
+    expect(loaded.tree.points).toBe(19 + 14);
+  });
+
+  test("a Unity save file (savedUtcTicks) loads", () => {
+    const save = newGame().toSave();
+    delete save.savedAtMs;
+    save.savedUtcTicks = 621355968000000000 + 1700000000000 * 10000;
+    const game = new EmberfallGame(content, 1);
+    game.load(JSON.parse(JSON.stringify(save)));
+    expect(game.character.creationComplete).toBe(true);
+  });
+});
+
+describe("economy, containers and workers", () => {
+  test("selling adds gold", () => {
+    const game = newGame();
+    game.bank.add("copper_ore", 10);
+    const earned = game.sell(game.bank.indexOf("copper_ore"), 10);
+    expect(earned).toBeGreaterThan(0);
+    expect(Math.floor(game.gold)).toBe(earned);
+    expect(game.bank.count("copper_ore")).toBe(0);
+  });
+
+  test("the ore cart holds ore before the backpack", () => {
+    const game = newGame();
+    game.gold = 1000;
+    expect(game.buyContainer(SkillId.Mining)).toBe(true);
+    game.startActivity("mine_copper");
+    game.tick(60);
+    expect(game.getContainer(SkillId.Mining)!.count("copper_ore")).toBeGreaterThan(0);
+    expect(game.backpack.count("copper_ore")).toBe(0);
+  });
+
+  test("containers craft from materials", () => {
+    const game = newGame();
+    game.skills.addXp(SkillId.Smithing, XpTable.xpForLevel(5));
+    game.skills.addXp(SkillId.Woodcutting, XpTable.xpForLevel(5));
+    game.bank.add("birch_logs", 10);
+    game.bank.add("bronze_ingot", 3);
+    expect(game.craftContainer(SkillId.Woodcutting)).toBe(true);
+    expect(game.getContainer(SkillId.Woodcutting)!.tier).toBe(1);
+    expect(game.bank.count("birch_logs")).toBe(0);
+  });
+
+  test("workers gather into the bank and charge wages", () => {
+    const game = newGame();
+    game.gold = 1000;
+    expect(game.hireWorker(SkillId.Mining)).toBe(true);
+    game.tick(600);
+    expect(game.bank.count("copper_ore") + game.bank.count("tin_ore")).toBeGreaterThan(0);
+    expect(game.gold).toBeLessThan(1000);
+  });
+
+  test("workers stop when gold runs out", () => {
+    const game = newGame();
+    game.gold = 200;
+    expect(game.hireWorker(SkillId.Mining)).toBe(true);
+    game.tick(3 * 3600);
+    expect(game.gold).toBeCloseTo(0, 3);
+    expect(game.getWorker(SkillId.Mining)!.paused).toBe(true);
+  });
+
+  test("workers upgrade with a better tool", () => {
+    const game = newGame();
+    game.gold = 1000;
+    game.hireWorker(SkillId.Mining);
+    game.bank.add("iron_pickaxe", 1);
+    expect(game.upgradeWorker(SkillId.Mining)).toBe(true);
+    expect(game.getWorker(SkillId.Mining)!.toolTier).toBe(2);
+    expect(game.bank.count("iron_pickaxe")).toBe(0);
+  });
+
+  test("prestige resets the run but keeps the character", () => {
+    const game = newGame();
+    game.skills.addXp(SkillId.Mining, XpTable.xpForLevel(99));
+    expect(game.canPrestige).toBe(true);
+    game.gold = 500;
+    game.tree.addPoints(5);
+    game.allocatePassive("artisan_1");
+    expect(game.prestige()).toBe(true);
+    expect(game.prestigeLevel).toBe(1);
+    expect(game.skills.totalLevel).toBe(SkillCount);
+    expect(game.tree.isAllocated("artisan_1")).toBe(false);
+    expect(game.tree.points).toBe(EmberfallGame.PrestigePointsPerLevel);
+    expect(game.gold).toBe(0);
+    expect(game.character.creationComplete).toBe(true);
+  });
+});
+
+describe("passive tree and active skills", () => {
+  test("level-ups grant skill points for the tree", () => {
+    const game = newGame();
+    game.startActivity("mine_copper");
+    game.tick(600);
+    const levels = game.skills.totalLevel - SkillCount;
+    expect(levels).toBeGreaterThan(0);
+    expect(game.tree.points).toBe(levels);
+    game.tree.addPoints(10);
+    const before = game.tree.points;
+    const str = game.effectiveScore(Ability.Strength);
+    expect(game.allocatePassive("warrior_1")).toBe(true);
+    expect(game.tree.points).toBe(before - 1);
+    expect(game.effectiveScore(Ability.Strength)).toBe(str + 1);
+  });
+
+  test("every node connects to the start", () => {
+    const tree = content.tree;
+    const seen = new Set([PassiveTreeDef.StartId]);
+    const queue = [PassiveTreeDef.StartId];
+    while (queue.length) for (const l of tree.get(queue.shift()!)!.links) if (!seen.has(l)) { seen.add(l); queue.push(l); }
+    expect(seen.size).toBe(tree.all.length);
+    for (const id of ActiveSkills.ids) expect(tree.findSkillNode(id)).not.toBeNull();
+    expect(tree.all.length).toBeGreaterThan(90);
+  });
+
+  test("clicking a far node allocates the cheapest path", () => {
+    const game = newGame();
+    game.tree.addPoints(100);
+    expect(game.tree.isReachable("warrior_4")).toBe(false);
+    expect(game.allocatePassive("warrior_4")).toBe(true);
+    for (let i = 1; i <= 4; i++) expect(game.tree.isAllocated("warrior_" + i)).toBe(true);
+    expect(game.tree.points).toBe(100 - 3 - 3);
+  });
+
+  test("only leaves can be refunded, for gold", () => {
+    const game = newGame();
+    game.tree.addPoints(10);
+    game.allocatePassive("warrior_2");
+    game.gold = 10000;
+    expect(game.refundPassive("warrior_1")).toBe(false);
+    expect(game.refundPassive("warrior_2")).toBe(true);
+    expect(game.gold).toBeLessThan(10000);
+    expect(game.refundPassive("warrior_1")).toBe(true);
+    expect(game.tree.points).toBe(10);
+  });
+
+  test("Glass Cannon trades HP for damage", () => {
+    const game = newGame();
+    const hp = game.maxHitpoints;
+    game.tree.addPoints(200);
+    expect(game.allocatePassive("rogue_10")).toBe(true);
+    expect(game.tree.has(PassiveStat.KsGlassCannon)).toBe(true);
+    expect(game.maxHitpoints).toBeLessThan(hp);
+    expect(game.damageMultiplier).toBeGreaterThan(1.3);
+  });
+
+  test("Power Strike fires automatically once unlocked", () => {
+    const game = newGame();
+    wield(game, "bronze_sword");
+    game.tree.addPoints(50);
+    expect(game.allocatePassive("warrior_skill")).toBe(true);
+    expect(game.hasActiveSkill(ActiveSkills.PowerStrike)).toBe(true);
+    const lines = collectLog(game);
+    expect(game.startCombat("field_rat")).toBe(true);
+    game.tick(30);
+    expect(lines.some(l => l.includes("Power Strike"))).toBe(true);
+  });
+
+  test("Second Wind heals when low", () => {
+    const game = newGame();
+    game.tree.addPoints(50);
+    expect(game.allocatePassive("guardian_skill")).toBe(true);
+    const lines = collectLog(game);
+    game.bank.clear();
+    expect(game.startCombat("bandit_cutthroat")).toBe(true);
+    game.tick(300);
+    expect(lines.some(l => l.includes("Second Wind"))).toBe(true);
+  });
+});
+
+describe("combat", () => {
+  test("melee kills rats for XP and gold", () => {
+    const game = newGame();
+    wield(game, "bronze_sword");
+    expect(game.style).toBe(CombatStyle.Melee);
+    expect(game.startCombat("field_rat")).toBe(true);
+    game.tick(600);
+    expect(game.killCount("field_rat")).toBeGreaterThan(0);
+    expect(game.skills.getXp(SkillId.Attack)).toBeGreaterThan(0);
+    expect(game.skills.getXp(SkillId.Vitality)).toBeGreaterThan(0);
+    expect(game.skills.getXp(SkillId.Defense)).toBe(0);
+    expect(game.gold).toBeGreaterThan(0);
+    expect(game.inCombat).toBe(true);
+  });
+
+  test("archery uses up arrows", () => {
+    const game = newGame();
+    wield(game, "birch_shortbow");
+    expect(game.startCombat("field_rat")).toBe(false);
+    wield(game, "bronze_arrows", 200);
+    expect(game.style).toBe(CombatStyle.Ranged);
+    expect(game.startCombat("field_rat")).toBe(true);
+    game.tick(120);
+    expect(game.equipment.getStack(EquipSlot.Ammo).count).toBeLessThan(200);
+    expect(game.skills.getXp(SkillId.Archery)).toBeGreaterThan(0);
+  });
+
+  test("magic falls back to the free cantrip", () => {
+    const game = newGame();
+    wield(game, "birch_staff");
+    expect(game.style).toBe(CombatStyle.Magic);
+    expect(game.selectSpell("starfall")).toBe(false);
+    expect(game.activeSpell!.id).toBe("ember_bolt");
+    expect(game.startCombat("field_rat")).toBe(true);
+    game.tick(300);
+    expect(game.skills.getXp(SkillId.Magic)).toBeGreaterThan(0);
+    expect(game.killCount("field_rat")).toBeGreaterThan(0);
+  });
+
+  test("losing retreats without losing items", () => {
+    const game = newGame();
+    game.bank.clear();
+    expect(game.startCombat("ashen_revenant")).toBe(true);
+    game.tick(600);
+    expect(game.inCombat).toBe(false);
+    expect(game.playerHp).toBe(game.maxHitpoints);
+  });
+
+  test("auto-eat uses food from the backpack", () => {
+    const game = newGame();
+    game.backpack.add("cooked_minnow", 10);
+    game.setAutoEat(0.7);
+    expect(game.startCombat("ash_wolf")).toBe(true);
+    game.tick(300);
+    expect(game.backpack.count("cooked_minnow")).toBeLessThan(10);
+  });
+
+  test("crit range widens with Perception", () => {
+    const game = new EmberfallGame(content, 5);
+    game.newGame();
+    expect(game.critRange).toBe(1);
+    for (let i = 0; i < 7; i++) game.increaseAbility(Ability.Perception);
+    game.confirmAbilities();
+    expect(game.critRange).toBe(3);
+  });
+
+  test("every monster drop references real items", () => {
+    expect(content.monsters.all.length).toBeGreaterThan(0);
+    for (const m of content.monsters.all) for (const d of m.drops) expect(content.items.contains(d.itemId)).toBe(true);
+  });
+
+  test("save and load resumes combat", () => {
+    const game = newGame();
+    wield(game, "bronze_sword");
+    expect(game.startCombat("field_rat")).toBe(true);
+    game.setAutoEat(0.3);
+    game.tick(30);
+    const loaded = roundTrip(game, 2);
+    expect(loaded.inCombat).toBe(true);
+    expect(loaded.combatTarget!.id).toBe("field_rat");
+    expect(loaded.autoEatThreshold).toBeCloseTo(0.3, 9);
+    expect(loaded.killCount("field_rat")).toBe(game.killCount("field_rat"));
+  });
+
+  test("breath weapons force a saving throw", () => {
+    const game = newGame();
+    const lines = collectLog(game);
+    game.backpack.add("cooked_ember_eel", 20);
+    game.setAutoEat(0.6);
+    expect(game.startCombat("ember_sprite")).toBe(true);
+    game.tick(60);
+    expect(lines.some(l => l.includes("Flare") && l.includes("DEX save"))).toBe(true);
+  });
+
+  test("Controlled stance splits XP evenly and Vitality gets a quarter", () => {
+    const game = newGame();
+    wield(game, "bronze_sword");
+    game.setStance(CombatStyle.Melee, 3);
+    expect(game.startCombat("field_rat")).toBe(true);
+    game.tick(300);
+    const att = game.skills.getXp(SkillId.Attack), str = game.skills.getXp(SkillId.Strength);
+    const def = game.skills.getXp(SkillId.Defense), vit = game.skills.getXp(SkillId.Vitality);
+    expect(att).toBeGreaterThan(0);
+    expect(str).toBeCloseTo(att, 6);
+    expect(def).toBeCloseTo(att, 6);
+    expect(vit / (att + str + def + vit)).toBeCloseTo(0.25, 6);
+  });
+
+  test("Warded stance trains Magic and Defense", () => {
+    const game = newGame();
+    wield(game, "birch_staff");
+    game.setStance(CombatStyle.Magic, 2);
+    expect(game.startCombat("field_rat")).toBe(true);
+    game.tick(300);
+    expect(game.skills.getXp(SkillId.Magic)).toBeGreaterThan(0);
+    expect(game.skills.getXp(SkillId.Defense)).toBeCloseTo(game.skills.getXp(SkillId.Magic), 6);
+    expect(game.skills.getXp(SkillId.Attack)).toBe(0);
+    expect(roundTrip(game, 6).stance(CombatStyle.Magic)).toBe(2);
+  });
+});
+
+describe("quests and bosses", () => {
+  test("bosses are locked until their quest is done", () => {
+    const game = newGame();
+    expect(game.startCombat("grimtooth")).toBe(false);
+    expect(game.startCombat("cinder_wyrm")).toBe(false);
+    expect(game.questState("goblin_trouble")).toBe(QuestStatus.Locked);
+  });
+
+  test("kill quests count kills after accepting, and pay out", () => {
+    const game = newGame();
+    wield(game, "bronze_sword");
+    expect(game.questState("rats_in_the_grain")).toBe(QuestStatus.Available);
+    expect(game.acceptQuest("rats_in_the_grain")).toBe(true);
+    expect(game.canHandIn("rats_in_the_grain")).toBe(false);
+    expect(game.startCombat("field_rat")).toBe(true);
+    game.tick(900);
+    expect(game.killCount("field_rat")).toBeGreaterThanOrEqual(10);
+    const gold = game.gold;
+    expect(game.handInQuest("rats_in_the_grain")).toBe(true);
+    expect(game.questState("rats_in_the_grain")).toBe(QuestStatus.Complete);
+    expect(game.gold).toBeCloseTo(gold + 60, 3);
+    expect(game.questState("goblin_trouble")).toBe(QuestStatus.Available);
+  });
+
+  test("delivery quests take the items and survive saving", () => {
+    const game = newGame();
+    game.bank.add("linen", 10);
+    expect(game.acceptQuest("threads_and_thimbles")).toBe(true);
+    expect(game.handInQuest("threads_and_thimbles")).toBe(true);
+    expect(game.countAnywhere("linen")).toBe(4);
+    expect(game.countAnywhere("linen_gloves")).toBe(1);
+    const loaded = roundTrip(game, 9);
+    expect(loaded.questState("threads_and_thimbles")).toBe(QuestStatus.Complete);
+    expect(loaded.questPoints).toBe(1);
+  });
+
+  test("Grimtooth unlocks after Goblin Trouble", () => {
+    const game = newGame();
+    const save = game.toSave();
+    save.quests!.push({ id: "rats_in_the_grain", status: 3, baselines: [] }, { id: "goblin_trouble", status: 3, baselines: [] });
+    game.load(save);
+    expect(game.isUnlocked(content.monsters.get("grimtooth"))).toBe(true);
+    expect(game.questSkillPoints).toBe(1);
+    expect(game.startCombat("grimtooth")).toBe(true);
+  });
+
+  test("every quest references real things", () => {
+    for (const q of content.quests.all) {
+      for (const r of q.requires) expect(content.quests.get(r)).not.toBeNull();
+      for (const o of q.objectives) {
+        if (o.kind === QuestObjectiveKind.Kill) expect(content.monsters.get(o.target)).not.toBeNull();
+        if (o.kind === QuestObjectiveKind.Deliver) expect(content.items.contains(o.target)).toBe(true);
+      }
+      for (const item of q.rewardItems) expect(content.items.contains(item.itemId)).toBe(true);
+    }
+    for (const m of content.monsters.all) if (m.isBoss) expect(content.quests.get(m.unlockedByQuest)).not.toBeNull();
+  });
+});

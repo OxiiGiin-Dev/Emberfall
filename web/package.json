@@ -1,0 +1,14 @@
+{
+  "name": "emberfall-web",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Emberfall: an idle RPG with a D&D character sheet and RuneScape-style skilling, in the browser.",
+  "type": "module",
+  "scripts": {
+    "build": "bun run scripts/build.ts",
+    "dev": "bun run scripts/build.ts --watch",
+    "test": "bun test",
+    "typecheck": "tsc --noEmit -p ."
+  },
+  "devDependencies": {}
+}
