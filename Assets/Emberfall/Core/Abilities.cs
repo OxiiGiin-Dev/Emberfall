@@ -78,7 +78,7 @@ namespace Emberfall.Core
                 case Ability.Constitution: return "+4% Woodcutting speed";
                 case Ability.Intelligence: return "+4% Smithing speed";
                 case Ability.Wisdom: return "+3% XP on all skills, +4% Cooking speed";
-                case Ability.Charisma: return "+2% sell prices, -3% wages, +3% worker speed";
+                case Ability.Charisma: return "+4% Crafting speed, +2% sell prices, -3% wages, +3% worker speed";
                 case Ability.Perception: return "+4% Fishing speed, +15% rare-find chance";
                 case Ability.Luck: return "+2% double yield, +2% save materials";
                 case Ability.Agility: return "+1.5% speed on every skill";

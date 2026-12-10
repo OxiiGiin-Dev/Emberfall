@@ -9,7 +9,8 @@ namespace Emberfall.Core
         Fishing = 2,
         Smithing = 3,
         Fletching = 4,
-        Cooking = 5
+        Cooking = 5,
+        Crafting = 6
     }
 
     public enum SkillCategory
@@ -20,12 +21,12 @@ namespace Emberfall.Core
 
     public static class SkillInfo
     {
-        public const int Count = 6;
+        public const int Count = 7;
 
         public static readonly SkillId[] All =
         {
             SkillId.Mining, SkillId.Woodcutting, SkillId.Fishing,
-            SkillId.Smithing, SkillId.Fletching, SkillId.Cooking
+            SkillId.Smithing, SkillId.Fletching, SkillId.Cooking, SkillId.Crafting
         };
 
         public static string Name(SkillId s) => s.ToString();
@@ -54,6 +55,7 @@ namespace Emberfall.Core
                 case SkillId.Smithing: return Ability.Intelligence;
                 case SkillId.Fletching: return Ability.Dexterity;
                 case SkillId.Cooking: return Ability.Wisdom;
+                case SkillId.Crafting: return Ability.Charisma;
                 default: return Ability.Agility;
             }
         }
@@ -62,12 +64,13 @@ namespace Emberfall.Core
         {
             switch (s)
             {
-                case SkillId.Mining: return "Mine ore and coal for smithing. Better pickaxes open richer rocks.";
+                case SkillId.Mining: return "Mine ore and coal for smithing. Better pickaxes open richer rocks, and you'll sometimes find uncut gems.";
                 case SkillId.Woodcutting: return "Chop logs for fletching. Better hatchets fell tougher trees.";
                 case SkillId.Fishing: return "Catch fish to cook. Better gear reaches deeper water.";
                 case SkillId.Smithing: return "Smelt bars and forge tools, weapons and armour.";
                 case SkillId.Fletching: return "Carve logs into bows, arrows and fishing rods.";
                 case SkillId.Cooking: return "Cook raw fish into food.";
+                case SkillId.Crafting: return "Cut gems found while mining and set them in gold to make enchanted rings and amulets.";
                 default: return "";
             }
         }

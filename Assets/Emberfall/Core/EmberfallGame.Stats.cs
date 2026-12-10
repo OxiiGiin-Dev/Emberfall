@@ -12,6 +12,7 @@ namespace Emberfall.Core
         public const double BaseOfflineHours = 8;
         public const double OfflineHoursPerEndurance = 0.5;
         public const double BaseRareFindChance = 1.0 / 400.0;
+        public const double BaseGemChance = 1.0 / 60.0;
 
         // ------------------------------------------------------------------ abilities
 
@@ -83,6 +84,9 @@ namespace Emberfall.Core
 
         /// <summary>Chance per gathering action to find that skill's rare trinket.</summary>
         public double RareFindChance => BaseRareFindChance * Math.Max(0.25, 1 + 0.15 * Mod(Ability.Perception));
+
+        /// <summary>Chance per Mining action to find an uncut gem (Perception raises it).</summary>
+        public double GemChance => BaseGemChance * Math.Max(0.25, 1 + 0.15 * Mod(Ability.Perception));
 
         public double OfflineCapSeconds => Math.Max(4, BaseOfflineHours + OfflineHoursPerEndurance * Mod(Ability.Endurance)) * 3600;
 

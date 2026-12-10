@@ -85,6 +85,7 @@ namespace Emberfall.UI
         readonly ProgressBar _skillXpBar;
         readonly ScrollView _activityList;
         readonly Label _skillSpeedLabel;
+        bool _showAllActivities;
         readonly Button _claimCapeButton;
         readonly List<ActivityRow> _activityRows = new List<ActivityRow>();
 
@@ -168,6 +169,13 @@ namespace Emberfall.UI
             _activityList = root.Q<ScrollView>("activityList");
             _skillSpeedLabel = root.Q<Label>("skillSpeedLabel");
             _claimCapeButton = root.Q<Button>("claimCapeButton");
+            var showAll = root.Q<Toggle>("showAllToggle");
+            showAll.tooltip = "Show every recipe, not just what you've unlocked and the next few.";
+            showAll.RegisterValueChangedCallback(evt =>
+            {
+                _showAllActivities = evt.newValue;
+                _seenRevision = -1;
+            });
             _claimCapeButton.clicked += () => _game.ClaimSkillcape(_selectedSkill);
             BuildSkillList(root.Q<ScrollView>("skillList"));
 
@@ -482,23 +490,33 @@ namespace Emberfall.UI
             _skillTitle.text = SkillInfo.Name(s) + "  -  Level " + _game.Skills.Level(s);
             _skillDescription.text = SkillInfo.Description(s);
             var governing = SkillInfo.GoverningAbility(s);
-            _skillSpeedLabel.text = "Governed by " + AbilityInfo.ShortName(governing) + " (" + AbilityInfo.FormatModifier(_game.Mod(governing))
-                                    + ").  Your " + SkillInfo.Name(s) + " speed: " + Percent(_game.SkillSpeed(s) - 1) + ".";
+            _skillSpeedLabel.text = SkillSummary(s, governing);
             bool capeReady = _game.CanClaimSkillcape(s);
             _claimCapeButton.EnableInClassList("hidden", !capeReady);
             _skillXpBar.value = _game.Skills.Progress(s);
             _skillXpBar.title = XpText(_game.Skills.Xp(s));
 
+            int lockedShown = 0;
             foreach (var row in _activityRows)
             {
                 var def = row.Def;
                 bool levelMet = _game.LevelMet(def);
+                // Keep long recipe lists readable: unlocked recipes plus the next three, unless "Show all" is on.
+                bool visible = levelMet || _showAllActivities || lockedShown++ < 3;
+                row.Root.EnableInClassList("hidden", !visible);
+                if (!visible) continue;
                 bool active = _game.CurrentActivity == def;
 
                 var req = new StringBuilder();
                 req.Append("Level ").Append(def.Level);
                 if (def.Tool != ToolType.None) req.Append("  -  needs ").Append(ToolLabel(def.Tool, def.ToolTier)).Append(" or better");
+                double perHour = 3600.0 / _game.CycleSeconds(def);
                 req.Append("  -  ").Append(def.Xp.ToString("0.#")).Append(" xp, ").Append(_game.CycleSeconds(def).ToString("0.0")).Append("s");
+                if (levelMet && def.Outputs.Length > 0)
+                {
+                    req.Append("  -  ~").Append(Math.Round(perHour * def.Outputs[0].Count).ToString("N0")).Append("/hr, ")
+                       .Append(Math.Round(perHour * def.Xp * _game.XpMultiplier).ToString("N0")).Append(" xp/hr");
+                }
                 row.Req.text = req.ToString();
                 row.Recipe.text = RecipeText(def);
 
@@ -512,6 +530,32 @@ namespace Emberfall.UI
                 row.Button.SetEnabled(levelMet);
                 row.Button.EnableInClassList("btn-primary", !active && levelMet);
             }
+        }
+
+        string SkillSummary(SkillId s, Ability governing)
+        {
+            var sb = new StringBuilder();
+            sb.Append("Governed by ").Append(AbilityInfo.ShortName(governing)).Append(" (")
+              .Append(AbilityInfo.FormatModifier(_game.Mod(governing))).Append("). Speed ")
+              .Append(Percent(_game.SkillSpeed(s) - 1)).Append('.');
+
+            int level = _game.Skills.Level(s);
+            foreach (var a in _game.Content.Activities.ForSkill(s))
+            {
+                if (a.Level <= level) continue;
+                sb.Append("  Next unlock: level ").Append(a.Level).Append(", ").Append(a.Name).Append('.');
+                break;
+            }
+
+            var current = _game.CurrentActivity;
+            if (current != null && current.Skill == s && level < XpTable.MaxLevel)
+            {
+                double xpPerSecond = current.Xp * _game.XpMultiplier / _game.CycleSeconds(current);
+                double remaining = XpTable.XpForLevel(level + 1) - _game.Skills.Xp(s);
+                if (xpPerSecond > 0)
+                    sb.Append("  Level ").Append(level + 1).Append(" in ~").Append(EmberfallGame.FormatDuration(remaining / xpPerSecond)).Append('.');
+            }
+            return sb.ToString();
         }
 
         string ToolLabel(ToolType tool, int tier)
@@ -605,7 +649,7 @@ namespace Emberfall.UI
             }
             view.Icon.text = def.Icon;
             view.Qty.text = stack.count > 1 || def.Stackable ? FormatCount(stack.count) : "";
-            view.TierClass = "tier-" + Math.Min(def.Tier, 5);
+            view.TierClass = "tier-" + Math.Min(def.Tier, 7);
             view.Root.AddToClassList(view.TierClass);
         }
 
@@ -774,7 +818,7 @@ namespace Emberfall.UI
             var def = _game.Content.Items.Get(stack.itemId);
             var ghost = new VisualElement();
             ghost.AddToClassList("drag-ghost");
-            ghost.AddToClassList("tier-" + Math.Min(def != null ? def.Tier : 0, 5));
+            ghost.AddToClassList("tier-" + Math.Min(def != null ? def.Tier : 0, 7));
             ghost.pickingMode = PickingMode.Ignore;
             ghost.usageHints = UsageHints.DynamicTransform;
             var icon = new Label(def != null ? def.Icon : "?");

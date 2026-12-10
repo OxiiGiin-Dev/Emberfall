@@ -364,6 +364,7 @@ namespace Emberfall.Core
             foreach (var output in a.Outputs) Store(output.ItemId, output.Count * batches, container);
 
             if (a.IsGathering) RollRareFind(a.Skill);
+            if (a.Skill == SkillId.Mining) RollGem();
 
             double xp = a.Xp * XpMultiplier;
             int skillLevels = Skills.AddXp(a.Skill, xp);
@@ -391,6 +392,24 @@ namespace Emberfall.Core
             Store(rareId, 1, null);
             var def = Def(rareId);
             Say("Rare find! You discover a " + (def != null ? def.Name.ToLowerInvariant() : rareId) + ".");
+        }
+
+        void RollGem()
+        {
+            if (_rng.NextDouble() >= GemChance) return;
+            var table = Content.GemTable();
+            int total = 0;
+            foreach (var kv in table) total += kv.Value;
+            int roll = _rng.Next(total);
+            foreach (var kv in table)
+            {
+                roll -= kv.Value;
+                if (roll >= 0) continue;
+                Store(kv.Key, 1, null);
+                var def = Def(kv.Key);
+                Say("You find an " + (def != null ? def.Name.ToLowerInvariant() : kv.Key) + ".");
+                return;
+            }
         }
 
         /// <summary>Puts output in the container first (if any), then the backpack, then the bank when Bank Link is on.</summary>

@@ -691,7 +691,15 @@ Label {
 }
 
 .tier-5 .slot-icon {
-    color: #5fd0b0;
+    color: #6fcf7a;
+}
+
+.tier-6 .slot-icon {
+    color: #5fc8e8;
+}
+
+.tier-7 .slot-icon {
+    color: #f2c94c;
 }
 
 .drag-ghost {
@@ -838,6 +846,12 @@ Label {
     flex-direction: row;
     align-items: center;
     margin-top: 4px;
+}
+
+.skill-summary {
+    white-space: normal;
+    flex-grow: 1;
+    flex-shrink: 1;
 }
 
 /* ---------- right-click menu ---------- */

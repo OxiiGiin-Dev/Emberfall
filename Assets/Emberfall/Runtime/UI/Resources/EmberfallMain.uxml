@@ -72,7 +72,8 @@
                         <ui:Label name="skillTitle" class="panel-title" />
                         <ui:Label name="skillDescription" class="muted" />
                         <ui:VisualElement class="skill-speed-row">
-                            <ui:Label name="skillSpeedLabel" class="muted" />
+                            <ui:Label name="skillSpeedLabel" class="muted skill-summary" />
+                            <ui:Toggle name="showAllToggle" label="Show all" class="bank-link" />
                             <ui:Button name="claimCapeButton" text="Claim skillcape" class="btn btn-primary btn-small" />
                         </ui:VisualElement>
                         <ui:ProgressBar name="skillXpBar" class="xp-bar skill-xp-bar" />

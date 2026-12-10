@@ -3,7 +3,7 @@
 A complete Unity rebuild of Emberfall: an idle RPG that combines a D&D-style character sheet with RuneScape 3-style idle skilling.
 
 - **Character:** ten ability scores (STR, DEX, AGI, CON, END, INT, WIS, PER, CHA, LCK). You create the character with D&D-style point-buy: every score starts at 8, you get 45 points, and the maximum is 15. Each character level adds an ability point, up to 30. Every +1 modifier gives one combat stat and one idle/skilling stat.
-- **Skills:** Mining, Woodcutting, Fishing, Smithing, Fletching and Cooking, levels 1 to 99 on the RS3 XP curve. Train them idly. Higher levels and better tools unlock better resources and recipes.
+- **Skills:** Mining, Woodcutting, Fishing, Smithing, Fletching, Cooking and Crafting, levels 1 to 99 on the RS3 XP curve, with content up to about level 92. Train them idly. Higher levels and better tools unlock better resources and recipes. The Skills tab shows items/hour, XP/hour, the next unlock and time to the next level.
 - **Backpack and equipment:** a fixed 28-slot RuneScape-style backpack with sorting and RS stack colours. There's an RS3-style worn-equipment paper doll with 12 slots (including Cape, Ammo and Pocket), two-handed weapons, and a toolbelt so tools don't use backpack slots. Right-click any item for options (wear, toolbelt, deposit, sell, examine, drop), or click or drag it between the backpack, bank, equipment and toolbelt.
 - **Skill points and prestige:** every skill level-up gives 1 skill point. Spend points on 8 permanent upgrades (5 ranks each; a rank costs its rank number in points). Prestige at total skill level 75 (+25 each time) to reset the run for permanent bonuses.
 - **Gold and storage:** sell items from the bank for gold (Charisma raises prices). Craft or buy an ore box, a log basket or a fish barrel. Each holds that skill's resources while you gather, and can be upgraded from 50 to 350 capacity.
@@ -41,7 +41,11 @@ This repo holds the game's code and UI (`Assets/Emberfall`). Create the Unity pr
 
 ### Progression path
 
-Mine copper and tin, smelt bronze bars, then forge a bronze pickaxe, hatchet, sword and armour. Iron opens coal, coal opens steel, and steel opens mithril. Woodcutting feeds Fletching (bows and the fly rod). The fly rod unlocks trout and salmon, the steel harpoon unlocks lobster, and Cooking turns fish into food.
+- **Metals:** bronze, iron, steel, mithril, adamant and rune. Each tier of pickaxe and hatchet opens the next rocks and trees, and coal is needed from steel up.
+- **Mining:** copper/tin (1), iron (10), coal (20), gold (25), mithril (30), adamantite (55), runite (75). About 1 action in 60 also finds an uncut gem.
+- **Woodcutting:** trees (1), oak (15), willow (30), maple (45), yew (60), magic (75). Logs feed Fletching: arrow shafts, shortbows up to magic (80), and arrows from 7 up to rune (92).
+- **Fishing:** shrimp (1), trout and salmon with a fly rod (20/30), lobster and swordfish with a steel harpoon (40/50), shark with a mithril harpoon (76). Cooking goes up to shark (80).
+- **Crafting:** cut sapphires (1), emeralds (20), rubies (35), diamonds (50) and dragonstones (65), then set them in gold bars as rings and amulets for the empty Neck and Ring slots. Each gem gives different ability bonuses; for example, a sapphire ring gives +1 WIS and a ruby amulet +1 STR and +1 END.
 
 ## Skill points (upgrades)
 

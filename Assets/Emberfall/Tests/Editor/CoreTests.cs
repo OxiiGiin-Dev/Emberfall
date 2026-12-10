@@ -430,5 +430,43 @@ namespace Emberfall.Tests
             Assert.IsNotNull(game.LoadNotice);
             Assert.AreEqual("bronze_pickaxe", game.Toolbelt.Get(ToolType.Pickaxe));
         }
+            [Test]
+        public void Mining_SometimesFindsGems()
+        {
+            var game = NewGame();
+            game.StartActivity("mine_copper");
+            game.Tick(3600);
+            int gems = 0;
+            foreach (var kv in game.Content.GemTable()) gems += game.CountAnywhere(kv.Key);
+            Assert.Greater(gems, 0);
+        }
+
+        [Test]
+        public void Crafting_CutsGemsAndMakesJewellery()
+        {
+            var game = NewGame();
+            game.Skills.AddXp(SkillId.Crafting, XpTable.XpForLevel(6));
+            game.Bank.Add("uncut_sapphire", 1);
+            game.Bank.Add("gold_bar", 1);
+            Assert.IsTrue(game.StartActivity("cut_sapphire"));
+            game.Tick(10);
+            Assert.AreEqual(1, game.CountAnywhere("sapphire"));
+            Assert.IsTrue(game.StartActivity("craft_sapphire_ring"));
+            game.Tick(10);
+            Assert.AreEqual(1, game.CountAnywhere("sapphire_ring"));
+            Assert.AreEqual(1, game.Content.Items.Get("sapphire_ring").Bonus(Ability.Wisdom));
+        }
+
+        [Test]
+        public void EverySkill_HasContentNearMaxLevel()
+        {
+            var content = GameContent.Create();
+            foreach (var skill in SkillInfo.All)
+            {
+                int highest = 0;
+                foreach (var a in content.Activities.ForSkill(skill)) highest = System.Math.Max(highest, a.Level);
+                Assert.GreaterOrEqual(highest, 70, SkillInfo.Name(skill) + " tops out too early");
+            }
+        }
     }
 }
