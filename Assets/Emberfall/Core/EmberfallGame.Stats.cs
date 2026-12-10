@@ -60,7 +60,7 @@ namespace Emberfall.Core
 
         /// <summary>Hit points: 40 + 4 per character level + 3 per Defense level + 10 per CON and 5 per END modifier.</summary>
         public int MaxHitpoints => Math.Max(10, (int)Math.Round(
-            (40 + 4 * Character.Level + 3 * Skills.Level(SkillId.Defense) + 10 * Mod(Ability.Constitution) + 5 * Mod(Ability.Endurance))
+            (40 + 4 * Character.Level + 5 * (Skills.Level(SkillId.Vitality) - 1) + 10 * Mod(Ability.Constitution) + 5 * Mod(Ability.Endurance))
             * (1 + Passive(PassiveStat.MaxHpPct)) * (Tree.Has(PassiveStat.KsGlassCannon) ? 0.75 : 1)));
 
         /// <summary>Mana for spells: 20 + 3 per Magic level + 10 per INT modifier.</summary>
@@ -152,7 +152,8 @@ namespace Emberfall.Core
                              : !def.Ranged && def.Style != CombatStyle.Magic;
                 if (matches) power += def.Attack;
             }
-            return Mod(CombatStyles.GoverningAbility(style)) + StyleLevel(style) / 10 + power / 4 + PassiveInt(StyleDamageStat(style));
+            int damageLevel = style == CombatStyle.Melee ? Skills.Level(SkillId.Strength) : StyleLevel(style);
+            return Mod(CombatStyles.GoverningAbility(style)) + damageLevel / 10 + power / 4 + PassiveInt(StyleDamageStat(style));
         }
 
         /// <summary>Spell save DC: 8 + proficiency + INT modifier.</summary>
@@ -191,8 +192,9 @@ namespace Emberfall.Core
         {
             get
             {
-                int best = Math.Max(Skills.Level(SkillId.Melee), Math.Max(Skills.Level(SkillId.Archery), Skills.Level(SkillId.Magic)));
-                return Math.Max(1, (best + Skills.Level(SkillId.Defense)) / 2 + Character.Level / 4);
+                int melee = (Skills.Level(SkillId.Attack) + Skills.Level(SkillId.Strength)) / 2;
+                int best = Math.Max(melee, Math.Max(Skills.Level(SkillId.Archery), Skills.Level(SkillId.Magic)));
+                return Math.Max(1, (best + Skills.Level(SkillId.Defense) + Skills.Level(SkillId.Vitality)) / 3 + Character.Level / 4);
             }
         }
 

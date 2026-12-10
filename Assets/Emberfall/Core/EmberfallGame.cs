@@ -588,12 +588,27 @@ namespace Emberfall.Core
             return save;
         }
 
+        /// <summary>
+        /// Save version 6: the old Melee skill (id 7) is now Attack; Strength gets the same XP, and Vitality gets
+        /// Defense's XP (Vitality would have earned about as much). Returns the levels gained, for skill points.
+        /// </summary>
+        int SplitOldMeleeSkill()
+        {
+            double melee = Skills.Xp(SkillId.Attack);
+            double defense = Skills.Xp(SkillId.Defense);
+            int levels = Skills.AddXp(SkillId.Strength, melee);
+            levels += Skills.AddXp(SkillId.Vitality, defense);
+            return levels;
+        }
+
         public void Load(SaveData save)
         {
             LoadNotice = null;
             bool newAbilities = Character.ReadFrom(save);
             Skills.ReadFrom(save);
+            int splitLevels = save.version < 6 ? SplitOldMeleeSkill() : 0;
             Tree.ReadFrom(save);
+            if (splitLevels > 0) Tree.AddPoints(splitLevels);
             Backpack.Load(save.backpack);
             Bank.Load(save.bank);
             if (save.version >= 3) Equipment.Load(save.worn);
@@ -622,6 +637,12 @@ namespace Emberfall.Core
                              + (refunded > 0 ? refunded + " points from your old upgrades were refunded. " : "")
                              + "You have " + Tree.Points + " points to spend.";
             }
+
+            if (save.version < 6 && save.version >= 4)
+                LoadNotice = (LoadNotice != null ? LoadNotice + " " : "")
+                             + "Melee is now Attack + Strength, and the new Vitality skill holds your hit points. Your Melee XP went to both, Vitality took over from Defense's HP"
+                             + (splitLevels > 0 ? ", and you got " + splitLevels + " skill points for the new levels." : ".")
+                             + " Pick a training stance on the Combat tab.";
 
             // Saves from before skill points existed: award one point per level already earned.
             if (save.version < 2) Tree.AddPoints(Skills.TotalLevel - SkillInfo.Count);

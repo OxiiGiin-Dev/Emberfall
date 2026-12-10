@@ -147,8 +147,8 @@ namespace Emberfall.UI
 
             var rew = new List<string>();
             if (q.RewardGold > 0) rew.Add(q.RewardGold.ToString("N0") + " gold");
-            if (q.RewardCombatXp > 0) rew.Add(q.RewardCombatXp.ToString("N0") + " XP in your current combat style ("
-                                              + SkillInfo.Name(CombatStyles.Skill(_game.Style)) + ")");
+            if (q.RewardCombatXp > 0) rew.Add(q.RewardCombatXp.ToString("N0") + " combat XP, split by your training stance ("
+                                              + TrainingStances.Describe(_game.Style, _game.Stance(_game.Style)) + ", 25% Vitality)");
             foreach (var kv in q.RewardXp) rew.Add(kv.Value.ToString("N0") + " " + SkillInfo.Name(kv.Key) + " XP");
             foreach (var item in q.RewardItems) rew.Add(item.Count + " x " + ItemName(item.ItemId));
             if (q.RewardSkillPoints > 0) rew.Add(q.RewardSkillPoints + " permanent skill point" + (q.RewardSkillPoints > 1 ? "s" : "") + " (kept through prestige)");

@@ -1209,3 +1209,8 @@ Label {
 .tree-node--hovered {
     border-color: #ffffff;
 }
+
+.stance-info {
+    white-space: normal;
+    margin-bottom: 4px;
+}

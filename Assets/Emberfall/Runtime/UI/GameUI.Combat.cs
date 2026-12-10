@@ -31,6 +31,11 @@ namespace Emberfall.UI
         VisualElement _activeSkillRow;
         Label _combatStatus;
         string _activeSkillKey;
+        VisualElement _stanceRow;
+        Label _stanceTitle;
+        Label _stanceInfo;
+        readonly List<Button> _stanceButtons = new List<Button>();
+        CombatStyle _stanceStyle = (CombatStyle)(-1);
 
         readonly List<MonsterView> _monsterViews = new List<MonsterView>();
         readonly Dictionary<string, Button> _spellButtons = new Dictionary<string, Button>();
@@ -65,6 +70,9 @@ namespace Emberfall.UI
             _combatFeed = _root.Q<VisualElement>("combatFeed");
             _combatStatus = _root.Q<Label>("combatStatus");
             _activeSkillRow = _root.Q<VisualElement>("activeSkillRow");
+            _stanceRow = _root.Q<VisualElement>("stanceRow");
+            _stanceTitle = _root.Q<Label>("stanceTitle");
+            _stanceInfo = _root.Q<Label>("stanceInfo");
 
             _retreatButton = _root.Q<Button>("retreatButton");
             _retreatButton.clicked += () => _game.StopCombat("You retreat from the fight.");
@@ -218,6 +226,7 @@ namespace Emberfall.UI
                 _monsterInfo.text = "Pick a monster on the left. Weapons decide your style: swords and tools are Melee, bows are Archery, staffs are Magic.";
             }
             RefreshActiveSkills();
+            RefreshStances();
             _retreatButton.SetEnabled(m != null);
             _manaBar.EnableInClassList("hidden", style != CombatStyle.Magic);
 
@@ -246,6 +255,30 @@ namespace Emberfall.UI
                 view.Fight.text = current ? "Fighting" : unlocked ? "Fight" : "Locked";
                 view.Fight.SetEnabled(!current && unlocked);
             }
+        }
+
+        /// <summary>RuneScape-style stance buttons for the current weapon's style.</summary>
+        void RefreshStances()
+        {
+            var style = _game.Style == CombatStyle.None ? CombatStyle.Melee : _game.Style;
+            if (style != _stanceStyle)
+            {
+                _stanceStyle = style;
+                _stanceRow.Clear();
+                _stanceButtons.Clear();
+                for (int i = 0; i < TrainingStances.Count(style); i++)
+                {
+                    int stance = i;
+                    var b = MakeButton(TrainingStances.Name(style, i), () => _game.SetStance(style, stance), "btn-small");
+                    _stanceRow.Add(b);
+                    _stanceButtons.Add(b);
+                }
+            }
+            int current = _game.Stance(style);
+            for (int i = 0; i < _stanceButtons.Count; i++) _stanceButtons[i].EnableInClassList("btn-selected", i == current);
+            _stanceTitle.text = "Training stance (" + CombatStyles.Name(style) + ")";
+            _stanceInfo.text = "XP goes to " + TrainingStances.Describe(style, current)
+                               + ". 25% of all combat XP always goes to Vitality.";
         }
 
         string CombatStatusText()

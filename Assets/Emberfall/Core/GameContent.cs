@@ -326,7 +326,7 @@ namespace Emberfall.Core
             else if (attack > 0)
             {
                 def.HasSkillRequirement = true;
-                def.RequiredSkill = SkillId.Melee;
+                def.RequiredSkill = SkillId.Attack;
                 def.RequiredSkillLevel = CombatLevelForTier(m.Tier);
                 def.Style = CombatStyle.Melee;
                 WeaponDice(m.Tier, out def.DiceCount, out def.DiceSides);

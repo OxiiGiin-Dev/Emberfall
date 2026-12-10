@@ -112,6 +112,9 @@
                             <ui:Button name="eat70" text="70%" class="btn btn-small" />
                         </ui:VisualElement>
                         <ui:Label name="combatStatus" class="combat-status" />
+                        <ui:Label name="stanceTitle" text="Training stance" class="section-title" />
+                        <ui:VisualElement name="stanceRow" class="job-row" />
+                        <ui:Label name="stanceInfo" class="muted stance-info" />
                         <ui:Label text="Active skills (unlock them on the skill tree)" class="section-title" />
                         <ui:VisualElement name="activeSkillRow" class="job-row active-skill-row" />
                         <ui:Label text="Spells (wield a staff to cast)" class="section-title" />

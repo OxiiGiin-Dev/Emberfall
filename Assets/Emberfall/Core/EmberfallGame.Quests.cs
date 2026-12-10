@@ -135,9 +135,8 @@ namespace Emberfall.Core
             }
             if (q.RewardCombatXp > 0)
             {
-                var skill = CombatStyles.Skill(Style);
-                GrantQuestXp(skill, q.RewardCombatXp);
-                rewards.Add(q.RewardCombatXp.ToString("N0") + " " + SkillInfo.Name(skill) + " XP");
+                GiveCombatXp(Style, q.RewardCombatXp, true);
+                rewards.Add(q.RewardCombatXp.ToString("N0") + " combat XP (" + TrainingStances.Describe(Style, Stance(Style)) + ", 25% Vitality)");
             }
             foreach (var kv in q.RewardXp)
             {

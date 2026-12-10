@@ -150,7 +150,7 @@ namespace Emberfall.Core
             {
                 Id = "grimtooth_cleaver", Name = "Grimtooth's cleaver", Icon = "Clv", Type = ItemType.Weapon, Tier = 3, Value = 600,
                 Slot = EquipSlot.MainHand, Attack = 16, Style = CombatStyle.Melee, DiceCount = 1, DiceSides = 12, AttackSeconds = 2.8,
-                HasSkillRequirement = true, RequiredSkill = SkillId.Melee, RequiredSkillLevel = 15,
+                HasSkillRequirement = true, RequiredSkill = SkillId.Attack, RequiredSkillLevel = 15,
                 AbilityBonus = Bonus(Ability.Strength, 1),
                 Description = "Boss unique. A notched goblin cleaver: 1d12, slow but heavy."
             };
@@ -189,7 +189,7 @@ namespace Emberfall.Core
             {
                 Id = "wyrmfang", Name = "Wyrmfang", Icon = "WFg", Type = ItemType.Weapon, Tier = 7, Value = 40000,
                 Slot = EquipSlot.MainHand, Attack = 48, Style = CombatStyle.Melee, DiceCount = 3, DiceSides = 8,
-                HasSkillRequirement = true, RequiredSkill = SkillId.Melee, RequiredSkillLevel = 75,
+                HasSkillRequirement = true, RequiredSkill = SkillId.Attack, RequiredSkillLevel = 75,
                 AbilityBonus = Bonus(Ability.Strength, 3),
                 Description = "Boss unique. A blade ground from the Cinder Wyrm's tooth: 3d8."
             });

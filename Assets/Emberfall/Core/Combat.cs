@@ -12,6 +12,67 @@ namespace Emberfall.Core
         Magic = 3
     }
 
+    /// <summary>
+    /// RuneScape-style training stances: which skills a style's combat XP goes to. 25% of all combat XP always goes
+    /// to Vitality; the rest is split evenly between the stance's skills.
+    /// </summary>
+    public static class TrainingStances
+    {
+        public const double VitalityShare = 0.25;
+
+        public static int Count(CombatStyle style) => style == CombatStyle.Melee || style == CombatStyle.None ? 4 : 3;
+
+        public static string Name(CombatStyle style, int stance)
+        {
+            switch (style)
+            {
+                case CombatStyle.Ranged:
+                    switch (stance) { case 1: return "Defensive"; case 2: return "Longrange"; default: return "Accurate"; }
+                case CombatStyle.Magic:
+                    switch (stance) { case 1: return "Defensive"; case 2: return "Warded"; default: return "Focused"; }
+                default:
+                    switch (stance) { case 1: return "Aggressive"; case 2: return "Defensive"; case 3: return "Controlled"; default: return "Accurate"; }
+            }
+        }
+
+        public static SkillId[] Skills(CombatStyle style, int stance)
+        {
+            switch (style)
+            {
+                case CombatStyle.Ranged:
+                    switch (stance)
+                    {
+                        case 1: return new[] { SkillId.Defense };
+                        case 2: return new[] { SkillId.Archery, SkillId.Defense };
+                        default: return new[] { SkillId.Archery };
+                    }
+                case CombatStyle.Magic:
+                    switch (stance)
+                    {
+                        case 1: return new[] { SkillId.Defense };
+                        case 2: return new[] { SkillId.Magic, SkillId.Defense };
+                        default: return new[] { SkillId.Magic };
+                    }
+                default:
+                    switch (stance)
+                    {
+                        case 1: return new[] { SkillId.Strength };
+                        case 2: return new[] { SkillId.Defense };
+                        case 3: return new[] { SkillId.Attack, SkillId.Strength, SkillId.Defense };
+                        default: return new[] { SkillId.Attack };
+                    }
+            }
+        }
+
+        public static string Describe(CombatStyle style, int stance)
+        {
+            var skills = Skills(style, stance);
+            var names = new string[skills.Length];
+            for (int i = 0; i < skills.Length; i++) names[i] = SkillInfo.Name(skills[i]);
+            return string.Join(" + ", names) + (skills.Length > 1 ? " (split evenly)" : "");
+        }
+    }
+
     public static class CombatStyles
     {
         public static string Name(CombatStyle s)
@@ -31,7 +92,7 @@ namespace Emberfall.Core
             {
                 case CombatStyle.Ranged: return SkillId.Archery;
                 case CombatStyle.Magic: return SkillId.Magic;
-                default: return SkillId.Melee;
+                default: return SkillId.Attack;
             }
         }
 

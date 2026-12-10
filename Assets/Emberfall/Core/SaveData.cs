@@ -15,8 +15,9 @@ namespace Emberfall.Core
         /// 3: ten abilities, worn stacks (ammo), toolbelt.
         /// 4: combat (hit points, mana, target, spell, auto-eat, kill counts).
         /// 5: passive tree replaces talents, active skills, quests.
+        /// 6: Melee becomes Attack + Strength, new Vitality skill, training stances.
         /// </summary>
-        public const int CurrentVersion = 5;
+        public const int CurrentVersion = 6;
 
         public int version = CurrentVersion;
         public long savedUtcTicks;
@@ -49,6 +50,10 @@ namespace Emberfall.Core
         /// <summary>Active skills set to manual use (the rest fire automatically).</summary>
         public List<string> manualSkills = new List<string>();
         public List<QuestSave> quests = new List<QuestSave>();
+        /// <summary>Training stance index per style (see TrainingStances).</summary>
+        public int meleeStance;
+        public int rangedStance;
+        public int magicStance;
         public List<ContainerSave> containers = new List<ContainerSave>();
         public List<WorkerSave> workers = new List<WorkerSave>();
 

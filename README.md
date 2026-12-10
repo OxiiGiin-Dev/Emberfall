@@ -3,7 +3,7 @@
 A complete Unity rebuild of Emberfall: an idle RPG that combines a D&D-style character sheet with deep, RuneScape-inspired idle skilling, set in its own world.
 
 - **Character:** ten ability scores (STR, DEX, AGI, CON, END, INT, WIS, PER, CHA, LCK). You create the character with D&D-style point-buy: every score starts at 8, you get 45 points, and the maximum is 15. Each character level adds an ability point, up to 30. Every +1 modifier gives one combat stat and one idle/skilling stat.
-- **Skills:** Melee, Archery, Magic, Defense, Mining, Woodcutting, Fishing, Smithing, Fletching, Cooking and Crafting, levels 1 to 99 on a classic idle-MMO XP curve, with content up to about level 90. Train them idly. Higher levels and better tools unlock better resources and recipes. The Skills tab shows items/hour, XP/hour, the next unlock and time to the next level.
+- **Skills:** Attack, Strength, Defense, Archery, Magic, Vitality, Mining, Woodcutting, Fishing, Smithing, Fletching, Cooking and Crafting, levels 1 to 99 on a classic idle-MMO XP curve, with content up to about level 90. Train them idly. Higher levels and better tools unlock better resources and recipes. The Skills tab shows items/hour, XP/hour, the next unlock and time to the next level.
 - **Backpack and equipment:** a fixed 28-slot backpack with sorting and RS stack colours. There's a worn-equipment paper doll with 12 slots (including Cape, Ammo and Pocket), two-handed weapons, and a toolbelt so tools don't use backpack slots. Right-click any item for options (wear, toolbelt, deposit, sell, examine, drop), or click or drag it between the backpack, bank, equipment and toolbelt.
 - **Passive skill tree and prestige:** every skill level-up gives 1 skill point. Spend them on a Path of Exile-style passive tree of about 100 nodes: eight branches (Warrior, Ranger, Mage, Rogue, Artisan, Gatherer, Merchant, Guardian) with small nodes, notables, build-changing keystones and nine activatable skills. Prestige at total skill level 100 (+25 each time) to reset the run for permanent bonuses.
 - **Quests and bosses:** 14 quests across four areas, with kill, delivery and level objectives. They unlock four bosses with unique drops, and give permanent skill points that survive prestige.
@@ -57,7 +57,13 @@ Saves from before the rename are migrated automatically (old item ids map to the
 
 Pick a monster on the **Combat** tab and fight it automatically. Each kill drops gold and loot, and the next monster appears a moment later. Combat also runs offline.
 
-- **Styles:** your main-hand weapon decides your style. Swords and tools use **Melee** (STR), bows use **Archery** (DEX) and need arrows in the ammo slot (about 1 in 4 is recovered), and staffs use **Magic** (INT). Every fight also trains **Defense**. Weapons need the matching combat level, and armour needs Defense, by tier: 1, 10, 20, 35, 50, 65.
+- **Styles:** your main-hand weapon decides your style. Swords and tools are **Melee** (STR): Attack sets your accuracy and Strength your damage. Bows use **Archery** (DEX) and need arrows in the ammo slot (about 1 in 4 is recovered). Staffs use **Magic** (INT).
+- **Training stances (RuneScape style):** pick which skills your combat XP trains, on the Combat tab.
+  - **XP pool:** every point of damage gives 5.33 XP. **Vitality** (your HP skill, +5 max HP per level) always takes 25%, and the rest is split evenly between the stance's skills.
+  - **Melee:** Accurate (Attack), Aggressive (Strength), Defensive (Defense), or Controlled (all three).
+  - **Archery:** Accurate (Archery), Defensive (Defense), or Longrange (both).
+  - **Magic:** Focused (Magic), Defensive (Defense), or Warded (both).
+  - **Quest combat XP** follows the same split. Weapons need the matching combat level, and armour needs Defense, by tier: 1, 10, 20, 35, 50, 65.
 - **Attacks:** d20 + proficiency (2 + level/10) + ability modifier + weapon tier, against the monster's Armor Class. A natural 1 always misses. A natural 20 always crits, and each Perception modifier widens the crit range (19-20, 18-20...). Damage is the weapon's dice + ability modifier + level/10 + gear power.
 - **Magic:** spells cost mana (INT and Magic level raise the pool, WIS speeds regeneration). The **Ember Bolt** cantrip is free and is cast whenever you lack mana. Attack spells roll to hit, Arcane Darts never miss, and big spells (Thunderburst, Firestorm, Starfall) give the monster a saving throw against your spell DC for half damage. Staffs are crafted from logs and gems.
 - **Defense:** your AC is 10 + DEX (capped by armour) + armour + Defense level/10. Monsters roll d20 + their to-hit against it. Agility gives a chance to dodge, and Constitution reduces damage.
@@ -71,7 +77,7 @@ Pick a monster on the **Combat** tab and fight it automatically. Each kill drops
   - Robes need Magic and Defense, leathers need Archery and Defense, and metal needs Defense, all at the usual tier levels (1, 10, 20, 35, 50, 65).
   - Pull flax with Woodcutting and spin it into linen with Crafting.
 - **Monster abilities:** poison (CON save), stuns and hexes (DEX or WIS save), breath weapons (save for half), regeneration (trolls stop healing when hit by magic, D&D style), enrage below a share of HP, life drain and multiattack. Saving throws are d20 + ability modifier + Defense proficiency.
-- Combat XP: 4 per damage to the style skill and 1.33 to Defense. Character XP and skill points apply as usual.
+- Old saves: Melee XP was copied to both Attack and Strength, and Vitality started from your Defense XP. The new levels gave skill points.
 
 ## Passive skill tree
 

@@ -9,8 +9,39 @@ namespace Emberfall.Core
     /// </summary>
     public sealed partial class EmberfallGame
     {
-        public const double XpPerDamage = 4.0;
-        public const double DefenseXpPerDamage = 1.33;
+        /// <summary>Combat XP per point of damage: 25% to Vitality, the rest split by your training stance.</summary>
+        public const double XpPerDamage = 16.0 / 3.0;
+
+        readonly int[] _stances = new int[4];
+
+        public int Stance(CombatStyle style) => _stances[(int)(style == CombatStyle.None ? CombatStyle.Melee : style)];
+
+        public void SetStance(CombatStyle style, int stance)
+        {
+            if (style == CombatStyle.None) style = CombatStyle.Melee;
+            _stances[(int)style] = Math.Max(0, Math.Min(TrainingStances.Count(style) - 1, stance));
+            Touch();
+        }
+
+        void SetStanceQuiet(CombatStyle style, int stance) =>
+            _stances[(int)style] = Math.Max(0, Math.Min(TrainingStances.Count(style) - 1, stance));
+
+        /// <summary>Gives combat XP: 25% to Vitality, the rest split evenly by the style's training stance.</summary>
+        void GiveCombatXp(CombatStyle style, double total, bool quest)
+        {
+            if (total <= 0) return;
+            if (style == CombatStyle.None) style = CombatStyle.Melee;
+            double vitality = total * TrainingStances.VitalityShare;
+            var skills = TrainingStances.Skills(style, Stance(style));
+            double each = (total - vitality) / skills.Length;
+            foreach (var s in skills)
+            {
+                if (quest) GrantQuestXp(s, each);
+                else AwardCombatXp(s, each);
+            }
+            if (quest) GrantQuestXp(SkillId.Vitality, vitality);
+            else AwardCombatXp(SkillId.Vitality, vitality);
+        }
         public const double RespawnSeconds = 1.5;
         public const double ArrowRecoverChance = 0.25;
 
@@ -460,8 +491,7 @@ namespace Emberfall.Core
         {
             int dealt = Math.Min(damage, MonsterHp);
             MonsterHp -= dealt;
-            AwardCombatXp(CombatStyles.Skill(style), dealt * XpPerDamage);
-            AwardCombatXp(SkillId.Defense, dealt * DefenseXpPerDamage);
+            GiveCombatXp(style, dealt * XpPerDamage, false);
 
             if (Tree.Has(PassiveStat.KsVampiric) && dealt > 0)
                 PlayerHp = Math.Min(MaxHitpoints, PlayerHp + Math.Max(1, (int)Math.Round(dealt * VampiricShare)));
@@ -671,6 +701,9 @@ namespace Emberfall.Core
 
         void WriteCombat(SaveData save)
         {
+            save.meleeStance = _stances[(int)CombatStyle.Melee];
+            save.rangedStance = _stances[(int)CombatStyle.Ranged];
+            save.magicStance = _stances[(int)CombatStyle.Magic];
             save.playerHp = PlayerHp;
             save.mana = Mana;
             save.combatMonsterId = CombatTarget != null ? CombatTarget.Id : null;
@@ -682,6 +715,9 @@ namespace Emberfall.Core
 
         void ReadCombat(SaveData save)
         {
+            SetStanceQuiet(CombatStyle.Melee, save.meleeStance);
+            SetStanceQuiet(CombatStyle.Ranged, save.rangedStance);
+            SetStanceQuiet(CombatStyle.Magic, save.magicStance);
             _kills.Clear();
             if (save.kills != null)
                 foreach (var k in save.kills)

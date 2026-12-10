@@ -510,8 +510,9 @@ namespace Emberfall.Tests
             Assert.IsTrue(game.StartCombat("field_rat"));
             game.Tick(600);
             Assert.Greater(game.Kills("field_rat"), 0);
-            Assert.Greater(game.Skills.Xp(SkillId.Melee), 0);
-            Assert.Greater(game.Skills.Xp(SkillId.Defense), 0);
+            Assert.Greater(game.Skills.Xp(SkillId.Attack), 0);
+            Assert.Greater(game.Skills.Xp(SkillId.Vitality), 0);
+            Assert.AreEqual(0, game.Skills.Xp(SkillId.Defense), 1e-9, "Accurate stance trains Attack only");
             Assert.Greater(game.Gold, 0);
             Assert.IsTrue(game.InCombat);
         }
@@ -850,6 +851,62 @@ namespace Emberfall.Tests
             Assert.IsTrue(game.StartActivity("spin_linen"));
             game.Tick(30);
             Assert.Greater(game.CountAnywhere("linen"), 0);
+        }
+
+        // ------------------------------------------------------------------ training stances
+
+        [Test]
+        public void ControlledStance_SplitsXpEvenly_AndVitalityGetsAQuarter()
+        {
+            var game = NewGame();
+            Wield(game, "bronze_sword");
+            game.SetStance(CombatStyle.Melee, 3);
+            Assert.IsTrue(game.StartCombat("field_rat"));
+            game.Tick(300);
+            double att = game.Skills.Xp(SkillId.Attack);
+            double str = game.Skills.Xp(SkillId.Strength);
+            double def = game.Skills.Xp(SkillId.Defense);
+            double vit = game.Skills.Xp(SkillId.Vitality);
+            Assert.Greater(att, 0);
+            Assert.AreEqual(att, str, 1e-6);
+            Assert.AreEqual(att, def, 1e-6);
+            Assert.AreEqual(0.25, vit / (att + str + def + vit), 1e-6);
+        }
+
+        [Test]
+        public void MagicWardedStance_TrainsMagicAndDefense()
+        {
+            var game = NewGame();
+            Wield(game, "birch_staff");
+            game.SetStance(CombatStyle.Magic, 2);
+            Assert.IsTrue(game.StartCombat("field_rat"));
+            game.Tick(300);
+            Assert.Greater(game.Skills.Xp(SkillId.Magic), 0);
+            Assert.AreEqual(game.Skills.Xp(SkillId.Magic), game.Skills.Xp(SkillId.Defense), 1e-6);
+            Assert.AreEqual(0, game.Skills.Xp(SkillId.Attack), 1e-9);
+
+            var save = game.ToSave(System.DateTime.UtcNow);
+            var loaded = new EmberfallGame(GameContent.Create(), 6);
+            loaded.Load(save);
+            Assert.AreEqual(2, loaded.Stance(CombatStyle.Magic));
+        }
+
+        [Test]
+        public void OldSave_SplitsMeleeIntoAttackAndStrength()
+        {
+            var game = NewGame();
+            var save = game.ToSave(System.DateTime.UtcNow);
+            save.version = 5;
+            save.skillXp = new double[11];
+            save.skillXp[7] = XpTable.XpForLevel(20);   // old Melee
+            save.skillXp[10] = XpTable.XpForLevel(15);  // Defense
+            save.skillPoints = 0;
+            var loaded = new EmberfallGame(GameContent.Create(), 7);
+            loaded.Load(save);
+            Assert.AreEqual(20, loaded.Skills.Level(SkillId.Attack));
+            Assert.AreEqual(20, loaded.Skills.Level(SkillId.Strength));
+            Assert.AreEqual(15, loaded.Skills.Level(SkillId.Vitality));
+            Assert.AreEqual(19 + 14, loaded.Tree.Points);
         }
     }
 }

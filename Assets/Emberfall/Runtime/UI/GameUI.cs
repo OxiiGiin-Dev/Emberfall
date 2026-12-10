@@ -567,7 +567,12 @@ namespace Emberfall.UI
             if (SkillInfo.Category(s) == SkillCategory.Combat)
             {
                 int lvl = _game.Skills.Level(s);
-                sb.Append("Train by fighting on the Combat tab. Proficiency +").Append(EmberfallGame.Proficiency(lvl))
+                if (s == SkillId.Vitality)
+                {
+                    sb.Append("Gets 25% of the XP from every fight, whatever your stance. Maximum HP ").Append(_game.MaxHitpoints).Append('.');
+                    return sb.ToString();
+                }
+                sb.Append("Train by fighting on the Combat tab with a stance that trains it. Proficiency +").Append(EmberfallGame.Proficiency(lvl))
                   .Append(". Gear tier unlocks at 1, 10, 20, 35, 50 and 65.");
                 if (s == SkillId.Magic)
                 {
