@@ -107,18 +107,17 @@ namespace Emberfall.UI
         void RefreshDerivedStats()
         {
             var g = _game;
+            Combat("Combat level").text = g.CombatLevel + "  (" + CombatStyles.Name(g.Style) + ")";
             Combat("Hit points").text = g.MaxHitpoints.ToString();
-            Combat("Melee power").text = g.MeleePower.ToString();
-            Combat("Ranged power").text = g.RangedPower.ToString();
-            Combat("Magic power").text = g.MagicPower.ToString();
-            Combat("Accuracy").text = Pct(g.Accuracy);
-            Combat("Defense").text = g.DefenseRating.ToString();
-            Combat("Magic defense").text = g.MagicDefense.ToString();
-            Combat("Damage reduction").text = Pct(g.DamageReduction);
-            Combat("Evasion").text = Pct(g.Evasion);
+            Combat("Armor Class").text = g.ArmorClass.ToString();
+            Combat("Melee attack").text = AttackLine(CombatStyle.Melee);
+            Combat("Archery attack").text = AttackLine(CombatStyle.Ranged);
+            Combat("Spell attack").text = AttackLine(CombatStyle.Magic) + ", DC " + g.SpellSaveDC;
+            Combat("Mana").text = g.MaxMana + "  (+" + g.ManaRegen.ToString("0.##") + "/s)";
+            Combat("Critical hits").text = (g.CritRange == 1 ? "20" : (21 - g.CritRange) + "-20") + ", x" + g.CritDamage.ToString("0.#");
             Combat("Attack speed").text = Percent(g.AttackSpeed - 1);
-            Combat("Critical chance").text = Pct(g.CritChance);
-            Combat("Critical damage").text = Pct(g.CritDamage);
+            Combat("Dodge").text = Pct(g.Evasion);
+            Combat("Damage reduction").text = Pct(g.DamageReduction);
 
             Idle("Character level").text = g.Character.Level + "  (" + XpText(g.Character.Xp) + ")";
             foreach (var skill in SkillInfo.All)
@@ -135,6 +134,13 @@ namespace Emberfall.UI
             Idle("Worker wages").text = Percent(g.WageMultiplier - 1);
             Idle("Worker speed").text = Percent(g.WorkerSpeedMultiplier - 1);
             Idle("Total skill level").text = g.Skills.TotalLevel.ToString();
+        }
+
+        string AttackLine(CombatStyle style)
+        {
+            int bonus = _game.ToHit(style);
+            int dmg = _game.DamageBonus(style);
+            return (bonus >= 0 ? "+" : "") + bonus + " to hit, " + (dmg >= 0 ? "+" : "") + dmg + " dmg";
         }
 
         // ================================================================== worn equipment and toolbelt
@@ -196,10 +202,11 @@ namespace Emberfall.UI
             _equipSlots[EquipSlot.OffHand].Root.EnableInClassList("slot--blocked", main != null && main.TwoHanded);
 
             var sb = new StringBuilder();
-            sb.Append("Melee ").Append(_game.MeleePower).Append("  ·  Ranged ").Append(_game.RangedPower)
-              .Append("  ·  Magic ").Append(_game.MagicPower).Append('\n');
-            sb.Append("Defense ").Append(_game.DefenseRating).Append("  ·  Crit ").Append(Pct(_game.CritChance))
-              .Append("  ·  HP ").Append(_game.MaxHitpoints);
+            var style = _game.Style;
+            var weapon = _game.Weapon;
+            sb.Append(CombatStyles.Name(style)).Append("  ·  ").Append(AttackLine(style)).Append('\n');
+            if (weapon != null && weapon.DiceCount > 0) sb.Append("Weapon ").Append(Dice.Text(weapon.DiceCount, weapon.DiceSides)).Append("  ·  ");
+            sb.Append("AC ").Append(_game.ArmorClass).Append("  ·  HP ").Append(_game.MaxHitpoints);
             var bonuses = new List<string>();
             foreach (var ability in AbilityInfo.All)
             {

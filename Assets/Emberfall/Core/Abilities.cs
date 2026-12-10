@@ -54,16 +54,16 @@ namespace Emberfall.Core
         {
             switch (a)
             {
-                case Ability.Strength: return "+2 melee power";
-                case Ability.Dexterity: return "+2 ranged power, +2% accuracy";
+                case Ability.Strength: return "+1 melee attack and damage";
+                case Ability.Dexterity: return "+1 archery attack and damage, +1 AC (max +3)";
                 case Ability.Constitution: return "+10 hit points, +1% damage reduction";
-                case Ability.Intelligence: return "+2 magic power";
-                case Ability.Wisdom: return "+2 magic defense";
+                case Ability.Intelligence: return "+1 spell attack, damage and save DC, +10 mana";
+                case Ability.Wisdom: return "+0.25 mana per second";
                 case Ability.Charisma: return "-";
-                case Ability.Perception: return "+1% critical chance";
-                case Ability.Luck: return "+5% critical damage";
-                case Ability.Agility: return "+3% attack speed, +2% evasion";
-                case Ability.Endurance: return "+2 defense";
+                case Ability.Perception: return "+1 critical range (19-20, 18-20...)";
+                case Ability.Luck: return "+10% critical damage, +10% drop chance";
+                case Ability.Agility: return "+3% attack speed, +2% dodge";
+                case Ability.Endurance: return "+5 hit points";
                 default: return "";
             }
         }

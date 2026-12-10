@@ -18,6 +18,7 @@ namespace Emberfall.UI
         {
             Character,
             Skills,
+            Combat,
             Talents,
             Storage,
             Workers,
@@ -123,7 +124,11 @@ namespace Emberfall.UI
             InitBar(_charXpBar);
             InitBar(_activityBar);
 
-            _stopButton.clicked += () => _game.StopActivity("You stop what you're doing.");
+            _stopButton.clicked += () =>
+            {
+                if (_game.InCombat) _game.StopCombat("You retreat from the fight.");
+                else _game.StopActivity("You stop what you're doing.");
+            };
             root.Q<Button>("saveButton").clicked += () =>
             {
                 _controller.Save();
@@ -138,6 +143,7 @@ namespace Emberfall.UI
 
             BindTab(Tab.Character, "tabCharacter", "characterPanel");
             BindTab(Tab.Skills, "tabSkills", "skillsPanel");
+            BindTab(Tab.Combat, "tabCombat", "combatPanel");
             BindTab(Tab.Talents, "tabTalents", "talentsPanel");
             BindTab(Tab.Storage, "tabStorage", "storagePanel");
             BindTab(Tab.Workers, "tabWorkers", "workersPanel");
@@ -218,6 +224,7 @@ namespace Emberfall.UI
 
             _game.Message += Log;
             BuildProgressionPanels();
+            BuildCombatPanel();
 
             SelectSkill(_selectedSkill);
             ShowTab(_tab);
@@ -227,6 +234,7 @@ namespace Emberfall.UI
 
         public void Dispose()
         {
+            DisposeCombat();
             _game.Message -= Log;
         }
 
@@ -406,12 +414,23 @@ namespace Emberfall.UI
             RefreshEquipment();
             RefreshToolbelt();
             RefreshProgression();
+            RefreshCombat();
             ShowInfo(_hovered);
         }
 
         void RefreshActivityBar()
         {
             RefreshProgressionPerFrame();
+            RefreshCombatPerFrame();
+            if (_game.InCombat)
+            {
+                var target = _game.CombatTarget;
+                _activityLabel.text = "Fighting " + target.Name + "  (you: " + _game.PlayerHp + "/" + _game.MaxHitpoints + " HP"
+                                      + (_game.MonsterAlive ? ", it: " + _game.MonsterHp + "/" + target.Hitpoints : "") + ")";
+                _activityBar.value = _game.PlayerSwingProgress;
+                _stopButton.SetEnabled(true);
+                return;
+            }
             var a = _game.CurrentActivity;
             if (a == null)
             {
@@ -536,6 +555,22 @@ namespace Emberfall.UI
         string SkillSummary(SkillId s, Ability governing)
         {
             var sb = new StringBuilder();
+            if (SkillInfo.Category(s) == SkillCategory.Combat)
+            {
+                int lvl = _game.Skills.Level(s);
+                sb.Append("Train by fighting on the Combat tab. Proficiency +").Append(EmberfallGame.Proficiency(lvl))
+                  .Append(". Gear tier unlocks at 1, 10, 20, 35, 50 and 65.");
+                if (s == SkillId.Magic)
+                {
+                    foreach (var spell in _game.Content.Spells.All)
+                    {
+                        if (spell.Level <= lvl) continue;
+                        sb.Append(" Next spell: ").Append(spell.Name).Append(" at level ").Append(spell.Level).Append('.');
+                        break;
+                    }
+                }
+                return sb.ToString();
+            }
             sb.Append("Governed by ").Append(AbilityInfo.ShortName(governing)).Append(" (")
               .Append(AbilityInfo.FormatModifier(_game.Mod(governing))).Append("). Speed ")
               .Append(Percent(_game.SkillSpeed(s) - 1)).Append('.');
@@ -704,7 +739,8 @@ namespace Emberfall.UI
             if (def.IsEquippable) sb.Append("  -  ").Append(EquipSlots.Label(def.Slot)).Append(" slot");
             if (def.TwoHanded) sb.Append(", two-handed");
             sb.Append('\n');
-            if (def.Attack > 0) sb.Append(def.Ranged ? "Ranged" : "Melee").Append(" attack +").Append(def.Attack).Append('\n');
+            if (def.DiceCount > 0) sb.Append("Damage ").Append(Dice.Text(def.DiceCount, def.DiceSides)).Append(", ").Append(def.AttackSeconds.ToString("0.0")).Append("s per attack\n");
+            if (def.Attack > 0) sb.Append(def.Style == CombatStyle.Magic ? "Spell" : def.Ranged ? "Archery" : "Melee").Append(" power +").Append(def.Attack).Append('\n');
             if (def.Defense > 0) sb.Append("Defense +").Append(def.Defense).Append('\n');
             foreach (var ability in AbilityInfo.All)
             {

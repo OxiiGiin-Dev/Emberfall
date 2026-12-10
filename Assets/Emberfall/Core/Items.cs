@@ -103,6 +103,14 @@ namespace Emberfall.Core
         /// <summary>Counts toward ranged power instead of melee power (bows, arrows).</summary>
         public bool Ranged;
 
+        /// <summary>Weapons: which combat style wielding this gives you.</summary>
+        public CombatStyle Style = CombatStyle.None;
+        /// <summary>Weapon damage dice, e.g. 1d8.</summary>
+        public int DiceCount;
+        public int DiceSides;
+        /// <summary>Seconds between attacks with this weapon (before Agility).</summary>
+        public double AttackSeconds = 2.4;
+
         public int RequiredCharacterLevel = 1;
         public bool HasSkillRequirement;
         public SkillId RequiredSkill;

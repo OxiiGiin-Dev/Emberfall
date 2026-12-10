@@ -3,9 +3,9 @@
 A complete Unity rebuild of Emberfall: an idle RPG that combines a D&D-style character sheet with deep, RuneScape-inspired idle skilling, set in its own world.
 
 - **Character:** ten ability scores (STR, DEX, AGI, CON, END, INT, WIS, PER, CHA, LCK). You create the character with D&D-style point-buy: every score starts at 8, you get 45 points, and the maximum is 15. Each character level adds an ability point, up to 30. Every +1 modifier gives one combat stat and one idle/skilling stat.
-- **Skills:** Mining, Woodcutting, Fishing, Smithing, Fletching, Cooking and Crafting, levels 1 to 99 on a classic idle-MMO XP curve, with content up to about level 90. Train them idly. Higher levels and better tools unlock better resources and recipes. The Skills tab shows items/hour, XP/hour, the next unlock and time to the next level.
+- **Skills:** Melee, Archery, Magic, Defense, Mining, Woodcutting, Fishing, Smithing, Fletching, Cooking and Crafting, levels 1 to 99 on a classic idle-MMO XP curve, with content up to about level 90. Train them idly. Higher levels and better tools unlock better resources and recipes. The Skills tab shows items/hour, XP/hour, the next unlock and time to the next level.
 - **Backpack and equipment:** a fixed 28-slot backpack with sorting and RS stack colours. There's a worn-equipment paper doll with 12 slots (including Cape, Ammo and Pocket), two-handed weapons, and a toolbelt so tools don't use backpack slots. Right-click any item for options (wear, toolbelt, deposit, sell, examine, drop), or click or drag it between the backpack, bank, equipment and toolbelt.
-- **Skill points and prestige:** every skill level-up gives 1 skill point. Spend points on 8 permanent upgrades (5 ranks each; a rank costs its rank number in points). Prestige at total skill level 75 (+25 each time) to reset the run for permanent bonuses.
+- **Skill points and prestige:** every skill level-up gives 1 skill point. Spend points on 8 permanent upgrades (5 ranks each; a rank costs its rank number in points). Prestige at total skill level 100 (+25 each time) to reset the run for permanent bonuses.
 - **Gold and storage:** sell items from the bank for gold (Charisma raises prices). Craft or buy an ore cart, a timber rack or a fish creel. Each holds that skill's resources while you gather, and can be upgraded from 50 to 350 capacity.
 - **Workers:** hire an NPC miner, woodcutter or fisher who gathers into your bank at about a third of your speed, for an hourly gold wage. Give them better tools to unlock better resources.
 - **Idle:** the game autosaves every 30 seconds and simulates up to 8 hours of offline progress when you return. That includes workers and their wages.
@@ -51,6 +51,19 @@ Emberfall uses its own materials. The XP curve is the classic 1-99 curve, but th
 - **Crafting:** cut lapis (1), jade (20), garnet (35), opal (50) and sunstone (65), then set them in gold ingots as rings and amulets for the Neck and Ring slots. Each gem gives different ability bonuses; for example, a lapis ring gives +1 WIS and a garnet amulet +1 STR and +1 END.
 
 Saves from before the rename are migrated automatically (old item ids map to the new ones).
+
+## Combat (RuneScape loop, D&D rolls)
+
+Pick a monster on the **Combat** tab and fight it automatically. Each kill drops gold and loot, and the next monster appears a moment later. Combat also runs offline.
+
+- **Styles:** your main-hand weapon decides your style. Swords and tools use **Melee** (STR), bows use **Archery** (DEX) and need arrows in the ammo slot (about 1 in 4 is recovered), and staffs use **Magic** (INT). Every fight also trains **Defense**. Weapons need the matching combat level, and armour needs Defense, by tier: 1, 10, 20, 35, 50, 65.
+- **Attacks:** d20 + proficiency (2 + level/10) + ability modifier + weapon tier, against the monster's Armor Class. A natural 1 always misses. A natural 20 always crits, and each Perception modifier widens the crit range (19-20, 18-20...). Damage is the weapon's dice + ability modifier + level/10 + gear power.
+- **Magic:** spells cost mana (INT and Magic level raise the pool, WIS speeds regeneration). The **Ember Bolt** cantrip is free and is cast whenever you lack mana. Attack spells roll to hit, Arcane Darts never miss, and big spells (Thunderburst, Firestorm, Starfall) give the monster a saving throw against your spell DC for half damage. Staffs are crafted from logs and gems.
+- **Defense:** your AC is 10 + DEX (max +3) + armour + Defense level/10. Monsters roll d20 + their to-hit against it. Agility gives a chance to dodge, and Constitution reduces damage.
+- **Weakness triangle:** each monster takes +25% damage from one style and -25% from another, shown on its card.
+- **Survival:** you regenerate HP slowly and recover 10% after each kill. Auto-eat (off/30/50/70%) eats food from your backpack. If you lose, you just retreat; nothing is lost.
+- **Areas:** Ashfield Outskirts (levels 2-9), Cinderwood (15-28), Duskmire (38-55), Emberdeep Vents (68-95, ending with the Cinder Wyrm).
+- Combat XP: 4 per damage to the style skill and 1.33 to Defense. Character XP and skill points apply as usual.
 
 ## Skill points (upgrades)
 

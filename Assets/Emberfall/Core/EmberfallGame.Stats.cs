@@ -27,13 +27,6 @@ namespace Emberfall.Core
 
         public int Mod(Ability a) => AbilityInfo.Modifier(EffectiveScore(a));
 
-        int GearAttack(bool ranged)
-        {
-            int total = 0;
-            foreach (var def in Equipment.Worn()) if (def.Ranged == ranged) total += def.Attack;
-            return total;
-        }
-
         int GearDefense()
         {
             int total = 0;
@@ -41,25 +34,98 @@ namespace Emberfall.Core
             return total;
         }
 
-        // ------------------------------------------------------------------ combat stats
+        // ------------------------------------------------------------------ combat stats (D&D-style)
 
-        public int MaxHitpoints => Math.Max(10, 50 + 5 * (Character.Level - 1) + 10 * Mod(Ability.Constitution));
-        public int MeleePower => Math.Max(0, GearAttack(false) + 2 * Mod(Ability.Strength));
-        public int RangedPower => Math.Max(0, GearAttack(true) + 2 * Mod(Ability.Dexterity));
-        public int MagicPower => Math.Max(0, 2 * Mod(Ability.Intelligence));
+        /// <summary>D&amp;D-style proficiency bonus from a combat skill level: +2 at level 1, +1 per 10 levels.</summary>
+        public static int Proficiency(int skillLevel) => 2 + skillLevel / 10;
 
-        /// <summary>Old name for <see cref="MeleePower"/>.</summary>
-        public int AttackRating => MeleePower;
+        /// <summary>Hit points: 40 + 4 per character level + 3 per Defense level + 10 per CON and 5 per END modifier.</summary>
+        public int MaxHitpoints => Math.Max(10, 40 + 4 * Character.Level + 3 * Skills.Level(SkillId.Defense)
+                                               + 10 * Mod(Ability.Constitution) + 5 * Mod(Ability.Endurance));
 
-        public int DefenseRating => Math.Max(0, GearDefense() + 2 * Mod(Ability.Endurance));
+        /// <summary>Mana for spells: 20 + 3 per Magic level + 10 per INT modifier.</summary>
+        public int MaxMana => Math.Max(10, 20 + 3 * Skills.Level(SkillId.Magic) + 10 * Mod(Ability.Intelligence));
+
+        /// <summary>Mana regained per second: 0.5 + 0.03 per Magic level + 0.25 per WIS modifier.</summary>
+        public double ManaRegen => Math.Max(0.2, 0.5 + 0.03 * Skills.Level(SkillId.Magic) + 0.25 * Mod(Ability.Wisdom));
+
+        /// <summary>Armor Class: 10 + DEX modifier (max +3) + armour (gear defense / 6) + Defense level / 10.</summary>
+        public int ArmorClass => 10 + Math.Min(3, Mod(Ability.Dexterity)) + GearDefense() / 6 + Skills.Level(SkillId.Defense) / 10;
+
+        public ItemDef Weapon => Equipment.GetDef(EquipSlot.MainHand);
+
+        /// <summary>Your weapon decides your style: bows are Archery, staffs are Magic, anything else is Melee.</summary>
+        public CombatStyle Style
+        {
+            get
+            {
+                var w = Weapon;
+                return w == null || w.Style == CombatStyle.None ? CombatStyle.Melee : w.Style;
+            }
+        }
+
+        int StyleLevel(CombatStyle style) => Skills.Level(CombatStyles.Skill(style));
+
+        /// <summary>Attack roll bonus: proficiency + ability modifier + weapon tier.</summary>
+        public int ToHit(CombatStyle style)
+        {
+            var w = Weapon;
+            int weaponTier = w != null && w.Style == style ? w.Tier : 0;
+            return Proficiency(StyleLevel(style)) + Mod(CombatStyles.GoverningAbility(style)) + weaponTier;
+        }
+
+        /// <summary>Flat damage bonus: ability modifier + style level / 10 + (gear power of this style) / 4.</summary>
+        public int DamageBonus(CombatStyle style)
+        {
+            int power = 0;
+            foreach (var def in Equipment.Worn())
+            {
+                bool matches = style == CombatStyle.Magic ? def.Style == CombatStyle.Magic
+                             : style == CombatStyle.Ranged ? def.Ranged
+                             : !def.Ranged && def.Style != CombatStyle.Magic;
+                if (matches) power += def.Attack;
+            }
+            return Mod(CombatStyles.GoverningAbility(style)) + StyleLevel(style) / 10 + power / 4;
+        }
+
+        /// <summary>Spell save DC: 8 + proficiency + INT modifier.</summary>
+        public int SpellSaveDC => 8 + Proficiency(Skills.Level(SkillId.Magic)) + Mod(Ability.Intelligence);
+
+        public int MeleePower => DamageBonus(CombatStyle.Melee);
+        public int RangedPower => DamageBonus(CombatStyle.Ranged);
+        public int MagicPower => DamageBonus(CombatStyle.Magic);
+
+        /// <summary>Old name for the melee attack bonus.</summary>
+        public int AttackRating => ToHit(CombatStyle.Melee);
+
+        public int DefenseRating => ArmorClass;
         public int MagicDefense => Math.Max(0, 2 * Mod(Ability.Wisdom));
 
-        public double Accuracy => Clamp(0.75 + 0.02 * Mod(Ability.Dexterity), 0.5, 0.99);
         public double DamageReduction => Clamp(0.01 * Mod(Ability.Constitution), 0, 0.5);
-        public double Evasion => Clamp(0.05 + 0.02 * Mod(Ability.Agility), 0, 0.6);
+
+        /// <summary>Chance to dodge an attack outright before the monster rolls (Agility).</summary>
+        public double Evasion => Clamp(0.02 * Mod(Ability.Agility), 0, 0.4);
+
         public double AttackSpeed => Math.Max(0.5, 1 + 0.03 * Mod(Ability.Agility));
-        public double CritChance => Clamp(0.05 + 0.01 * Mod(Ability.Perception), 0, 0.75);
-        public double CritDamage => Math.Max(1.25, 1.5 + 0.05 * Mod(Ability.Luck));
+
+        /// <summary>
+        /// Critical range, D&amp;D Champion style: a natural 20 always crits, and each Perception modifier
+        /// above 0 widens it by one (19-20, 18-20...), up to 16-20.
+        /// </summary>
+        public int CritRange => Math.Max(1, Math.Min(5, 1 + Mod(Ability.Perception)));
+
+        public double CritChance => CritRange * 0.05;
+        public double CritDamage => Math.Max(1.5, 2.0 + 0.1 * Mod(Ability.Luck));
+
+        /// <summary>RuneScape-style combat level from your best attack style, Defense and character level.</summary>
+        public int CombatLevel
+        {
+            get
+            {
+                int best = Math.Max(Skills.Level(SkillId.Melee), Math.Max(Skills.Level(SkillId.Archery), Skills.Level(SkillId.Magic)));
+                return Math.Max(1, (best + Skills.Level(SkillId.Defense)) / 2 + Character.Level / 4);
+            }
+        }
 
         // ------------------------------------------------------------------ idle / skilling stats
 

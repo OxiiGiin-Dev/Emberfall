@@ -36,8 +36,8 @@ namespace Emberfall.Core
 
         public int PrestigeStartingPoints => PrestigePointsPerLevel * PrestigeLevel;
 
-        /// <summary>Total skill level needed for the next prestige: 75, then +25 each time.</summary>
-        public int PrestigeRequirement => 75 + 25 * PrestigeLevel;
+        /// <summary>Total skill level needed for the next prestige: 100, then +25 each time.</summary>
+        public int PrestigeRequirement => 100 + 25 * PrestigeLevel;
 
         public bool CanPrestige => Skills.TotalLevel >= PrestigeRequirement;
 

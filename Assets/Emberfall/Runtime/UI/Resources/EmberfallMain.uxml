@@ -21,6 +21,7 @@
             <ui:VisualElement name="nav" class="nav">
                 <ui:Button name="tabCharacter" text="Character" class="nav-tab" />
                 <ui:Button name="tabSkills" text="Skills" class="nav-tab" />
+                <ui:Button name="tabCombat" text="Combat" class="nav-tab" />
                 <ui:Button name="tabTalents" text="Skill points" class="nav-tab" />
                 <ui:Button name="tabStorage" text="Storage" class="nav-tab" />
                 <ui:Button name="tabWorkers" text="Workers" class="nav-tab" />
@@ -79,6 +80,41 @@
                         <ui:ProgressBar name="skillXpBar" class="xp-bar skill-xp-bar" />
                         <ui:ScrollView name="activityList" class="activity-list" />
                     </ui:VisualElement>
+                </ui:VisualElement>
+
+                <ui:VisualElement name="combatPanel" class="panel combat-panel">
+                    <ui:ScrollView name="monsterList" mode="Vertical" horizontal-scroller-visibility="Hidden" class="monster-list" />
+                    <ui:ScrollView name="fightArea" mode="Vertical" horizontal-scroller-visibility="Hidden" class="fight-area">
+                        <ui:Label name="combatTitle" class="panel-title" />
+                        <ui:Label name="combatStyleLabel" class="mode-label" />
+                        <ui:VisualElement class="fighters">
+                            <ui:VisualElement class="fighter">
+                                <ui:Label name="playerFighterName" class="card-title" />
+                                <ui:ProgressBar name="playerHpBar" class="hp-bar" />
+                                <ui:ProgressBar name="manaBar" class="mana-bar" />
+                                <ui:ProgressBar name="playerSwingBar" class="swing-bar" />
+                            </ui:VisualElement>
+                            <ui:Label text="vs" class="versus" />
+                            <ui:VisualElement class="fighter">
+                                <ui:Label name="monsterFighterName" class="card-title" />
+                                <ui:ProgressBar name="monsterHpBar" class="hp-bar monster-hp-bar" />
+                                <ui:ProgressBar name="monsterSwingBar" class="swing-bar" />
+                                <ui:Label name="monsterInfo" class="card-line" />
+                            </ui:VisualElement>
+                        </ui:VisualElement>
+                        <ui:VisualElement class="button-row combat-controls">
+                            <ui:Button name="retreatButton" text="Retreat" class="btn btn-danger" />
+                            <ui:Label text="Auto-eat below:" class="muted eat-label" />
+                            <ui:Button name="eatOff" text="Off" class="btn btn-small" />
+                            <ui:Button name="eat30" text="30%" class="btn btn-small" />
+                            <ui:Button name="eat50" text="50%" class="btn btn-small" />
+                            <ui:Button name="eat70" text="70%" class="btn btn-small" />
+                        </ui:VisualElement>
+                        <ui:Label text="Spells (wield a staff to cast)" class="section-title" />
+                        <ui:VisualElement name="spellRow" class="job-row" />
+                        <ui:Label text="Battle log" class="section-title" />
+                        <ui:VisualElement name="combatFeed" class="combat-feed" />
+                    </ui:ScrollView>
                 </ui:VisualElement>
 
                 <ui:ScrollView name="talentsPanel" class="panel">

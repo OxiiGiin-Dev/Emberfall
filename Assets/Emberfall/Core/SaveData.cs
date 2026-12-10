@@ -13,8 +13,9 @@ namespace Emberfall.Core
         /// <summary>
         /// 2: gold, skill points, talents, prestige, containers, workers.
         /// 3: ten abilities, worn stacks (ammo), toolbelt.
+        /// 4: combat (hit points, mana, target, spell, auto-eat, kill counts).
         /// </summary>
-        public const int CurrentVersion = 3;
+        public const int CurrentVersion = 4;
 
         public int version = CurrentVersion;
         public long savedUtcTicks;
@@ -44,6 +45,13 @@ namespace Emberfall.Core
         public int[] talentRanks;
         public List<ContainerSave> containers = new List<ContainerSave>();
         public List<WorkerSave> workers = new List<WorkerSave>();
+
+        public int playerHp;
+        public double mana;
+        public string combatMonsterId;
+        public string selectedSpellId;
+        public double autoEatThreshold = 0.5;
+        public List<KillCount> kills = new List<KillCount>();
     }
 
     [Serializable]

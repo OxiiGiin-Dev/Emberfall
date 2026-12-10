@@ -18,6 +18,38 @@ namespace Emberfall.Core
         public readonly List<ItemAmount> StarterBackpack = new List<ItemAmount>();
         public readonly List<ItemAmount> StarterBank = new List<ItemAmount>();
         public readonly List<string> StarterToolbelt = new List<string>();
+        public readonly MonsterDatabase Monsters = new MonsterDatabase();
+        public readonly SpellBook Spells = new SpellBook();
+
+        /// <summary>Combat skill level needed per gear tier (Melee for weapons, Archery for bows and arrows,
+        /// Magic for staffs, Defense for armour).</summary>
+        public static int CombatLevelForTier(int tier)
+        {
+            switch (tier)
+            {
+                case 1: return 1;
+                case 2: return 10;
+                case 3: return 20;
+                case 4: return 35;
+                case 5: return 50;
+                case 6: return 65;
+                default: return 80;
+            }
+        }
+
+        /// <summary>Weapon damage dice per tier: 1d6, 1d8, 1d10, 2d6, 2d8, 2d10.</summary>
+        static void WeaponDice(int tier, out int count, out int sides)
+        {
+            switch (tier)
+            {
+                case 1: count = 1; sides = 6; return;
+                case 2: count = 1; sides = 8; return;
+                case 3: count = 1; sides = 10; return;
+                case 4: count = 2; sides = 6; return;
+                case 5: count = 2; sides = 8; return;
+                default: count = 2; sides = 10; return;
+            }
+        }
 
         sealed class Metal
         {
@@ -55,6 +87,8 @@ namespace Emberfall.Core
             c.AddCrafting();
             c.AddRareFinds();
             c.AddSkillcapes();
+            c.AddSpells();
+            c.AddMonsters();
 
             c.StarterToolbelt.Add("bronze_pickaxe");
             c.StarterToolbelt.Add("bronze_hatchet");
@@ -194,12 +228,12 @@ namespace Emberfall.Core
 
         void AddCooking()
         {
-            AddFood("minnow", "Minnows", "Min", 1, 28, 3, 5);
-            AddFood("perch", "Perch", "Per", 12, 65, 7, 15);
-            AddFood("pike", "Pike", "Pik", 24, 85, 9, 25);
-            AddFood("glowfin", "Glowfin", "Glw", 38, 115, 12, 50);
-            AddFood("sailfish", "Sailfish", "Sai", 50, 140, 14, 90);
-            AddFood("ember_eel", "Ember eel", "Eel", 72, 200, 20, 180);
+            AddFood("minnow", "Minnows", "Min", 1, 28, 12, 5);
+            AddFood("perch", "Perch", "Per", 12, 65, 24, 15);
+            AddFood("pike", "Pike", "Pik", 24, 85, 36, 25);
+            AddFood("glowfin", "Glowfin", "Glw", 38, 115, 55, 50);
+            AddFood("sailfish", "Sailfish", "Sai", 50, 140, 75, 90);
+            AddFood("ember_eel", "Ember eel", "Eel", 72, 200, 100, 180);
         }
 
         void AddFood(string key, string name, string icon, int level, double xp, int heals, int value)
@@ -207,7 +241,7 @@ namespace Emberfall.Core
             Items.Add(new ItemDef
             {
                 Id = "cooked_" + key, Name = name, Icon = icon, Type = ItemType.Food, Value = value, Heals = heals,
-                Description = "Heals " + heals + " hitpoints (combat coming soon)."
+                Description = "Heals " + heals + " hit points. Eaten automatically in combat when your health runs low."
             });
             Activity("cook_" + key, "Cook " + name.ToLowerInvariant(), SkillId.Cooking, level, 2.4, xp,
                 Amounts("raw_" + key, 1), Amounts("cooked_" + key, 1));
@@ -276,12 +310,27 @@ namespace Emberfall.Core
                 def.HasSkillRequirement = true;
                 def.RequiredSkill = tool == ToolType.Pickaxe ? SkillId.Mining : SkillId.Woodcutting;
                 def.RequiredSkillLevel = m.ToolLevel;
-                def.Description = "Better " + ToolInfo.Name(tool) + "s work faster and reach better resources.";
+                def.Style = CombatStyle.Melee;
+                def.DiceCount = m.Tier >= 5 ? 2 : 1;
+                def.DiceSides = m.Tier >= 5 ? 2 * m.Tier - 4 : 2 + 2 * m.Tier;
+                def.AttackSeconds = 3.0;
+                def.Description = "Better " + ToolInfo.Name(tool) + "s work faster and reach better resources. Works as a clumsy weapon in a pinch.";
+            }
+            else if (attack > 0)
+            {
+                def.HasSkillRequirement = true;
+                def.RequiredSkill = SkillId.Melee;
+                def.RequiredSkillLevel = CombatLevelForTier(m.Tier);
+                def.Style = CombatStyle.Melee;
+                WeaponDice(m.Tier, out def.DiceCount, out def.DiceSides);
+                def.Description = "A one-handed blade. Deals " + Dice.Text(def.DiceCount, def.DiceSides) + " + STR.";
             }
             else
             {
-                def.RequiredCharacterLevel = m.WearLevel;
-                def.Description = attack > 0 ? "A one-handed blade." : "Metal armour.";
+                def.HasSkillRequirement = true;
+                def.RequiredSkill = SkillId.Defense;
+                def.RequiredSkillLevel = CombatLevelForTier(m.Tier);
+                def.Description = "Metal armour. Raises your Armor Class.";
             }
 
             // Higher tiers carry small ability bonuses, D&D magic-item style.
@@ -321,8 +370,8 @@ namespace Emberfall.Core
             {
                 Id = id, Name = m.Name + " arrows", Icon = ">>", Type = ItemType.Weapon, Tier = m.Tier, Value = 2 * m.Tier,
                 Stackable = true, Slot = EquipSlot.Ammo, Ranged = true, Attack = 2 * m.Tier,
-                RequiredCharacterLevel = m.WearLevel,
-                Description = "Arrows for the ammo slot. The whole stack is worn at once."
+                HasSkillRequirement = true, RequiredSkill = SkillId.Archery, RequiredSkillLevel = CombatLevelForTier(m.Tier),
+                Description = "Arrows for the ammo slot. The whole stack is worn at once. About 1 in 4 is recovered after each shot."
             });
             int level = m.Tier == 1 ? 7 : m.SmithLevel + 7;
             Activity("fletch_" + id, "Fletch " + m.Name.ToLowerInvariant() + " arrows", SkillId.Fletching, level, 3.0, 20 * m.Tier,
@@ -376,6 +425,13 @@ namespace Emberfall.Core
             AddJewellery("gold_amulet", "Gold amulet", "Am", EquipSlot.Neck, 2, 8, 25, "gold_ingot", null, 1,
                 Ability.Constitution, 1, Ability.Constitution, 0, 1);
 
+            AddStaff("birch_staff", "Birch staff", "birch_logs", null, 1, 3, 20, 4, Ability.Intelligence, 0);
+            AddStaff("lapis_staff", "Lapis staff", "ash_logs", "lapis", 2, 15, 60, 8, Ability.Intelligence, 1);
+            AddStaff("jade_staff", "Jade staff", "cedar_logs", "jade", 3, 28, 90, 12, Ability.Wisdom, 1);
+            AddStaff("garnet_staff", "Garnet staff", "ironwood_logs", "garnet", 4, 42, 125, 16, Ability.Intelligence, 1);
+            AddStaff("opal_staff", "Opal staff", "duskwood_logs", "opal", 5, 56, 165, 20, Ability.Intelligence, 2);
+            AddStaff("sunstone_staff", "Sunstone staff", "glimmerwood_logs", "sunstone", 6, 70, 210, 26, Ability.Intelligence, 3);
+
             foreach (var g in Gems)
             {
                 Resource("uncut_" + g.Key, "Uncut " + g.Name.ToLowerInvariant(), "u" + g.Name.Substring(0, 2), g.Value / 2,
@@ -390,6 +446,27 @@ namespace Emberfall.Core
                 AddJewellery(g.Key + "_amulet", g.Name + " amulet", "Am", EquipSlot.Neck, g.Tier, g.CutLevel + 10, g.CutXp + 30,
                     "gold_ingot", g.Key, wear, g.AmuletAbilityA, 1, g.AmuletAbilityB, 1, g.Tier - 2);
             }
+        }
+
+        void AddStaff(string id, string name, string logs, string gem, int tier, int craftLevel, double xp, int power,
+                      Ability bonusAbility, int bonus)
+        {
+            var def = new ItemDef
+            {
+                Id = id, Name = name, Icon = "Stf", Type = ItemType.Weapon, Tier = tier, Value = 30 * tier * tier,
+                Slot = EquipSlot.MainHand, TwoHanded = true, Attack = power, Style = CombatStyle.Magic, AttackSeconds = 3.0,
+                HasSkillRequirement = true, RequiredSkill = SkillId.Magic, RequiredSkillLevel = CombatLevelForTier(tier),
+                Description = "A two-handed spell focus. Wielding it makes you fight with magic."
+            };
+            if (bonus > 0)
+            {
+                def.AbilityBonus = new int[AbilityInfo.Count];
+                def.AbilityBonus[(int)bonusAbility] = bonus;
+            }
+            Items.Add(def);
+            var inputs = gem != null ? Amounts(logs, 3, gem, 1) : Amounts(logs, 3);
+            // Staff ids are created before gems exist, so gems are referenced by id only.
+            Activity("craft_" + id, "Craft " + name.ToLowerInvariant(), SkillId.Crafting, craftLevel, 3.0, xp, inputs, Amounts(id, 1));
         }
 
         void AddJewellery(string id, string name, string icon, EquipSlot slot, int tier, int level, double xp,
@@ -407,6 +484,91 @@ namespace Emberfall.Core
             Items.Add(def);
             var inputs = gem != null ? Amounts(bar, 1, gem, 1) : Amounts(bar, 1);
             Activity("craft_" + id, "Craft " + name.ToLowerInvariant(), SkillId.Crafting, level, 3.0, xp, inputs, Amounts(id, 1));
+        }
+
+        // ------------------------------------------------------------------ spells and monsters
+
+        void AddSpells()
+        {
+            // The first spell is the cantrip: free, and cast whenever you lack mana for your chosen spell.
+            Spells.Add(new SpellDef { Id = "ember_bolt", Name = "Ember Bolt", Level = 1, Mana = 0, DiceCount = 1, DiceSides = 10,
+                Description = "Cantrip. A spark of flame (spell attack). Free to cast." });
+            Spells.Add(new SpellDef { Id = "arcane_darts", Name = "Arcane Darts", Level = 10, Mana = 4, DiceCount = 1, DiceSides = 4,
+                PerHitBonus = 1, Hits = 3, AutoHit = true, Description = "Three darts of force that never miss." });
+            Spells.Add(new SpellDef { Id = "frost_lance", Name = "Frost Lance", Level = 22, Mana = 6, DiceCount = 2, DiceSides = 10,
+                Description = "A spear of ice (spell attack)." });
+            Spells.Add(new SpellDef { Id = "searing_rays", Name = "Searing Rays", Level = 35, Mana = 10, DiceCount = 2, DiceSides = 6,
+                Hits = 3, Description = "Three rays of fire, each with its own spell attack." });
+            Spells.Add(new SpellDef { Id = "thunderburst", Name = "Thunderburst", Level = 48, Mana = 16, DiceCount = 6, DiceSides = 8,
+                SaveForHalf = true, Description = "A crack of thunder. The target makes a save for half damage." });
+            Spells.Add(new SpellDef { Id = "firestorm", Name = "Firestorm", Level = 62, Mana = 24, DiceCount = 9, DiceSides = 8,
+                SaveForHalf = true, Description = "A roaring column of flame. Save for half." });
+            Spells.Add(new SpellDef { Id = "starfall", Name = "Starfall", Level = 80, Mana = 36, DiceCount = 12, DiceSides = 10,
+                SaveForHalf = true, Description = "Calls down burning starmetal. Save for half." });
+        }
+
+        void Monster(string area, string id, string name, int level, int hp, int ac, int toHit, int dice, int sides, int bonus,
+                     double seconds, int save, CombatStyle weak, CombatStyle resist, int goldMin, int goldMax, string description,
+                     params DropDef[] drops)
+        {
+            var m = new MonsterDef
+            {
+                Id = id, Name = name, Area = area, Level = level, Hitpoints = hp, ArmorClass = ac, ToHit = toHit,
+                DiceCount = dice, DiceSides = sides, DamageBonus = bonus, AttackSeconds = seconds, SaveBonus = save,
+                Weakness = weak, Resistance = resist, GoldMin = goldMin, GoldMax = goldMax, Description = description
+            };
+            m.Drops.AddRange(drops);
+            Monsters.Add(m);
+        }
+
+        static DropDef Drop(string id, int min, int max, double chance) => new DropDef(id, min, max, chance);
+
+        void AddMonsters()
+        {
+            const CombatStyle none = CombatStyle.None, melee = CombatStyle.Melee, ranged = CombatStyle.Ranged, magic = CombatStyle.Magic;
+
+            const string ashfield = "Ashfield Outskirts";
+            Monster(ashfield, "field_rat", "Field rat", 2, 12, 8, 0, 1, 2, 0, 2.4, 0, none, none, 1, 6,
+                "A fat rat that's been at the grain stores.", Drop("birch_logs", 1, 2, 0.15));
+            Monster(ashfield, "goblin_skulker", "Goblin skulker", 5, 22, 11, 3, 1, 6, 0, 2.4, 1, magic, none, 3, 12,
+                "Sneaky, cowardly and armed with a rusty knife.",
+                Drop("bronze_arrows", 5, 15, 0.2), Drop("bronze_sword", 1, 1, 0.03), Drop("uncut_lapis", 1, 1, 0.02));
+            Monster(ashfield, "ash_wolf", "Ash wolf", 9, 35, 12, 4, 1, 8, 0, 2.0, 2, ranged, none, 5, 15,
+                "Grey-furred and fast. Keep your distance.",
+                Drop("cooked_minnow", 1, 3, 0.15), Drop("iron_ore", 1, 1, 0.1));
+
+            const string cinderwood = "Cinderwood";
+            Monster(cinderwood, "bandit_cutthroat", "Bandit cutthroat", 15, 60, 13, 5, 1, 10, 1, 2.4, 2, magic, melee, 15, 40,
+                "Wears stolen leathers and parries well.",
+                Drop("iron_ingot", 1, 2, 0.1), Drop("iron_arrows", 10, 20, 0.15), Drop("uncut_jade", 1, 1, 0.03), Drop("iron_sword", 1, 1, 0.03));
+            Monster(cinderwood, "thornback_boar", "Thornback boar", 22, 90, 14, 6, 2, 6, 1, 2.8, 3, melee, ranged, 10, 30,
+                "Its spiny hide turns arrows aside.",
+                Drop("cooked_perch", 1, 3, 0.25), Drop("ash_logs", 2, 4, 0.15));
+            Monster(cinderwood, "ember_sprite", "Ember sprite", 28, 80, 15, 7, 2, 6, 2, 2.0, 4, ranged, magic, 20, 50,
+                "A flickering fire spirit. Spells only feed it.",
+                Drop("coal", 2, 5, 0.2), Drop("uncut_garnet", 1, 1, 0.04));
+
+            const string duskmire = "Duskmire";
+            Monster(duskmire, "bog_troll", "Bog troll", 38, 180, 15, 8, 2, 8, 3, 3.0, 4, magic, melee, 40, 100,
+                "Shrugs off blades. Hates fire.",
+                Drop("cindersteel_ingot", 1, 2, 0.1), Drop("cooked_pike", 1, 2, 0.2));
+            Monster(duskmire, "duskmire_witch", "Duskmire witch", 45, 150, 14, 9, 3, 6, 3, 2.6, 6, melee, magic, 50, 120,
+                "Wards herself against magic, but not against steel.",
+                Drop("uncut_opal", 1, 1, 0.03), Drop("moonsilver_ore", 1, 3, 0.15), Drop("duskwood_logs", 1, 2, 0.1));
+            Monster(duskmire, "ironhide_golem", "Ironhide golem", 55, 300, 18, 10, 2, 10, 4, 3.2, 5, magic, ranged, 60, 150,
+                "Arrows plink off its plating.",
+                Drop("moonsilver_ingot", 1, 2, 0.15), Drop("starmetal_ore", 1, 1, 0.08));
+
+            const string vents = "Emberdeep Vents";
+            Monster(vents, "magma_drake", "Magma drake", 68, 420, 18, 12, 3, 10, 4, 3.0, 7, ranged, magic, 120, 300,
+                "A young drake that bathes in lava.",
+                Drop("starmetal_ingot", 1, 1, 0.1), Drop("emberheart_ore", 1, 1, 0.05), Drop("uncut_sunstone", 1, 1, 0.02));
+            Monster(vents, "ashen_revenant", "Ashen revenant", 80, 520, 19, 13, 4, 8, 5, 2.8, 8, magic, ranged, 150, 400,
+                "A fallen knight of old Emberfall, still burning.",
+                Drop("emberheart_ore", 1, 2, 0.1), Drop("starmetal_arrows", 10, 25, 0.15));
+            Monster(vents, "cinder_wyrm", "The Cinder Wyrm", 95, 900, 21, 15, 4, 12, 6, 3.2, 10, ranged, melee, 400, 1000,
+                "The ancient dragon beneath Emberfall.",
+                Drop("emberheart_ingot", 1, 2, 0.15), Drop("uncut_sunstone", 1, 1, 0.06));
         }
 
         // ------------------------------------------------------------------ rare finds and skillcapes
@@ -516,9 +678,11 @@ namespace Emberfall.Core
             {
                 Id = id, Name = name, Icon = icon, Type = ItemType.Weapon, Tier = tier, Value = 15 * tier,
                 Slot = EquipSlot.MainHand, TwoHanded = true, Ranged = true, Attack = attack,
-                RequiredCharacterLevel = 1 + (tier - 1) * 5,
-                Description = "A two-handed bow. Pair it with arrows in the ammo slot. Ranged combat is coming soon."
+                Style = CombatStyle.Ranged, AttackSeconds = 2.0,
+                HasSkillRequirement = true, RequiredSkill = SkillId.Archery, RequiredSkillLevel = CombatLevelForTier(tier),
+                Description = "A two-handed bow. Needs arrows in the ammo slot."
             };
+            WeaponDice(tier, out def.DiceCount, out def.DiceSides);
             if (dexBonus > 0)
             {
                 def.AbilityBonus = new int[AbilityInfo.Count];

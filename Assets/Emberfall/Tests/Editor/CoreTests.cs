@@ -296,7 +296,7 @@ namespace Emberfall.Tests
         public void Prestige_ResetsRunButKeepsCharacter()
         {
             var game = NewGame();
-            game.Skills.AddXp(SkillId.Mining, XpTable.XpForLevel(80));
+            game.Skills.AddXp(SkillId.Mining, XpTable.XpForLevel(99));
             Assert.IsTrue(game.CanPrestige);
             game.Gold = 500;
             game.Talents.AddPoints(5);
@@ -463,6 +463,7 @@ namespace Emberfall.Tests
             var content = GameContent.Create();
             foreach (var skill in SkillInfo.All)
             {
+                if (SkillInfo.Category(skill) == SkillCategory.Combat) continue;
                 int highest = 0;
                 foreach (var a in content.Activities.ForSkill(skill)) highest = System.Math.Max(highest, a.Level);
                 Assert.GreaterOrEqual(highest, 70, SkillInfo.Name(skill) + " tops out too early");
@@ -492,6 +493,113 @@ namespace Emberfall.Tests
             Assert.AreEqual(1, game.Backpack.Count("bronze_ingot"));
             Assert.AreEqual(4, game.Bank.Count("cooked_minnow"));
             Assert.AreEqual(2, game.Bank.Count("moonsilver_ore"));
+        }
+            static void Wield(EmberfallGame game, string itemId, int count = 1)
+        {
+            game.Backpack.Add(itemId, count);
+            Assert.IsTrue(game.Equip(IndexOf(game, itemId)), "could not equip " + itemId);
+        }
+
+        [Test]
+        public void Melee_KillsRats_ForXpAndGold()
+        {
+            var game = NewGame();
+            Wield(game, "bronze_sword");
+            Assert.AreEqual(CombatStyle.Melee, game.Style);
+            Assert.IsTrue(game.StartCombat("field_rat"));
+            game.Tick(600);
+            Assert.Greater(game.Kills("field_rat"), 0);
+            Assert.Greater(game.Skills.Xp(SkillId.Melee), 0);
+            Assert.Greater(game.Skills.Xp(SkillId.Defense), 0);
+            Assert.Greater(game.Gold, 0);
+            Assert.IsTrue(game.InCombat);
+        }
+
+        [Test]
+        public void Archery_UsesUpArrows()
+        {
+            var game = NewGame();
+            Wield(game, "birch_shortbow");
+            Assert.IsFalse(game.StartCombat("field_rat"), "a bow without arrows should refuse to fight");
+            Wield(game, "bronze_arrows", 200);
+            Assert.AreEqual(CombatStyle.Ranged, game.Style);
+            Assert.IsTrue(game.StartCombat("field_rat"));
+            game.Tick(120);
+            Assert.Less(game.Equipment.GetStack(EquipSlot.Ammo).count, 200);
+            Assert.Greater(game.Skills.Xp(SkillId.Archery), 0);
+        }
+
+        [Test]
+        public void Magic_FallsBackToTheFreeCantrip()
+        {
+            var game = NewGame();
+            Wield(game, "birch_staff");
+            Assert.AreEqual(CombatStyle.Magic, game.Style);
+            Assert.IsFalse(game.SelectSpell("starfall"));
+            Assert.AreEqual("ember_bolt", game.ActiveSpell.Id);
+            Assert.IsTrue(game.StartCombat("field_rat"));
+            game.Tick(300);
+            Assert.Greater(game.Skills.Xp(SkillId.Magic), 0);
+            Assert.Greater(game.Kills("field_rat"), 0);
+        }
+
+        [Test]
+        public void Losing_RetreatsWithoutLosingItems()
+        {
+            var game = NewGame();
+            game.Bank.Clear();
+            Assert.IsTrue(game.StartCombat("cinder_wyrm"));
+            game.Tick(600);
+            Assert.IsFalse(game.InCombat);
+            Assert.AreEqual(game.MaxHitpoints, game.PlayerHp);
+        }
+
+        [Test]
+        public void AutoEat_UsesFoodFromTheBackpack()
+        {
+            var game = NewGame();
+            game.Backpack.Add("cooked_minnow", 10);
+            game.SetAutoEat(0.7);
+            Assert.IsTrue(game.StartCombat("ash_wolf"));
+            game.Tick(300);
+            Assert.Less(game.Backpack.Count("cooked_minnow"), 10);
+        }
+
+        [Test]
+        public void CritRange_WidensWithPerception()
+        {
+            var game = new EmberfallGame(GameContent.Create(), 5);
+            game.NewGame();
+            Assert.AreEqual(1, game.CritRange);
+            for (int i = 0; i < 7; i++) game.IncreaseAbility(Ability.Perception);
+            game.ConfirmAbilities();
+            Assert.AreEqual(3, game.CritRange); // PER 15 = +2 modifier: crits on 18-20
+        }
+
+        [Test]
+        public void EveryMonsterDrop_ReferencesRealItems()
+        {
+            var content = GameContent.Create();
+            Assert.Greater(content.Monsters.All.Count, 0);
+            foreach (var m in content.Monsters.All)
+                foreach (var d in m.Drops) Assert.IsTrue(content.Items.Contains(d.ItemId), m.Id + " drops " + d.ItemId);
+        }
+
+        [Test]
+        public void SaveLoad_ResumesCombat()
+        {
+            var game = NewGame();
+            Wield(game, "bronze_sword");
+            Assert.IsTrue(game.StartCombat("field_rat"));
+            game.SetAutoEat(0.3);
+            game.Tick(30);
+            var save = game.ToSave(System.DateTime.UtcNow);
+            var loaded = new EmberfallGame(GameContent.Create(), 2);
+            loaded.Load(save);
+            Assert.IsTrue(loaded.InCombat);
+            Assert.AreEqual("field_rat", loaded.CombatTarget.Id);
+            Assert.AreEqual(0.3, loaded.AutoEatThreshold, 1e-9);
+            Assert.AreEqual(game.Kills("field_rat"), loaded.Kills("field_rat"));
         }
     }
 }

@@ -77,6 +77,7 @@ namespace Emberfall.Core
         void ResetRun()
         {
             StopActivity(null);
+            StopCombat(null);
             Skills.Reset();
             Talents.Reset(PrestigeStartingPoints);
             Backpack.Clear();
@@ -93,6 +94,7 @@ namespace Emberfall.Core
                 var def = Def(id);
                 if (def != null) Toolbelt.Set(def.Tool, def.Id);
             }
+            ResetVitals();
             Touch();
         }
 
@@ -309,6 +311,7 @@ namespace Emberfall.Core
                 return false;
             }
             if (CurrentActivity != a) _progressSeconds = 0;
+            StopCombat(null);
             CurrentActivity = a;
             Say("You begin: " + a.Name + ".");
             Touch();
@@ -329,6 +332,7 @@ namespace Emberfall.Core
         {
             if (deltaSeconds <= 0) return;
             TickPlayer(deltaSeconds);
+            TickCombat(deltaSeconds);
             TickWorkers(deltaSeconds);
         }
 
@@ -436,7 +440,7 @@ namespace Emberfall.Core
             if (secondsAway < 5) return null;
             bool anyWorker = false;
             foreach (var w in Workers) if (w.Hired && !w.Paused && w.ActivityId != null) anyWorker = true;
-            if (CurrentActivity == null && !anyWorker) return null;
+            if (CurrentActivity == null && !InCombat && !anyWorker) return null;
 
             double seconds = Math.Min(secondsAway, OfflineCapSeconds);
             var items = new Dictionary<string, int>();
@@ -465,8 +469,9 @@ namespace Emberfall.Core
                 var def = Def(kv.Key);
                 parts.Add(kv.Value + " x " + (def != null ? def.Name : kv.Key));
             }
-            double wages = goldBefore - Gold;
-            if (wages >= 1) parts.Add(Math.Round(wages).ToString("N0") + " gold paid in wages");
+            double goldChange = Gold - goldBefore;
+            if (goldChange >= 1) parts.Add("+" + Math.Round(goldChange).ToString("N0") + " gold");
+            else if (goldChange <= -1) parts.Add(Math.Round(-goldChange).ToString("N0") + " gold spent on wages");
             int levelsGained = Skills.TotalLevel - totalBefore;
             string head = "While you were away (" + FormatDuration(seconds) + "): ";
             string tail = levelsGained > 0 ? " (+" + levelsGained + " skill levels)" : "";
@@ -538,6 +543,7 @@ namespace Emberfall.Core
             save.activityProgress = _progressSeconds;
             save.gold = Gold;
             save.prestigeLevel = PrestigeLevel;
+            WriteCombat(save);
             save.containers = new List<ContainerSave>();
             foreach (var c in Containers) save.containers.Add(c.ToSave());
             save.workers = new List<WorkerSave>();
@@ -564,6 +570,8 @@ namespace Emberfall.Core
 
             foreach (var c in Containers) c.Load(FindContainerSave(save, c.Skill), Content.Items);
             foreach (var w in Workers) w.Load(FindWorkerSave(save, w.Skill));
+
+            ReadCombat(save);
 
             // Saves from before skill points existed: award one point per level already earned.
             if (save.version < 2) Talents.AddPoints(Skills.TotalLevel - SkillInfo.Count);
