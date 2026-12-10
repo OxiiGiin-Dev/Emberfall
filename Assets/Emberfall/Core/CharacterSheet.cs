@@ -5,7 +5,8 @@ namespace Emberfall.Core
     /// <summary>
     /// The player's character: ability scores, character level and stat points.
     ///
-    /// Creation uses D&amp;D 5e point-buy: every score starts at 8, the player has 27 points,
+    /// Creation uses D&amp;D 5e-style point-buy across ten abilities: every score starts at 8,
+    /// the player has 45 points (the 5e budget of 27 scaled from six abilities to ten),
     /// and no score can go above 15. After confirming, each character level grants
     /// stat points that raise a score by 1 each (up to MaxScore). Points are staged as
     /// "pending" until the player confirms, so mistakes can be undone.
@@ -14,7 +15,7 @@ namespace Emberfall.Core
     {
         public const int CreationBaseScore = 8;
         public const int CreationMaxScore = 15;
-        public const int CreationPointBudget = 27;
+        public const int CreationPointBudget = 45;
         public const int MaxScore = 30;
         public const int PointsPerLevel = 1;
 
@@ -177,18 +178,39 @@ namespace Emberfall.Core
             save.unspentPoints = UnspentPoints;
         }
 
-        public void ReadFrom(SaveData save)
+        /// <summary>
+        /// Loads the sheet. Returns true if the save came from before the current ability list,
+        /// in which case the new abilities start at 8 and the extra creation points are handed out.
+        /// </summary>
+        public bool ReadFrom(SaveData save)
         {
             ResetToCreation();
             if (!string.IsNullOrEmpty(save.characterName)) Name = save.characterName;
-            if (save.baseScores != null && save.baseScores.Length == AbilityInfo.Count)
-            {
-                for (int i = 0; i < AbilityInfo.Count; i++)
-                    _base[i] = Math.Max(1, Math.Min(MaxScore, save.baseScores[i]));
-            }
+            int saved = save.baseScores != null ? Math.Min(save.baseScores.Length, AbilityInfo.Count) : 0;
+            for (int i = 0; i < saved; i++)
+                _base[i] = Math.Max(1, Math.Min(MaxScore, save.baseScores[i]));
             CreationComplete = save.creationComplete;
             Xp = Math.Max(0, save.characterXp);
             UnspentPoints = Math.Max(0, save.unspentPoints);
+
+            bool migrated = save.baseScores != null && saved < AbilityInfo.Count;
+            if (migrated && CreationComplete)
+            {
+                bool withinPointBuy = true;
+                for (int i = 0; i < AbilityInfo.Count; i++)
+                    if (_base[i] < CreationBaseScore || _base[i] > CreationMaxScore) withinPointBuy = false;
+                if (withinPointBuy && CreationPointsRemaining >= 0)
+                {
+                    // Reopen point-buy so the player can spend the larger budget on the new abilities.
+                    CreationComplete = false;
+                }
+                else
+                {
+                    // Scores already went past point-buy limits: give the budget difference as level-up points.
+                    UnspentPoints += CreationPointBudget - 27;
+                }
+            }
+            return migrated;
         }
     }
 }

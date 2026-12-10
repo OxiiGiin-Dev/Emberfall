@@ -285,32 +285,86 @@ Label {
     font-size: 12px;
 }
 
+.character-columns {
+    flex-direction: row;
+    align-items: flex-start;
+}
+
+.abilities-column {
+    flex-grow: 1;
+    flex-shrink: 1;
+}
+
+.stats-column {
+    width: 290px;
+    flex-shrink: 0;
+    margin-left: 16px;
+    padding-left: 12px;
+    border-left-width: 1px;
+    border-color: #3a2c22;
+}
+
+.first-section {
+    margin-top: 0;
+}
+
+.stat-effects {
+    flex-grow: 1;
+    flex-shrink: 1;
+    justify-content: center;
+    color: var(--muted);
+}
+
+.stat-effect-line {
+    font-size: 11px;
+    color: var(--muted);
+    margin: 0;
+    padding: 0;
+}
+
+.stat-short,
+.stat-full {
+    margin: 0;
+    padding: 0;
+}
+
+.stat-short {
+    font-size: 15px;
+    -unity-font-style: bold;
+    color: var(--ember);
+}
+
+.stat-full {
+    font-size: 11px;
+    color: var(--muted);
+}
+
 .stat-row {
     flex-direction: row;
     align-items: center;
-    height: 36px;
+    height: 42px;
     border-bottom-width: 1px;
     border-color: #2f251d;
 }
 
 .stat-name {
-    width: 150px;
-    -unity-font-style: bold;
+    width: 96px;
+    justify-content: center;
 }
 
 .stat-score {
-    width: 80px;
+    width: 64px;
     font-size: 18px;
     -unity-font-style: bold;
 }
 
 .stat-gear {
-    width: 60px;
+    width: 44px;
     color: var(--good);
 }
 
 .stat-mod {
-    width: 60px;
+    width: 48px;
     font-size: 16px;
     color: var(--ember);
 }
@@ -329,13 +383,14 @@ Label {
 
 .derived-row {
     flex-direction: row;
-    height: 24px;
+    height: 21px;
     align-items: center;
 }
 
 .derived-label {
-    width: 200px;
+    width: 150px;
     color: var(--muted);
+    font-size: 12px;
 }
 
 .derived-value {
@@ -464,12 +519,39 @@ Label {
 /* ---------- side: equipment + backpack ---------- */
 
 .side {
-    width: 230px;
+    flex-direction: row;
     background-color: var(--panel);
     border-width: 1px;
     border-color: var(--border);
     border-radius: 6px;
     padding: 8px 4px;
+}
+
+.side-column {
+    flex-shrink: 0;
+}
+
+.equip-column {
+    width: 176px;
+    margin-right: 6px;
+    padding-right: 6px;
+    border-right-width: 1px;
+    border-color: #3a2c22;
+}
+
+.pack-column {
+    width: 222px;
+}
+
+.side-header {
+    flex-direction: row;
+    align-items: center;
+    margin-bottom: 2px;
+}
+
+.backpack-count {
+    font-size: 11px;
+    margin-right: 4px;
 }
 
 .side-title {
@@ -485,6 +567,32 @@ Label {
     margin-bottom: 8px;
 }
 
+.equip-silhouette {
+    position: absolute;
+    left: 0;
+    top: 0;
+    right: 0;
+    bottom: 0;
+}
+
+.toolbelt {
+    flex-direction: row;
+    justify-content: center;
+    flex-shrink: 0;
+    margin-bottom: 6px;
+}
+
+.gear-summary {
+    font-size: 11px;
+    color: var(--muted);
+    white-space: normal;
+    margin: 4px;
+}
+
+.slot--blocked {
+    opacity: 0.3;
+}
+
 .equip-row {
     flex-direction: row;
 }
@@ -493,6 +601,14 @@ Label {
     width: 216px;
     flex-shrink: 0;
     align-self: center;
+}
+
+.slot-qty--k {
+    color: #ffffff;
+}
+
+.slot-qty--m {
+    color: #4fd17a;
 }
 
 /* ---------- slots ---------- */
@@ -714,4 +830,55 @@ Label {
 
 .job-row .btn {
     margin: 2px 4px 2px 0;
+}
+
+/* ---------- skills extras ---------- */
+
+.skill-speed-row {
+    flex-direction: row;
+    align-items: center;
+    margin-top: 4px;
+}
+
+/* ---------- right-click menu ---------- */
+
+.menu-layer {
+    position: absolute;
+    left: 0;
+    top: 0;
+    right: 0;
+    bottom: 0;
+}
+
+.context-menu {
+    position: absolute;
+    min-width: 170px;
+    padding: 4px 0;
+    background-color: #1a1410;
+    border-width: 1px;
+    border-color: var(--ember);
+    border-radius: 4px;
+}
+
+.context-title {
+    color: var(--ember);
+    -unity-font-style: bold;
+    padding: 2px 10px 4px 10px;
+    border-bottom-width: 1px;
+    border-color: var(--border);
+    margin-bottom: 2px;
+}
+
+.context-item {
+    background-color: rgba(0, 0, 0, 0);
+    border-width: 0;
+    border-radius: 0;
+    margin: 0;
+    padding: 4px 10px;
+    color: var(--text);
+    -unity-text-align: middle-left;
+}
+
+.context-item:hover {
+    background-color: var(--ember-dark);
 }

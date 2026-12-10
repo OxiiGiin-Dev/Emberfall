@@ -10,8 +10,11 @@ namespace Emberfall.Core
     [Serializable]
     public class SaveData
     {
-        /// <summary>2: gold, skill points, talents, prestige, containers, workers.</summary>
-        public const int CurrentVersion = 2;
+        /// <summary>
+        /// 2: gold, skill points, talents, prestige, containers, workers.
+        /// 3: ten abilities, worn stacks (ammo), toolbelt.
+        /// </summary>
+        public const int CurrentVersion = 3;
 
         public int version = CurrentVersion;
         public long savedUtcTicks;
@@ -26,7 +29,10 @@ namespace Emberfall.Core
 
         public ItemStack[] backpack;
         public List<ItemStack> bank = new List<ItemStack>();
+        /// <summary>Version 1-2 worn items (ids only). Read for migration, no longer written.</summary>
         public string[] equipment;
+        public ItemStack[] worn;
+        public string[] toolbelt;
 
         public bool bankLink = true;
         public string activityId;

@@ -6,13 +6,11 @@ namespace Emberfall.Core
     /// <summary>
     /// The whole game simulation: character, skills, storage and the idle activity loop.
     /// Engine-free so it can be unit tested and simulated offline.
-    /// Economy, talents, prestige, containers and workers live in EmberfallGame.Economy.cs.
+    /// Derived stats live in EmberfallGame.Stats.cs; items and equipment in EmberfallGame.Items.cs;
+    /// economy, talents, prestige, containers and workers in EmberfallGame.Economy.cs.
     /// </summary>
     public sealed partial class EmberfallGame
     {
-        /// <summary>Offline progress is capped so a long break doesn't break the economy.</summary>
-        public const double MaxOfflineSeconds = 8 * 60 * 60;
-
         public readonly GameContent Content;
         public readonly CharacterSheet Character = new CharacterSheet();
         public readonly SkillSet Skills = new SkillSet();
@@ -20,6 +18,7 @@ namespace Emberfall.Core
         public readonly Backpack Backpack;
         public readonly Bank Bank;
         public readonly Equipment Equipment;
+        public readonly Toolbelt Toolbelt;
         public readonly GatherContainer[] Containers;
         public readonly Worker[] Workers;
 
@@ -31,6 +30,9 @@ namespace Emberfall.Core
 
         public double Gold;
         public int PrestigeLevel;
+
+        /// <summary>A one-off message produced while loading (for example a save migration).</summary>
+        public string LoadNotice { get; private set; }
 
         /// <summary>Bumped on every state change so the UI knows when to redraw.</summary>
         public int Revision { get; private set; }
@@ -50,6 +52,7 @@ namespace Emberfall.Core
             Backpack = new Backpack(content.Items);
             Bank = new Bank(content.Items);
             Equipment = new Equipment(content.Items);
+            Toolbelt = new Toolbelt(content.Items);
             Containers = new GatherContainer[ContainerInfo.Skills.Length];
             Workers = new Worker[ContainerInfo.Skills.Length];
             for (int i = 0; i < ContainerInfo.Skills.Length; i++)
@@ -67,7 +70,7 @@ namespace Emberfall.Core
             Character.ResetToCreation();
             PrestigeLevel = 0;
             ResetRun();
-            Say("Welcome to Emberfall. Spend your 27 ability points, then pick a skill to train.");
+            Say("Welcome to Emberfall. Spend your " + CharacterSheet.CreationPointBudget + " ability points, then pick a skill to train.");
         }
 
         /// <summary>Resets everything a prestige resets: skills, talents, items, gold, containers, workers.</summary>
@@ -79,11 +82,17 @@ namespace Emberfall.Core
             Backpack.Clear();
             Bank.Clear();
             Equipment.Clear();
+            Toolbelt.Clear();
             foreach (var c in Containers) c.Reset();
             foreach (var w in Workers) w.Reset();
             Gold = 0;
             foreach (var item in Content.StarterBackpack) Backpack.Add(item.ItemId, item.Count);
             foreach (var item in Content.StarterBank) Bank.Add(item.ItemId, item.Count);
+            foreach (var id in Content.StarterToolbelt)
+            {
+                var def = Def(id);
+                if (def != null) Toolbelt.Set(def.Tool, def.Id);
+            }
             Touch();
         }
 
@@ -108,55 +117,6 @@ namespace Emberfall.Core
             return i < 0 ? null : Workers[i];
         }
 
-        // ------------------------------------------------------------------ derived stats
-
-        public int EffectiveScore(Ability a)
-        {
-            int score = Character.BaseScore(a);
-            foreach (var def in Equipment.Worn()) score += def.Bonus(a);
-            return score;
-        }
-
-        public int Mod(Ability a) => AbilityInfo.Modifier(EffectiveScore(a));
-
-        public int EquipmentBonus(Ability a)
-        {
-            int bonus = 0;
-            foreach (var def in Equipment.Worn()) bonus += def.Bonus(a);
-            return bonus;
-        }
-
-        public int MaxHitpoints => Math.Max(10, 50 + 5 * (Character.Level - 1) + 10 * Mod(Ability.Constitution));
-
-        public int AttackRating
-        {
-            get
-            {
-                int attack = 0;
-                foreach (var def in Equipment.Worn()) attack += def.Attack;
-                return Math.Max(0, attack + 2 * Mod(Ability.Strength));
-            }
-        }
-
-        public int DefenseRating
-        {
-            get
-            {
-                int defense = 0;
-                foreach (var def in Equipment.Worn()) defense += def.Defense;
-                return Math.Max(0, defense + 2 * Mod(Ability.Dexterity));
-            }
-        }
-
-        public double GatheringSpeed => Math.Max(0.5, 1 + 0.04 * Mod(Ability.Dexterity) + Talents.Value(TalentId.SwiftHands));
-        public double ProductionSpeed => Math.Max(0.5, 1 + 0.04 * Mod(Ability.Intelligence) + Talents.Value(TalentId.Artisan));
-
-        public double XpMultiplier => Math.Max(0.5, 1 + 0.03 * Mod(Ability.Wisdom) + Talents.Value(TalentId.Scholar)
-                                                     + PrestigeXpBonusPerLevel * PrestigeLevel);
-
-        public double BonusYieldChance => Math.Max(0, 0.02 * Mod(Ability.Charisma) + Talents.Value(TalentId.Prospector));
-        public double ConservationChance => Talents.Value(TalentId.Conservation);
-
         // ------------------------------------------------------------------ requirements
 
         public bool MeetsRequirements(ItemDef def, out string reason)
@@ -175,7 +135,7 @@ namespace Emberfall.Core
             return true;
         }
 
-        /// <summary>Best usable tool tier of a type carried in the backpack or worn. 0 if none.</summary>
+        /// <summary>Best usable tool tier of a type on the toolbelt, in the backpack or worn. 0 if none.</summary>
         public int BestToolTier(ToolType tool)
         {
             int best = 0;
@@ -189,6 +149,8 @@ namespace Emberfall.Core
             }
             foreach (var def in Equipment.Worn())
                 if (def.Tool == tool && def.ToolTier > best && MeetsRequirements(def, out unused)) best = def.ToolTier;
+            var belt = Toolbelt.GetDef(tool);
+            if (belt != null && belt.ToolTier > best && MeetsRequirements(belt, out unused)) best = belt.ToolTier;
             return best;
         }
 
@@ -305,9 +267,10 @@ namespace Emberfall.Core
             return true;
         }
 
+        /// <summary>Speed for this activity: the skill's speed (abilities, talents) times the tool bonus.</summary>
         public double SpeedMultiplier(ActivityDef a)
         {
-            double speed = a.IsGathering ? GatheringSpeed : ProductionSpeed;
+            double speed = SkillSpeed(a.Skill);
             if (a.Tool != ToolType.None)
             {
                 int extraTiers = Math.Max(0, BestToolTier(a.Tool) - a.ToolTier);
@@ -400,6 +363,8 @@ namespace Emberfall.Core
             var container = OutputContainer(a);
             foreach (var output in a.Outputs) Store(output.ItemId, output.Count * batches, container);
 
+            if (a.IsGathering) RollRareFind(a.Skill);
+
             double xp = a.Xp * XpMultiplier;
             int skillLevels = Skills.AddXp(a.Skill, xp);
             XpGained?.Invoke(a.Skill, xp);
@@ -408,6 +373,8 @@ namespace Emberfall.Core
                 Talents.AddPoints(skillLevels);
                 Say("Level up! " + SkillInfo.Name(a.Skill) + " is now level " + Skills.Level(a.Skill)
                     + ". +" + skillLevels + " skill point" + (skillLevels > 1 ? "s" : "") + ".");
+                if (Skills.Level(a.Skill) >= XpTable.MaxLevel)
+                    Say("You've mastered " + SkillInfo.Name(a.Skill) + "! Claim its skillcape on the Skills tab.");
             }
 
             int charLevels = Character.AddXp(xp * CharacterSheet.CharacterXpShare);
@@ -415,6 +382,15 @@ namespace Emberfall.Core
                 Say("Character level " + Character.Level + "! You gained " + charLevels * CharacterSheet.PointsPerLevel + " ability point(s).");
 
             Touch();
+        }
+
+        void RollRareFind(SkillId skill)
+        {
+            var rareId = Content.RareFind(skill);
+            if (rareId == null || _rng.NextDouble() >= RareFindChance) return;
+            Store(rareId, 1, null);
+            var def = Def(rareId);
+            Say("Rare find! You discover a " + (def != null ? def.Name.ToLowerInvariant() : rareId) + ".");
         }
 
         /// <summary>Puts output in the container first (if any), then the backpack, then the bank when Bank Link is on.</summary>
@@ -433,7 +409,8 @@ namespace Emberfall.Core
         }
 
         /// <summary>
-        /// Simulates time spent away. Returns a readable summary, or null if nothing happened.
+        /// Simulates time spent away, up to <see cref="OfflineCapSeconds"/>. Returns a readable summary,
+        /// or null if nothing happened.
         /// </summary>
         public string ApplyOfflineProgress(double secondsAway)
         {
@@ -442,7 +419,7 @@ namespace Emberfall.Core
             foreach (var w in Workers) if (w.Hired && !w.Paused && w.ActivityId != null) anyWorker = true;
             if (CurrentActivity == null && !anyWorker) return null;
 
-            double seconds = Math.Min(secondsAway, MaxOfflineSeconds);
+            double seconds = Math.Min(secondsAway, OfflineCapSeconds);
             var items = new Dictionary<string, int>();
             var xp = new Dictionary<SkillId, double>();
             Action<string, int> onItem = (id, n) => { int c; items.TryGetValue(id, out c); items[id] = c + n; };
@@ -474,169 +451,16 @@ namespace Emberfall.Core
             int levelsGained = Skills.TotalLevel - totalBefore;
             string head = "While you were away (" + FormatDuration(seconds) + "): ";
             string tail = levelsGained > 0 ? " (+" + levelsGained + " skill levels)" : "";
+            if (secondsAway > seconds) tail += " Your offline cap is " + FormatDuration(OfflineCapSeconds) + " (Endurance raises it).";
             return head + string.Join(", ", parts) + tail;
         }
 
-        static string FormatDuration(double seconds)
+        public static string FormatDuration(double seconds)
         {
             var t = TimeSpan.FromSeconds(seconds);
             if (t.TotalHours >= 1) return (int)t.TotalHours + "h " + t.Minutes + "m";
             if (t.TotalMinutes >= 1) return t.Minutes + "m " + t.Seconds + "s";
             return t.Seconds + "s";
-        }
-
-        // ------------------------------------------------------------------ storage actions
-
-        public bool Equip(int backpackIndex)
-        {
-            var stack = Backpack.Get(backpackIndex);
-            if (stack.IsEmpty) return false;
-            var def = Def(stack.itemId);
-            if (def == null || !def.IsEquippable)
-            {
-                Say("You can't wear that.");
-                return false;
-            }
-            string reason;
-            if (!MeetsRequirements(def, out reason))
-            {
-                Say(reason);
-                return false;
-            }
-
-            var previous = Equipment.Get(def.Slot);
-            if (def.Stackable && stack.count > 1)
-            {
-                if (previous != null && Backpack.SpaceFor(previous) <= 0)
-                {
-                    Say("You need a free backpack slot to swap that.");
-                    return false;
-                }
-                Backpack.Set(backpackIndex, new ItemStack(stack.itemId, stack.count - 1));
-                if (previous != null) Backpack.Add(previous, 1);
-            }
-            else
-            {
-                Backpack.Set(backpackIndex, previous != null ? new ItemStack(previous, 1) : ItemStack.Empty);
-            }
-            Equipment.Set(def.Slot, def.Id);
-            Touch();
-            return true;
-        }
-
-        public bool EquipFromBank(int bankIndex)
-        {
-            if (bankIndex < 0 || bankIndex >= Bank.UsedSlots) return false;
-            var stack = Bank.Get(bankIndex);
-            var def = Def(stack.itemId);
-            if (def == null || !def.IsEquippable)
-            {
-                Say("You can't wear that.");
-                return false;
-            }
-            string reason;
-            if (!MeetsRequirements(def, out reason))
-            {
-                Say(reason);
-                return false;
-            }
-            var previous = Equipment.Get(def.Slot);
-            if (previous != null && !Bank.CanAdd(previous))
-            {
-                Say("Your bank is full.");
-                return false;
-            }
-            Bank.Remove(def.Id, 1);
-            if (previous != null) Bank.Add(previous, 1);
-            Equipment.Set(def.Slot, def.Id);
-            Touch();
-            return true;
-        }
-
-        public bool Unequip(EquipSlot slot, bool toBank)
-        {
-            var id = Equipment.Get(slot);
-            if (id == null) return false;
-            if (toBank)
-            {
-                if (!Bank.Add(id, 1))
-                {
-                    Say("Your bank is full.");
-                    return false;
-                }
-            }
-            else if (Backpack.Add(id, 1) == 0)
-            {
-                Say("Your backpack is full.");
-                return false;
-            }
-            Equipment.Set(slot, null);
-            Touch();
-            return true;
-        }
-
-        public bool Deposit(int backpackIndex)
-        {
-            var stack = Backpack.Get(backpackIndex);
-            if (stack.IsEmpty) return false;
-            // RuneScape-style: depositing one ore deposits every ore of that kind.
-            int total = Backpack.Count(stack.itemId);
-            if (!Bank.Add(stack.itemId, total))
-            {
-                Say("Your bank is full.");
-                return false;
-            }
-            Backpack.Remove(stack.itemId, total);
-            Touch();
-            return true;
-        }
-
-        /// <summary>Deposits the whole backpack and empties every storage container.</summary>
-        public int DepositAll()
-        {
-            int moved = 0;
-            for (int i = 0; i < Backpack.Size; i++)
-            {
-                var s = Backpack.Get(i);
-                if (s.IsEmpty) continue;
-                if (Bank.Add(s.itemId, s.count))
-                {
-                    Backpack.TakeAt(i);
-                    moved++;
-                }
-            }
-            foreach (var c in Containers) moved += EmptyContainerToBank(c);
-            if (moved > 0) Touch();
-            return moved;
-        }
-
-        public int Withdraw(int bankIndex, int amount)
-        {
-            if (bankIndex < 0 || bankIndex >= Bank.UsedSlots || amount <= 0) return 0;
-            var stack = Bank.Get(bankIndex);
-            int want = Math.Min(amount, stack.count);
-            int added = Backpack.Add(stack.itemId, want);
-            if (added == 0)
-            {
-                Say("Your backpack is full.");
-                return 0;
-            }
-            Bank.Remove(stack.itemId, added);
-            Touch();
-            return added;
-        }
-
-        public void SwapBackpack(int a, int b)
-        {
-            if (a == b) return;
-            Backpack.Swap(a, b);
-            Touch();
-        }
-
-        public void MoveBank(int from, int to)
-        {
-            Bank.Move(from, to);
-            Touch();
         }
 
         // ------------------------------------------------------------------ character
@@ -688,7 +512,8 @@ namespace Emberfall.Core
             Talents.WriteTo(save);
             save.backpack = Backpack.ToArray();
             save.bank = Bank.ToList();
-            save.equipment = Equipment.ToArray();
+            save.worn = Equipment.ToArray();
+            save.toolbelt = Toolbelt.ToArray();
             save.bankLink = BankLink;
             save.activityId = CurrentActivity != null ? CurrentActivity.Id : null;
             save.activityProgress = _progressSeconds;
@@ -703,12 +528,15 @@ namespace Emberfall.Core
 
         public void Load(SaveData save)
         {
-            Character.ReadFrom(save);
+            LoadNotice = null;
+            bool newAbilities = Character.ReadFrom(save);
             Skills.ReadFrom(save);
             Talents.ReadFrom(save);
             Backpack.Load(save.backpack);
             Bank.Load(save.bank);
-            Equipment.Load(save.equipment);
+            if (save.version >= 3) Equipment.Load(save.worn);
+            else Equipment.LoadLegacy(save.equipment);
+            Toolbelt.Load(save.toolbelt);
             BankLink = save.bankLink;
             CurrentActivity = Content.Activities.Get(save.activityId);
             _progressSeconds = CurrentActivity != null ? Math.Max(0, save.activityProgress) : 0;
@@ -720,7 +548,42 @@ namespace Emberfall.Core
 
             // Saves from before skill points existed: award one point per level already earned.
             if (save.version < 2) Talents.AddPoints(Skills.TotalLevel - SkillInfo.Count);
+
+            bool beltEmpty = true;
+            foreach (var type in Toolbelt.Types) if (Toolbelt.Get(type) != null) beltEmpty = false;
+            if (save.version < 3 || beltEmpty) MoveCarriedToolsToToolbelt();
+
+            if (newAbilities)
+            {
+                LoadNotice = Character.CreationComplete
+                    ? "New abilities (Perception, Luck, Agility, Endurance) were added. You received "
+                      + (CharacterSheet.CreationPointBudget - 27) + " ability points to spend on the Character tab."
+                    : "New abilities (Perception, Luck, Agility, Endurance) were added, and point-buy is now "
+                      + CharacterSheet.CreationPointBudget + " points. Your character sheet is open again: spend the extra points and confirm.";
+                if (!Character.CreationComplete) CurrentActivity = null;
+            }
             Touch();
+        }
+
+        /// <summary>
+        /// Older saves carried tools in the backpack or bank. Put the best of each type on the toolbelt
+        /// (worn tools stay worn).
+        /// </summary>
+        void MoveCarriedToolsToToolbelt()
+        {
+            foreach (var type in Toolbelt.Types)
+            {
+                if (Toolbelt.Get(type) != null) continue;
+                ItemDef best = null;
+                foreach (var def in Content.Items.All)
+                {
+                    if (def.Tool != type || Backpack.Count(def.Id) + Bank.Count(def.Id) == 0) continue;
+                    if (best == null || def.ToolTier > best.ToolTier) best = def;
+                }
+                if (best == null) continue;
+                if (Backpack.Remove(best.Id, 1) == 0) Bank.Remove(best.Id, 1);
+                Toolbelt.Set(type, best.Id);
+            }
         }
 
         static ContainerSave FindContainerSave(SaveData save, SkillId skill)

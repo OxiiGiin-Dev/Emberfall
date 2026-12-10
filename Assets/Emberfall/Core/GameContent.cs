@@ -16,6 +16,7 @@ namespace Emberfall.Core
         public readonly ActivityDatabase Activities = new ActivityDatabase();
         public readonly List<ItemAmount> StarterBackpack = new List<ItemAmount>();
         public readonly List<ItemAmount> StarterBank = new List<ItemAmount>();
+        public readonly List<string> StarterToolbelt = new List<string>();
 
         sealed class Metal
         {
@@ -48,10 +49,12 @@ namespace Emberfall.Core
             c.AddCooking();
             c.AddSmithing();
             c.AddFletching();
+            c.AddRareFinds();
+            c.AddSkillcapes();
 
-            c.StarterBackpack.Add(new ItemAmount("bronze_pickaxe", 1));
-            c.StarterBackpack.Add(new ItemAmount("bronze_hatchet", 1));
-            c.StarterBackpack.Add(new ItemAmount("small_net", 1));
+            c.StarterToolbelt.Add("bronze_pickaxe");
+            c.StarterToolbelt.Add("bronze_hatchet");
+            c.StarterToolbelt.Add("small_net");
             c.StarterBank.Add(new ItemAmount("cooked_shrimp", 10));
             return c;
         }
@@ -267,6 +270,79 @@ namespace Emberfall.Core
 
             Activity("fletch_fly_rod", "Carve fly fishing rod", SkillId.Fletching, 20, 3.0, 30,
                 Amounts("oak_logs", 2), Amounts("fly_rod", 1));
+
+            foreach (var m in Metals) AddArrows(m);
+        }
+
+        void AddArrows(Metal m)
+        {
+            var id = m.Key + "_arrows";
+            Items.Add(new ItemDef
+            {
+                Id = id, Name = m.Name + " arrows", Icon = ">>", Type = ItemType.Weapon, Tier = m.Tier, Value = 2 * m.Tier,
+                Stackable = true, Slot = EquipSlot.Ammo, Ranged = true, Attack = 2 * m.Tier,
+                RequiredCharacterLevel = m.WearLevel,
+                Description = "Arrows for the ammo slot. The whole stack is worn at once."
+            });
+            int level = m.Tier == 1 ? 7 : m.SmithLevel + 7;
+            Activity("fletch_" + id, "Fletch " + m.Name.ToLowerInvariant() + " arrows", SkillId.Fletching, level, 3.0, 20 * m.Tier,
+                Amounts("arrow_shafts", 15, m.Key + "_bar", 1), Amounts(id, 15));
+        }
+
+        // ------------------------------------------------------------------ rare finds and skillcapes
+
+        /// <summary>The trinket a gathering skill can rarely turn up (chance rises with Perception).</summary>
+        public string RareFind(SkillId skill)
+        {
+            switch (skill)
+            {
+                case SkillId.Mining: return "lucky_nugget";
+                case SkillId.Woodcutting: return "woodland_cloak";
+                case SkillId.Fishing: return "pearl_charm";
+                default: return null;
+            }
+        }
+
+        void AddRareFinds()
+        {
+            Items.Add(Trinket("lucky_nugget", "Lucky nugget", "Nug", EquipSlot.Pocket, Ability.Luck, 0,
+                "A gold nugget that seems to bring good fortune. Rarely found while mining."));
+            Items.Add(Trinket("woodland_cloak", "Woodland cloak", "Clk", EquipSlot.Cape, Ability.Agility, 2,
+                "A light cloak woven from bark and moss. Rarely found while woodcutting."));
+            Items.Add(Trinket("pearl_charm", "Pearl charm", "Prl", EquipSlot.Pocket, Ability.Perception, 0,
+                "A lustrous pearl on a cord. Rarely found while fishing."));
+        }
+
+        static ItemDef Trinket(string id, string name, string icon, EquipSlot slot, Ability ability, int defense, string description)
+        {
+            var def = new ItemDef
+            {
+                Id = id, Name = name, Icon = icon, Type = ItemType.Armour, Tier = 4, Value = 200,
+                Slot = slot, Defense = defense, Description = description,
+                AbilityBonus = new int[AbilityInfo.Count]
+            };
+            def.AbilityBonus[(int)ability] = 1;
+            return def;
+        }
+
+        public static string SkillcapeId(SkillId skill) => "cape_" + skill.ToString().ToLowerInvariant();
+
+        void AddSkillcapes()
+        {
+            foreach (var skill in SkillInfo.All)
+            {
+                var ability = SkillInfo.GoverningAbility(skill);
+                var def = new ItemDef
+                {
+                    Id = SkillcapeId(skill), Name = SkillInfo.Name(skill) + " cape", Icon = "Cp", Type = ItemType.Armour,
+                    Tier = 5, Value = 9900, Slot = EquipSlot.Cape, Defense = 6,
+                    HasSkillRequirement = true, RequiredSkill = skill, RequiredSkillLevel = XpTable.MaxLevel,
+                    AbilityBonus = new int[AbilityInfo.Count],
+                    Description = "Proof of mastering " + SkillInfo.Name(skill) + ". +2 " + AbilityInfo.ShortName(ability) + "."
+                };
+                def.AbilityBonus[(int)ability] = 2;
+                Items.Add(def);
+            }
         }
 
         void AddBow(string id, string name, string icon, string logs, int level, double xp, int tier, int attack, int dexBonus)
@@ -274,8 +350,9 @@ namespace Emberfall.Core
             var def = new ItemDef
             {
                 Id = id, Name = name, Icon = icon, Type = ItemType.Weapon, Tier = tier, Value = 15 * tier,
-                Slot = EquipSlot.MainHand, Attack = attack, RequiredCharacterLevel = 1 + (tier - 1) * 5,
-                Description = "A light bow. Ranged combat is coming soon."
+                Slot = EquipSlot.MainHand, TwoHanded = true, Ranged = true, Attack = attack,
+                RequiredCharacterLevel = 1 + (tier - 1) * 5,
+                Description = "A two-handed bow. Pair it with arrows in the ammo slot. Ranged combat is coming soon."
             };
             if (dexBonus > 0)
             {

@@ -2,9 +2,9 @@
 
 A complete Unity rebuild of Emberfall: an idle RPG that combines a D&D-style character sheet with RuneScape 3-style idle skilling.
 
-- **Character:** six ability scores (STR, DEX, CON, INT, WIS, CHA). You create the character with D&D 5e point-buy: every score starts at 8, you get 27 points, and the maximum is 15. Each character level adds an ability point. Abilities affect both skilling and combat stats.
+- **Character:** ten ability scores (STR, DEX, AGI, CON, END, INT, WIS, PER, CHA, LCK). You create the character with D&D-style point-buy: every score starts at 8, you get 45 points, and the maximum is 15. Each character level adds an ability point, up to 30. Every +1 modifier gives one combat stat and one idle/skilling stat.
 - **Skills:** Mining, Woodcutting, Fishing, Smithing, Fletching and Cooking, levels 1 to 99 on the RS3 XP curve. Train them idly. Higher levels and better tools unlock better resources and recipes.
-- **Storage GUI:** a 28-slot backpack, bank storage and a worn-equipment panel. Items can be clicked or dragged between them.
+- **Backpack and equipment:** a fixed 28-slot RuneScape-style backpack with sorting and RS stack colours. There's an RS3-style worn-equipment paper doll with 12 slots (including Cape, Ammo and Pocket), two-handed weapons, and a toolbelt so tools don't use backpack slots. Right-click any item for options (wear, toolbelt, deposit, sell, examine, drop), or click or drag it between the backpack, bank, equipment and toolbelt.
 - **Skill points and prestige:** every skill level-up gives 1 skill point. Spend points on 8 permanent upgrades (5 ranks each; a rank costs its rank number in points). Prestige at total skill level 75 (+25 each time) to reset the run for permanent bonuses.
 - **Gold and storage:** sell items from the bank for gold (Charisma raises prices). Craft or buy an ore box, a log basket or a fish barrel. Each holds that skill's resources while you gather, and can be upgraded from 50 to 350 capacity.
 - **Workers:** hire an NPC miner, woodcutter or fisher who gathers into your bank at about a third of your speed, for an hourly gold wage. Give them better tools to unlock better resources.
@@ -73,16 +73,30 @@ Workers gather at 35% of base speed, deliver to the bank, and stop if you run ou
 
 ## Ability effects
 
-| Ability | Effect |
-|---|---|
-| STR | Attack rating (+2 per modifier) |
-| DEX | Gathering speed (+4% per modifier) and defense rating |
-| CON | Max hit points (+10 per modifier) |
-| INT | Production speed (+4% per modifier) |
-| WIS | Skill XP (+3% per modifier) |
-| CHA | Chance to gather double resources (+2% per modifier) |
+The modifier is (score - 10) / 2, rounded down. Each +1 modifier gives:
 
-Some higher-tier gear also gives ability bonuses, like magic items in D&D.
+| Ability | Combat | Idle / skilling |
+|---|---|---|
+| STR Strength | +2 melee power | +4% Mining speed |
+| DEX Dexterity | +2 ranged power, +2% accuracy | +4% Fletching speed |
+| AGI Agility | +3% attack speed, +2% evasion | +1.5% speed on every skill |
+| CON Constitution | +10 hit points, +1% damage reduction | +4% Woodcutting speed |
+| END Endurance | +2 defense | +30 min offline-progress cap (base 8h) |
+| INT Intelligence | +2 magic power | +4% Smithing speed |
+| WIS Wisdom | +2 magic defense | +3% XP on all skills, +4% Cooking speed |
+| PER Perception | +1% critical chance | +4% Fishing speed, +15% rare-find chance |
+| CHA Charisma | - | +2% sell prices, -3% worker wages, +3% worker speed |
+| LCK Luck | +5% critical damage | +2% double yield, +2% chance to save materials |
+
+Combat stats are shown on the Character tab now and will drive the combat module.
+
+## Backpack, equipment and toolbelt
+
+- **Backpack:** 28 slots. Resources take one slot each; arrows and shafts stack. Stack counts turn white at 100K and green at 10M. **Sort** groups items by type, then tier, then name.
+- **Worn equipment:** Head, Cape, Neck, Ammo, Weapon, Body, Off-hand, Legs, Hands, Feet, Ring and Pocket. Bows are two-handed and block the off-hand. Arrows are worn as a whole stack.
+- **Toolbelt:** one pickaxe, hatchet and fishing tool. Tools on the belt count for gathering without using backpack slots, and adding a better tool returns the old one.
+- **Rare finds:** gathering can turn up a lucky nugget (pocket, +1 LCK), a woodland cloak (cape, +1 AGI) or a pearl charm (pocket, +1 PER).
+- **Skillcapes:** reach 99 in a skill to claim its cape (+2 to that skill's ability) from the Skills tab.
 
 ## Code layout
 

@@ -39,20 +39,28 @@
                     </ui:VisualElement>
                     <ui:Label name="charModeLabel" class="mode-label" />
                     <ui:Label name="charPointsLabel" class="points-label" />
-                    <ui:VisualElement class="stat-header">
-                        <ui:Label text="Ability" class="stat-name" />
-                        <ui:Label text="Score" class="stat-score" />
-                        <ui:Label text="Gear" class="stat-gear" />
-                        <ui:Label text="Mod" class="stat-mod" />
-                        <ui:Label text="Affects" class="stat-effect" />
+                    <ui:VisualElement class="character-columns">
+                        <ui:VisualElement class="abilities-column">
+                            <ui:VisualElement class="stat-header">
+                                <ui:Label text="Ability" class="stat-name" />
+                                <ui:Label text="Score" class="stat-score" />
+                                <ui:Label text="Gear" class="stat-gear" />
+                                <ui:Label text="Mod" class="stat-mod" />
+                                <ui:Label text="Each +1 modifier gives" class="stat-effects" />
+                            </ui:VisualElement>
+                            <ui:VisualElement name="statRows" class="stat-rows" />
+                            <ui:VisualElement class="button-row">
+                                <ui:Button name="confirmStatsButton" text="Confirm" class="btn btn-primary" />
+                                <ui:Button name="resetStatsButton" text="Reset" class="btn" />
+                            </ui:VisualElement>
+                        </ui:VisualElement>
+                        <ui:VisualElement class="stats-column">
+                            <ui:Label text="Combat stats" class="section-title first-section" />
+                            <ui:VisualElement name="combatStats" class="derived" />
+                            <ui:Label text="Idle &amp; skilling stats" class="section-title" />
+                            <ui:VisualElement name="idleStats" class="derived" />
+                        </ui:VisualElement>
                     </ui:VisualElement>
-                    <ui:VisualElement name="statRows" class="stat-rows" />
-                    <ui:VisualElement class="button-row">
-                        <ui:Button name="confirmStatsButton" text="Confirm" class="btn btn-primary" />
-                        <ui:Button name="resetStatsButton" text="Reset" class="btn" />
-                    </ui:VisualElement>
-                    <ui:Label text="Derived stats" class="section-title" />
-                    <ui:VisualElement name="derivedStats" class="derived" />
                     <ui:VisualElement class="button-row danger-zone">
                         <ui:Button name="newGameButton" text="Start new game" class="btn btn-danger" />
                     </ui:VisualElement>
@@ -63,6 +71,10 @@
                     <ui:VisualElement class="skill-detail">
                         <ui:Label name="skillTitle" class="panel-title" />
                         <ui:Label name="skillDescription" class="muted" />
+                        <ui:VisualElement class="skill-speed-row">
+                            <ui:Label name="skillSpeedLabel" class="muted" />
+                            <ui:Button name="claimCapeButton" text="Claim skillcape" class="btn btn-primary btn-small" />
+                        </ui:VisualElement>
                         <ui:ProgressBar name="skillXpBar" class="xp-bar skill-xp-bar" />
                         <ui:ScrollView name="activityList" class="activity-list" />
                     </ui:VisualElement>
@@ -105,6 +117,7 @@
                         <ui:Button name="withdraw10" text="10" class="btn btn-small withdraw-btn" />
                         <ui:Button name="withdrawAll" text="All" class="btn btn-small withdraw-btn" />
                         <ui:Button name="sellModeButton" text="Sell mode" class="btn btn-small" />
+                        <ui:Button name="sortBankButton" text="Sort" class="btn btn-small" />
                         <ui:Button name="depositAllButton" text="Deposit backpack" class="btn" />
                     </ui:VisualElement>
                     <ui:Label name="bankHint" class="muted hint" />
@@ -115,10 +128,22 @@
             </ui:VisualElement>
 
             <ui:VisualElement name="side" class="side">
-                <ui:Label text="Worn equipment" class="side-title" />
-                <ui:VisualElement name="equipmentGrid" class="equipment" />
-                <ui:Label name="backpackTitle" text="Backpack" class="side-title" />
-                <ui:VisualElement name="backpackGrid" class="grid backpack-grid" />
+                <ui:VisualElement class="side-column equip-column">
+                    <ui:Label text="Worn equipment" class="side-title" />
+                    <ui:VisualElement name="equipmentGrid" class="equipment" />
+                    <ui:Label text="Toolbelt" class="side-title" />
+                    <ui:VisualElement name="toolbeltRow" class="toolbelt" />
+                    <ui:Label name="gearSummary" class="gear-summary" />
+                </ui:VisualElement>
+                <ui:VisualElement class="side-column pack-column">
+                    <ui:VisualElement class="side-header">
+                        <ui:Label name="backpackTitle" text="Backpack" class="side-title" />
+                        <ui:VisualElement class="spacer" />
+                        <ui:Label name="backpackCount" class="muted backpack-count" />
+                        <ui:Button name="sortBackpackButton" text="Sort" class="btn btn-small" />
+                    </ui:VisualElement>
+                    <ui:VisualElement name="backpackGrid" class="grid backpack-grid" />
+                </ui:VisualElement>
             </ui:VisualElement>
         </ui:VisualElement>
 

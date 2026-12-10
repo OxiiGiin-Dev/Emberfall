@@ -24,17 +24,20 @@ namespace Emberfall.Core
         Feet = 6,
         MainHand = 7,
         OffHand = 8,
-        Ring = 9
+        Ring = 9,
+        Cape = 10,
+        Ammo = 11,
+        Pocket = 12
     }
 
     public static class EquipSlots
     {
-        public const int ArraySize = 10;
+        public const int ArraySize = 13;
 
         public static readonly EquipSlot[] All =
         {
-            EquipSlot.Head, EquipSlot.Neck, EquipSlot.Body, EquipSlot.Legs, EquipSlot.Hands,
-            EquipSlot.Feet, EquipSlot.MainHand, EquipSlot.OffHand, EquipSlot.Ring
+            EquipSlot.Head, EquipSlot.Cape, EquipSlot.Neck, EquipSlot.Ammo, EquipSlot.MainHand, EquipSlot.Body,
+            EquipSlot.OffHand, EquipSlot.Legs, EquipSlot.Hands, EquipSlot.Feet, EquipSlot.Ring, EquipSlot.Pocket
         };
 
         public static string Label(EquipSlot s)
@@ -94,6 +97,11 @@ namespace Emberfall.Core
         public int ToolTier;
 
         public int Heals;
+
+        /// <summary>Two-handed weapons (like bows) also occupy the off-hand.</summary>
+        public bool TwoHanded;
+        /// <summary>Counts toward ranged power instead of melee power (bows, arrows).</summary>
+        public bool Ranged;
 
         public int RequiredCharacterLevel = 1;
         public bool HasSkillRequirement;

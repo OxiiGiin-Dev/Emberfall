@@ -133,6 +133,14 @@ namespace Emberfall.Core
 
         public ItemStack[] ToArray() => (ItemStack[])_slots.Clone();
 
+        /// <summary>Sorts by type, tier and name and packs items to the front.</summary>
+        public void Sort()
+        {
+            var list = new List<ItemStack>(_slots);
+            list.Sort((x, y) => ItemSorting.Compare(_db, x, y));
+            for (int i = 0; i < _slots.Length; i++) _slots[i] = list[i];
+        }
+
         public void Load(ItemStack[] slots)
         {
             Clear();
@@ -214,6 +222,8 @@ namespace Emberfall.Core
 
         public void Clear() => _slots.Clear();
 
+        public void Sort() => _slots.Sort((x, y) => ItemSorting.Compare(_db, x, y));
+
         public List<ItemStack> ToList() => new List<ItemStack>(_slots);
 
         public void Load(List<ItemStack> slots)
@@ -226,30 +236,38 @@ namespace Emberfall.Core
         }
     }
 
-    /// <summary>Worn equipment, one item per <see cref="EquipSlot"/>.</summary>
+    /// <summary>Worn equipment: one stack per <see cref="EquipSlot"/> (a stack only matters for ammo).</summary>
     public sealed class Equipment
     {
         readonly ItemDatabase _db;
-        readonly string[] _items = new string[EquipSlots.ArraySize];
+        readonly ItemStack[] _items = new ItemStack[EquipSlots.ArraySize];
 
         public Equipment(ItemDatabase db)
         {
             _db = db;
         }
 
-        public string Get(EquipSlot slot) => _items[(int)slot];
-        public ItemDef GetDef(EquipSlot slot) => _db.Get(_items[(int)slot]);
-        public bool IsEmpty(EquipSlot slot) => string.IsNullOrEmpty(_items[(int)slot]);
+        public string Get(EquipSlot slot) => _items[(int)slot].IsEmpty ? null : _items[(int)slot].itemId;
+        public ItemStack GetStack(EquipSlot slot) => _items[(int)slot];
+        public ItemDef GetDef(EquipSlot slot) => _db.Get(Get(slot));
+        public bool IsEmpty(EquipSlot slot) => _items[(int)slot].IsEmpty;
 
-        public void Set(EquipSlot slot, string itemId)
+        public void Set(EquipSlot slot, ItemStack stack)
         {
             if (slot == EquipSlot.None) return;
-            _items[(int)slot] = string.IsNullOrEmpty(itemId) ? null : itemId;
+            _items[(int)slot] = stack.IsEmpty ? ItemStack.Empty : stack;
+        }
+
+        public ItemStack Take(EquipSlot slot)
+        {
+            var s = _items[(int)slot];
+            _items[(int)slot] = ItemStack.Empty;
+            return s;
         }
 
         public void Clear()
         {
-            for (int i = 0; i < _items.Length; i++) _items[i] = null;
+            for (int i = 0; i < _items.Length; i++) _items[i] = ItemStack.Empty;
         }
 
         public IEnumerable<ItemDef> Worn()
@@ -261,9 +279,23 @@ namespace Emberfall.Core
             }
         }
 
-        public string[] ToArray() => (string[])_items.Clone();
+        public ItemStack[] ToArray() => (ItemStack[])_items.Clone();
 
-        public void Load(string[] items)
+        public void Load(ItemStack[] items)
+        {
+            Clear();
+            if (items == null) return;
+            int n = Math.Min(items.Length, _items.Length);
+            for (int i = 1; i < n; i++)
+            {
+                if (items[i].IsEmpty) continue;
+                var def = _db.Get(items[i].itemId);
+                if (def != null && (int)def.Slot == i) _items[i] = new ItemStack(def.Id, def.Stackable ? Math.Max(1, items[i].count) : 1);
+            }
+        }
+
+        /// <summary>Saves from before stacks were worn stored item ids only.</summary>
+        public void LoadLegacy(string[] items)
         {
             Clear();
             if (items == null) return;
@@ -271,8 +303,93 @@ namespace Emberfall.Core
             for (int i = 1; i < n; i++)
             {
                 var def = _db.Get(items[i]);
-                if (def != null && (int)def.Slot == i) _items[i] = items[i];
+                if (def != null && (int)def.Slot == i) _items[i] = new ItemStack(def.Id, 1);
             }
+        }
+    }
+
+    /// <summary>
+    /// RuneScape 3-style toolbelt: one tool per type, kept off the backpack.
+    /// Tools on the belt count for gathering just like tools you carry.
+    /// </summary>
+    public sealed class Toolbelt
+    {
+        public static ToolType[] Types => new[] { ToolType.Pickaxe, ToolType.Hatchet, ToolType.FishingGear };
+
+        readonly ItemDatabase _db;
+        readonly string[] _tools = new string[4];
+
+        public Toolbelt(ItemDatabase db)
+        {
+            _db = db;
+        }
+
+        public string Get(ToolType type) => _tools[(int)type];
+        public ItemDef GetDef(ToolType type) => _db.Get(_tools[(int)type]);
+
+        public void Set(ToolType type, string itemId)
+        {
+            if (type == ToolType.None) return;
+            _tools[(int)type] = string.IsNullOrEmpty(itemId) ? null : itemId;
+        }
+
+        public void Clear()
+        {
+            for (int i = 0; i < _tools.Length; i++) _tools[i] = null;
+        }
+
+        public IEnumerable<ItemDef> Tools()
+        {
+            foreach (var type in Types)
+            {
+                var def = GetDef(type);
+                if (def != null) yield return def;
+            }
+        }
+
+        public string[] ToArray() => (string[])_tools.Clone();
+
+        public void Load(string[] tools)
+        {
+            Clear();
+            if (tools == null) return;
+            int n = Math.Min(tools.Length, _tools.Length);
+            for (int i = 1; i < n; i++)
+            {
+                var def = _db.Get(tools[i]);
+                if (def != null && (int)def.Tool == i) _tools[i] = def.Id;
+            }
+        }
+    }
+
+    /// <summary>Sort order shared by the backpack and bank: tools, weapons, armour, ammo, food, materials, resources.</summary>
+    public static class ItemSorting
+    {
+        static int TypeRank(ItemDef d)
+        {
+            if (d == null) return 99;
+            switch (d.Type)
+            {
+                case ItemType.Tool: return 0;
+                case ItemType.Weapon: return d.Slot == EquipSlot.Ammo ? 3 : 1;
+                case ItemType.Armour: return 2;
+                case ItemType.Food: return 4;
+                case ItemType.Material: return 5;
+                default: return 6;
+            }
+        }
+
+        public static int Compare(ItemDatabase db, ItemStack a, ItemStack b)
+        {
+            if (a.IsEmpty != b.IsEmpty) return a.IsEmpty ? 1 : -1;
+            if (a.IsEmpty) return 0;
+            var da = db.Get(a.itemId);
+            var dbb = db.Get(b.itemId);
+            int c = TypeRank(da).CompareTo(TypeRank(dbb));
+            if (c != 0) return c;
+            c = (dbb != null ? dbb.Tier : 0).CompareTo(da != null ? da.Tier : 0);
+            if (c != 0) return c;
+            return string.CompareOrdinal(da != null ? da.Name : a.itemId, dbb != null ? dbb.Name : b.itemId);
         }
     }
 }

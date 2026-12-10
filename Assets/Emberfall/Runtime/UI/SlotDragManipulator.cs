@@ -8,10 +8,14 @@ namespace Emberfall.UI
         None,
         Backpack,
         Bank,
-        Equipment
+        Equipment,
+        Toolbelt
     }
 
-    /// <summary>Identifies a slot in the UI. Index is the slot index, or the EquipSlot for equipment; -1 means "the area itself".</summary>
+    /// <summary>
+    /// Identifies a slot in the UI. Index is the slot index, the EquipSlot for equipment or the ToolType for
+    /// the toolbelt; -1 means "the area itself".
+    /// </summary>
     public readonly struct SlotRef
     {
         public readonly SlotArea Area;
@@ -29,6 +33,7 @@ namespace Emberfall.UI
     /// <summary>
     /// Click-or-drag handling for an item slot. A press that moves less than a few pixels
     /// is a click; otherwise a ghost follows the pointer and the drop goes to the slot under it.
+    /// Right-click opens the item's context menu.
     /// </summary>
     public sealed class SlotDragManipulator : PointerManipulator
     {
@@ -68,6 +73,12 @@ namespace Emberfall.UI
 
         void OnPointerDown(PointerDownEvent evt)
         {
+            if (evt.button == (int)MouseButton.RightMouse)
+            {
+                if (!_ui.IsEmpty(_slot)) _ui.ShowContextMenu(_slot, evt.position);
+                evt.StopPropagation();
+                return;
+            }
             if (!CanStartManipulation(evt) || _ui.IsEmpty(_slot)) return;
             _pressed = true;
             _dragging = false;

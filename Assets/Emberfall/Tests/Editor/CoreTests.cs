@@ -24,14 +24,14 @@ namespace Emberfall.Tests
         }
 
         [Test]
-        public void PointBuy_SpendsExactly27()
+        public void PointBuy_Spends45AcrossTenAbilities()
         {
             var c = new CharacterSheet();
-            Assert.AreEqual(27, c.CreationPointsRemaining);
-            // 15, 15, 15 costs 27 points; nothing should be left.
-            for (int i = 0; i < 7; i++) c.Increase(Ability.Strength);
-            for (int i = 0; i < 7; i++) c.Increase(Ability.Dexterity);
-            for (int i = 0; i < 7; i++) c.Increase(Ability.Constitution);
+            Assert.AreEqual(45, c.CreationPointsRemaining);
+            // Five abilities at 15 cost 9 each = 45; nothing should be left.
+            var five = new[] { Ability.Strength, Ability.Dexterity, Ability.Constitution, Ability.Perception, Ability.Luck };
+            foreach (var a in five)
+                for (int i = 0; i < 7; i++) c.Increase(a);
             Assert.AreEqual(15, c.BaseScore(Ability.Strength));
             Assert.AreEqual(0, c.CreationPointsRemaining);
             Assert.IsFalse(c.CanIncrease(Ability.Wisdom));
@@ -78,7 +78,7 @@ namespace Emberfall.Tests
         public void Mining_WithoutPickaxe_Fails()
         {
             var game = NewGame();
-            game.Backpack.Remove("bronze_pickaxe", 1);
+            game.Toolbelt.Set(ToolType.Pickaxe, null);
             Assert.IsFalse(game.StartActivity("mine_copper"));
         }
 
@@ -273,9 +273,9 @@ namespace Emberfall.Tests
         public void Worker_StopsWhenGoldRunsOut()
         {
             var game = NewGame();
-            game.Gold = 120;
-            game.HireWorker(SkillId.Mining);
-            game.Tick(2 * 3600);
+            game.Gold = 200; // a little over one hour's wages (Charisma changes the exact rate)
+            Assert.IsTrue(game.HireWorker(SkillId.Mining));
+            game.Tick(3 * 3600);
             Assert.AreEqual(0, game.Gold, 0.001);
             Assert.IsTrue(game.GetWorker(SkillId.Mining).Paused);
         }
@@ -327,6 +327,108 @@ namespace Emberfall.Tests
             Assert.AreEqual(1, loaded.GetContainer(SkillId.Fishing).Tier);
             Assert.IsTrue(loaded.GetWorker(SkillId.Woodcutting).Hired);
             Assert.AreEqual(1, loaded.Talents.Rank(TalentId.Merchant));
+        }
+            static int IndexOf(EmberfallGame game, string itemId)
+        {
+            for (int i = 0; i < game.Backpack.Size; i++)
+                if (game.Backpack.Get(i).itemId == itemId) return i;
+            return -1;
+        }
+
+        [Test]
+        public void StarterTools_AreOnTheToolbelt()
+        {
+            var game = NewGame();
+            Assert.AreEqual(game.Backpack.Size, game.Backpack.FreeSlots);
+            Assert.AreEqual("bronze_pickaxe", game.Toolbelt.Get(ToolType.Pickaxe));
+            Assert.AreEqual(1, game.BestToolTier(ToolType.Pickaxe));
+        }
+
+        [Test]
+        public void Toolbelt_AcceptsOnlyBetterTools()
+        {
+            var game = NewGame();
+            game.Skills.AddXp(SkillId.Mining, XpTable.XpForLevel(10));
+            game.Backpack.Add("iron_pickaxe", 1);
+            Assert.IsTrue(game.AddToToolbelt(IndexOf(game, "iron_pickaxe")));
+            Assert.AreEqual("iron_pickaxe", game.Toolbelt.Get(ToolType.Pickaxe));
+            Assert.AreEqual(1, game.Backpack.Count("bronze_pickaxe"));
+            Assert.IsFalse(game.AddToToolbelt(IndexOf(game, "bronze_pickaxe")));
+        }
+
+        [Test]
+        public void TwoHandedBow_RemovesShield()
+        {
+            var game = NewGame();
+            game.Backpack.Add("bronze_kiteshield", 1);
+            game.Backpack.Add("shortbow", 1);
+            Assert.IsTrue(game.Equip(IndexOf(game, "bronze_kiteshield")));
+            Assert.IsTrue(game.Equip(IndexOf(game, "shortbow")));
+            Assert.AreEqual("shortbow", game.Equipment.Get(EquipSlot.MainHand));
+            Assert.IsTrue(game.Equipment.IsEmpty(EquipSlot.OffHand));
+            Assert.AreEqual(1, game.Backpack.Count("bronze_kiteshield"));
+
+            Assert.IsTrue(game.Equip(IndexOf(game, "bronze_kiteshield")));
+            Assert.IsTrue(game.Equipment.IsEmpty(EquipSlot.MainHand));
+            Assert.AreEqual(1, game.Backpack.Count("shortbow"));
+        }
+
+        [Test]
+        public void Arrows_EquipAsAWholeStack()
+        {
+            var game = NewGame();
+            game.Backpack.Add("bronze_arrows", 30);
+            Assert.IsTrue(game.Equip(IndexOf(game, "bronze_arrows")));
+            Assert.AreEqual(30, game.Equipment.GetStack(EquipSlot.Ammo).count);
+            game.Backpack.Add("bronze_arrows", 15);
+            Assert.IsTrue(game.Equip(IndexOf(game, "bronze_arrows")));
+            Assert.AreEqual(45, game.Equipment.GetStack(EquipSlot.Ammo).count);
+            Assert.IsTrue(game.Unequip(EquipSlot.Ammo, false));
+            Assert.AreEqual(45, game.Backpack.Count("bronze_arrows"));
+        }
+
+        [Test]
+        public void GoverningAbility_SpeedsUpItsSkill()
+        {
+            var game = new EmberfallGame(GameContent.Create(), 3);
+            game.NewGame();
+            double baseSpeed = game.SkillSpeed(SkillId.Mining);
+            for (int i = 0; i < 7; i++) game.IncreaseAbility(Ability.Strength);
+            game.ConfirmAbilities();
+            // STR 8 -> 15 moves the modifier from -1 to +2: +12% Mining speed. Fishing (PER) is unchanged.
+            Assert.AreEqual(baseSpeed + 0.12, game.SkillSpeed(SkillId.Mining), 1e-9);
+            Assert.AreEqual(baseSpeed, game.SkillSpeed(SkillId.Fishing), 1e-9);
+        }
+
+        [Test]
+        public void Sort_GroupsAndPacksTheBackpack()
+        {
+            var game = NewGame();
+            game.Backpack.Set(10, new ItemStack("logs", 1));
+            game.Backpack.Set(3, new ItemStack("bronze_sword", 1));
+            game.SortBackpack();
+            Assert.AreEqual("bronze_sword", game.Backpack.Get(0).itemId);
+            Assert.AreEqual("logs", game.Backpack.Get(1).itemId);
+            Assert.IsTrue(game.Backpack.Get(2).IsEmpty);
+        }
+
+        [Test]
+        public void OldSave_ReopensPointBuyForNewAbilities()
+        {
+            var save = new SaveData
+            {
+                version = 2, creationComplete = true, characterName = "Old",
+                baseScores = new[] { 8, 15, 12, 14, 14, 8 },
+                backpack = new[] { new ItemStack("bronze_pickaxe", 1) }
+            };
+            var game = new EmberfallGame(GameContent.Create(), 1);
+            game.Load(save);
+            Assert.IsFalse(game.Character.CreationComplete);
+            Assert.AreEqual(15, game.Character.BaseScore(Ability.Dexterity));
+            Assert.AreEqual(8, game.Character.BaseScore(Ability.Luck));
+            Assert.AreEqual(45 - 27, game.Character.CreationPointsRemaining);
+            Assert.IsNotNull(game.LoadNotice);
+            Assert.AreEqual("bronze_pickaxe", game.Toolbelt.Get(ToolType.Pickaxe));
         }
     }
 }

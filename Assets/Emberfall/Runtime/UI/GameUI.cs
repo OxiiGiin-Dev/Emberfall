@@ -76,13 +76,6 @@ namespace Emberfall.UI
         readonly Button _confirmStatsButton;
         readonly Button _resetStatsButton;
         readonly Button _newGameButton;
-        readonly Label[] _statScore = new Label[AbilityInfo.Count];
-        readonly Label[] _statGear = new Label[AbilityInfo.Count];
-        readonly Label[] _statMod = new Label[AbilityInfo.Count];
-        readonly Button[] _statMinus = new Button[AbilityInfo.Count];
-        readonly Button[] _statPlus = new Button[AbilityInfo.Count];
-        readonly Dictionary<string, Label> _derived = new Dictionary<string, Label>();
-        readonly VisualElement _derivedContainer;
 
         // skills
         readonly Dictionary<SkillId, VisualElement> _skillEntries = new Dictionary<SkillId, VisualElement>();
@@ -91,6 +84,8 @@ namespace Emberfall.UI
         readonly Label _skillDescription;
         readonly ProgressBar _skillXpBar;
         readonly ScrollView _activityList;
+        readonly Label _skillSpeedLabel;
+        readonly Button _claimCapeButton;
         readonly List<ActivityRow> _activityRows = new List<ActivityRow>();
 
         // storage
@@ -105,8 +100,6 @@ namespace Emberfall.UI
         readonly VisualElement _backpackGrid;
         readonly Label _backpackTitle;
         readonly SlotView[] _backpackSlots;
-        readonly VisualElement _equipmentGrid;
-        readonly Dictionary<EquipSlot, SlotView> _equipSlots = new Dictionary<EquipSlot, SlotView>();
 
         // info + log
         readonly Label _itemInfoTitle;
@@ -165,8 +158,7 @@ namespace Emberfall.UI
             _confirmStatsButton.clicked += () => _game.ConfirmAbilities();
             _resetStatsButton.clicked += () => _game.ResetPendingAbilities();
             _newGameButton.clicked += OnNewGameClicked;
-            BuildStatRows(root.Q<VisualElement>("statRows"));
-            _derivedContainer = root.Q<VisualElement>("derivedStats");
+            BuildCharacterPanel();
 
             // skills
             _skillTitle = root.Q<Label>("skillTitle");
@@ -174,6 +166,9 @@ namespace Emberfall.UI
             _skillXpBar = root.Q<ProgressBar>("skillXpBar");
             InitBar(_skillXpBar);
             _activityList = root.Q<ScrollView>("activityList");
+            _skillSpeedLabel = root.Q<Label>("skillSpeedLabel");
+            _claimCapeButton = root.Q<Button>("claimCapeButton");
+            _claimCapeButton.clicked += () => _game.ClaimSkillcape(_selectedSkill);
             BuildSkillList(root.Q<ScrollView>("skillList"));
 
             // bank
@@ -191,6 +186,8 @@ namespace Emberfall.UI
                 _sellMode = !_sellMode;
                 RefreshBankHint();
             };
+            root.Q<Button>("sortBankButton").clicked += () => _game.SortBank();
+            root.Q<Button>("sortBackpackButton").clicked += () => _game.SortBackpack();
             root.Q<Button>("depositAllButton").clicked += () =>
             {
                 if (_game.DepositAll() == 0) Log("Nothing to deposit.");
@@ -205,8 +202,7 @@ namespace Emberfall.UI
                 _backpackSlots[i] = CreateSlot(new SlotRef(SlotArea.Backpack, i), null);
                 _backpackGrid.Add(_backpackSlots[i].Root);
             }
-            _equipmentGrid = root.Q<VisualElement>("equipmentGrid");
-            BuildEquipment();
+            BuildEquipmentPanel();
 
             _itemInfoTitle = root.Q<Label>("itemInfoTitle");
             _itemInfoBody = root.Q<Label>("itemInfoBody");
@@ -253,61 +249,6 @@ namespace Emberfall.UI
             };
         }
 
-        void BuildStatRows(VisualElement container)
-        {
-            foreach (var ability in AbilityInfo.All)
-            {
-                int i = (int)ability;
-                var row = new VisualElement();
-                row.AddToClassList("stat-row");
-
-                var name = new Label(AbilityInfo.ShortName(ability) + "  " + ability);
-                name.AddToClassList("stat-name");
-                _statScore[i] = new Label();
-                _statScore[i].AddToClassList("stat-score");
-                _statGear[i] = new Label();
-                _statGear[i].AddToClassList("stat-gear");
-                _statMod[i] = new Label();
-                _statMod[i].AddToClassList("stat-mod");
-                var effect = new Label(AbilityInfo.Effect(ability));
-                effect.AddToClassList("stat-effect");
-
-                var a = ability;
-                _statMinus[i] = new Button(() => _game.DecreaseAbility(a)) { text = "-" };
-                _statMinus[i].AddToClassList("btn");
-                _statMinus[i].AddToClassList("stat-btn");
-                _statPlus[i] = new Button(() => _game.IncreaseAbility(a)) { text = "+" };
-                _statPlus[i].AddToClassList("btn");
-                _statPlus[i].AddToClassList("stat-btn");
-
-                row.Add(name);
-                row.Add(_statScore[i]);
-                row.Add(_statGear[i]);
-                row.Add(_statMod[i]);
-                row.Add(effect);
-                row.Add(_statMinus[i]);
-                row.Add(_statPlus[i]);
-                container.Add(row);
-            }
-        }
-
-        Label DerivedRow(string key)
-        {
-            Label value;
-            if (_derived.TryGetValue(key, out value)) return value;
-            var row = new VisualElement();
-            row.AddToClassList("derived-row");
-            var label = new Label(key);
-            label.AddToClassList("derived-label");
-            value = new Label();
-            value.AddToClassList("derived-value");
-            row.Add(label);
-            row.Add(value);
-            _derivedContainer.Add(row);
-            _derived[key] = value;
-            return value;
-        }
-
         void BuildSkillList(ScrollView list)
         {
             foreach (var skill in SkillInfo.All)
@@ -326,38 +267,6 @@ namespace Emberfall.UI
                 list.Add(entry);
                 _skillEntries[skill] = entry;
                 _skillLevelLabels[skill] = level;
-            }
-        }
-
-        void BuildEquipment()
-        {
-            // RuneScape-style worn equipment layout.
-            var layout = new[]
-            {
-                new[] { EquipSlot.None, EquipSlot.Head, EquipSlot.None },
-                new[] { EquipSlot.None, EquipSlot.Neck, EquipSlot.None },
-                new[] { EquipSlot.MainHand, EquipSlot.Body, EquipSlot.OffHand },
-                new[] { EquipSlot.None, EquipSlot.Legs, EquipSlot.None },
-                new[] { EquipSlot.Hands, EquipSlot.Feet, EquipSlot.Ring },
-            };
-            foreach (var rowSlots in layout)
-            {
-                var row = new VisualElement();
-                row.AddToClassList("equip-row");
-                foreach (var slot in rowSlots)
-                {
-                    if (slot == EquipSlot.None)
-                    {
-                        var spacer = new VisualElement();
-                        spacer.AddToClassList("slot-spacer");
-                        row.Add(spacer);
-                        continue;
-                    }
-                    var view = CreateSlot(new SlotRef(SlotArea.Equipment, (int)slot), EquipSlots.Label(slot));
-                    _equipSlots[slot] = view;
-                    row.Add(view.Root);
-                }
-                _equipmentGrid.Add(row);
             }
         }
 
@@ -400,7 +309,7 @@ namespace Emberfall.UI
             _tab = tab;
             foreach (var kv in _panels) kv.Value.EnableInClassList("hidden", kv.Key != tab);
             foreach (var kv in _tabButtons) kv.Value.EnableInClassList("nav-tab--active", kv.Key == tab);
-            _backpackTitle.text = tab == Tab.Bank ? "Backpack  (click to deposit)" : "Backpack";
+            _backpackTitle.text = tab == Tab.Bank ? "Backpack (click: deposit)" : "Backpack";
         }
 
         void SelectSkill(SkillId skill)
@@ -486,6 +395,7 @@ namespace Emberfall.UI
             RefreshBank();
             RefreshBackpack();
             RefreshEquipment();
+            RefreshToolbelt();
             RefreshProgression();
             ShowInfo(_hovered);
         }
@@ -533,7 +443,8 @@ namespace Emberfall.UI
             if (!c.CreationComplete)
             {
                 _charModeLabel.text = "Character creation (point buy): every ability starts at 8 and can be raised to 15. "
-                                      + "Higher scores cost more points. Confirm to start your adventure.";
+                                      + "Scores of 14 and 15 cost 2 points each. Each ability's modifier is (score - 10) / 2, rounded down, "
+                                      + "and every +1 modifier gives the combat and idle bonuses listed. Confirm to start your adventure.";
                 _charPointsLabel.text = "Points remaining: " + c.CreationPointsRemaining + " / " + CharacterSheet.CreationPointBudget;
                 _confirmStatsButton.text = "Confirm character";
                 _resetStatsButton.text = "Reset all to 8";
@@ -543,7 +454,8 @@ namespace Emberfall.UI
             else
             {
                 _charModeLabel.text = "Each character level grants " + CharacterSheet.PointsPerLevel
-                                      + " ability point. Character XP comes from all skill training.";
+                                      + " ability point (scores go up to " + CharacterSheet.MaxScore + "). Character XP comes from all skill training. "
+                                      + "Gear can add ability bonuses on top.";
                 _charPointsLabel.text = "Ability points to spend: " + c.AvailablePoints
                                         + (c.PendingTotal > 0 ? "  (" + c.PendingTotal + " pending)" : "");
                 _confirmStatsButton.text = "Confirm";
@@ -552,28 +464,8 @@ namespace Emberfall.UI
                 _resetStatsButton.SetEnabled(c.PendingTotal > 0);
             }
 
-            foreach (var ability in AbilityInfo.All)
-            {
-                int i = (int)ability;
-                int pending = c.PendingPoints(ability);
-                int gear = _game.EquipmentBonus(ability);
-                int total = c.DisplayScore(ability) + gear;
-                _statScore[i].text = c.DisplayScore(ability) + (pending > 0 ? "  (+" + pending + ")" : "");
-                _statGear[i].text = gear != 0 ? AbilityInfo.FormatModifier(gear) : "";
-                _statMod[i].text = AbilityInfo.FormatModifier(AbilityInfo.Modifier(total));
-                _statMinus[i].SetEnabled(c.CanDecrease(ability));
-                _statPlus[i].SetEnabled(c.CanIncrease(ability));
-            }
-
-            DerivedRow("Character level").text = c.Level + "   (" + XpText(c.Xp) + ")";
-            DerivedRow("Hit points").text = _game.MaxHitpoints.ToString();
-            DerivedRow("Attack rating").text = _game.AttackRating.ToString();
-            DerivedRow("Defense rating").text = _game.DefenseRating.ToString();
-            DerivedRow("Gathering speed").text = Percent(_game.GatheringSpeed - 1);
-            DerivedRow("Production speed").text = Percent(_game.ProductionSpeed - 1);
-            DerivedRow("Skill XP bonus").text = Percent(_game.XpMultiplier - 1);
-            DerivedRow("Bonus yield chance").text = Math.Round(_game.BonusYieldChance * 100) + "%";
-            DerivedRow("Total skill level").text = _game.Skills.TotalLevel.ToString();
+            RefreshAbilityRows();
+            RefreshDerivedStats();
         }
 
         static string Percent(double fraction)
@@ -589,6 +481,11 @@ namespace Emberfall.UI
             var s = _selectedSkill;
             _skillTitle.text = SkillInfo.Name(s) + "  -  Level " + _game.Skills.Level(s);
             _skillDescription.text = SkillInfo.Description(s);
+            var governing = SkillInfo.GoverningAbility(s);
+            _skillSpeedLabel.text = "Governed by " + AbilityInfo.ShortName(governing) + " (" + AbilityInfo.FormatModifier(_game.Mod(governing))
+                                    + ").  Your " + SkillInfo.Name(s) + " speed: " + Percent(_game.SkillSpeed(s) - 1) + ".";
+            bool capeReady = _game.CanClaimSkillcape(s);
+            _claimCapeButton.EnableInClassList("hidden", !capeReady);
             _skillXpBar.value = _game.Skills.Progress(s);
             _skillXpBar.title = XpText(_game.Skills.Xp(s));
 
@@ -689,15 +586,6 @@ namespace Emberfall.UI
             for (int i = 0; i < _backpackSlots.Length; i++) SetSlot(_backpackSlots[i], _game.Backpack.Get(i));
         }
 
-        void RefreshEquipment()
-        {
-            foreach (var kv in _equipSlots)
-            {
-                var id = _game.Equipment.Get(kv.Key);
-                SetSlot(kv.Value, id != null ? new ItemStack(id, 1) : ItemStack.Empty);
-            }
-        }
-
         void SetSlot(SlotView view, ItemStack stack)
         {
             if (view.TierClass != null)
@@ -707,6 +595,8 @@ namespace Emberfall.UI
             }
             var def = stack.IsEmpty ? null : _game.Content.Items.Get(stack.itemId);
             view.Root.EnableInClassList("slot--empty", def == null);
+            view.Qty.EnableInClassList("slot-qty--k", stack.count >= 100000 && stack.count < 10000000);
+            view.Qty.EnableInClassList("slot-qty--m", stack.count >= 10000000);
             if (def == null)
             {
                 view.Icon.text = "";
@@ -737,8 +627,10 @@ namespace Emberfall.UI
                 case SlotArea.Bank:
                     return slot.Index >= 0 && slot.Index < _game.Bank.UsedSlots ? _game.Bank.Get(slot.Index) : ItemStack.Empty;
                 case SlotArea.Equipment:
-                    var id = _game.Equipment.Get((EquipSlot)slot.Index);
-                    return id != null ? new ItemStack(id, 1) : ItemStack.Empty;
+                    return slot.Index > 0 && slot.Index < EquipSlots.ArraySize ? _game.Equipment.GetStack((EquipSlot)slot.Index) : ItemStack.Empty;
+                case SlotArea.Toolbelt:
+                    var tool = _game.Toolbelt.Get((ToolType)slot.Index);
+                    return tool != null ? new ItemStack(tool, 1) : ItemStack.Empty;
                 default:
                     return ItemStack.Empty;
             }
@@ -754,7 +646,9 @@ namespace Emberfall.UI
             if (def == null)
             {
                 _itemInfoTitle.text = "Item details";
-                _itemInfoBody.text = "Hover an item to inspect it.\nClick backpack items to equip (or deposit while the bank is open). Drag items between backpack, bank and equipment.";
+                _itemInfoBody.text = "Hover an item to inspect it. Right-click for options.\n"
+                                     + "Click a backpack item to wear it (or deposit it while the bank is open). "
+                                     + "Drag items between the backpack, bank, worn equipment and toolbelt.";
                 return;
             }
 
@@ -763,15 +657,16 @@ namespace Emberfall.UI
             sb.Append(def.Type);
             if (def.Tier > 0) sb.Append("  -  tier ").Append(def.Tier);
             if (def.IsEquippable) sb.Append("  -  ").Append(EquipSlots.Label(def.Slot)).Append(" slot");
+            if (def.TwoHanded) sb.Append(", two-handed");
             sb.Append('\n');
-            if (def.Attack > 0) sb.Append("Attack +").Append(def.Attack).Append('\n');
+            if (def.Attack > 0) sb.Append(def.Ranged ? "Ranged" : "Melee").Append(" attack +").Append(def.Attack).Append('\n');
             if (def.Defense > 0) sb.Append("Defense +").Append(def.Defense).Append('\n');
             foreach (var ability in AbilityInfo.All)
             {
                 int bonus = def.Bonus(ability);
                 if (bonus != 0) sb.Append(AbilityInfo.ShortName(ability)).Append(' ').Append(AbilityInfo.FormatModifier(bonus)).Append('\n');
             }
-            if (def.Tool != ToolType.None) sb.Append("Tool: ").Append(ToolInfo.Name(def.Tool)).Append(", tier ").Append(def.ToolTier).Append('\n');
+            if (def.Tool != ToolType.None) sb.Append("Tool: ").Append(ToolInfo.Name(def.Tool)).Append(", tier ").Append(def.ToolTier).Append(" (can go on your toolbelt)\n");
             if (def.Heals > 0) sb.Append("Heals ").Append(def.Heals).Append('\n');
             if (def.RequiredCharacterLevel > 1) sb.Append("Requires character level ").Append(def.RequiredCharacterLevel).Append('\n');
             if (def.HasSkillRequirement) sb.Append("Requires ").Append(SkillInfo.Name(def.RequiredSkill)).Append(' ').Append(def.RequiredSkillLevel).Append('\n');
@@ -807,6 +702,9 @@ namespace Emberfall.UI
                 case SlotArea.Equipment:
                     _game.Unequip((EquipSlot)slot.Index, _tab == Tab.Bank);
                     break;
+                case SlotArea.Toolbelt:
+                    _game.TakeFromToolbelt((ToolType)slot.Index, _tab == Tab.Bank);
+                    break;
             }
         }
 
@@ -819,17 +717,25 @@ namespace Emberfall.UI
                     if (target.Area == SlotArea.Backpack && target.Index >= 0) _game.SwapBackpack(source.Index, target.Index);
                     else if (target.Area == SlotArea.Bank) _game.Deposit(source.Index);
                     else if (target.Area == SlotArea.Equipment) EquipTo(source, (EquipSlot)target.Index);
+                    else if (target.Area == SlotArea.Toolbelt) _game.AddToToolbelt(source.Index);
                     break;
 
                 case SlotArea.Bank:
                     if (target.Area == SlotArea.Bank) _game.MoveBank(source.Index, target.Index);
                     else if (target.Area == SlotArea.Backpack) _game.Withdraw(source.Index, _withdrawAmount);
                     else if (target.Area == SlotArea.Equipment) EquipTo(source, (EquipSlot)target.Index);
+                    else if (target.Area == SlotArea.Toolbelt) _game.AddToToolbeltFromBank(source.Index);
                     break;
 
                 case SlotArea.Equipment:
                     if (target.Area == SlotArea.Backpack) _game.Unequip((EquipSlot)source.Index, false);
                     else if (target.Area == SlotArea.Bank) _game.Unequip((EquipSlot)source.Index, true);
+                    else if (target.Area == SlotArea.Toolbelt) _game.AddToToolbeltFromEquipment((EquipSlot)source.Index);
+                    break;
+
+                case SlotArea.Toolbelt:
+                    if (target.Area == SlotArea.Backpack) _game.TakeFromToolbelt((ToolType)source.Index, false);
+                    else if (target.Area == SlotArea.Bank) _game.TakeFromToolbelt((ToolType)source.Index, true);
                     break;
             }
         }
@@ -838,6 +744,7 @@ namespace Emberfall.UI
         {
             var def = _game.Content.Items.Get(StackAt(source).itemId);
             if (def == null) return;
+            if (slot == EquipSlot.OffHand && def.TwoHanded) slot = EquipSlot.MainHand;
             if (def.Slot != slot)
             {
                 Log(def.IsEquippable

@@ -45,10 +45,11 @@ namespace Emberfall
             var doc = GetComponent<UIDocument>();
             _ui = new GameUI(doc.rootVisualElement, Game, this);
             if (_offlineSummary != null) _ui.Log(_offlineSummary);
+            if (Game.LoadNotice != null) _ui.Log(Game.LoadNotice);
             if (!Game.Character.CreationComplete)
             {
                 _ui.ShowTab(GameUI.Tab.Character);
-                _ui.Log("Welcome to Emberfall. Spend your 27 ability points, confirm your character, then pick a skill to train.");
+                _ui.Log("Spend your ability points on the Character tab and confirm your character, then pick a skill to train.");
             }
         }
 

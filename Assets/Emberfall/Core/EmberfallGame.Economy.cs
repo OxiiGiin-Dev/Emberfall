@@ -171,8 +171,8 @@ namespace Emberfall.Core
 
         // ------------------------------------------------------------------ hired workers
 
-        public double WorkerSpeedMultiplier => 1 + Talents.Value(TalentId.Foreman);
-        public double WageMultiplier => Math.Max(0.5, 1 - Talents.Value(TalentId.Merchant));
+        public double WorkerSpeedMultiplier => Math.Max(0.5, 1 + Talents.Value(TalentId.Foreman) + 0.03 * Mod(Ability.Charisma));
+        public double WageMultiplier => Math.Max(0.4, 1 - Talents.Value(TalentId.Merchant) - 0.03 * Mod(Ability.Charisma));
 
         public double WorkerWagePerHour(Worker w) => WorkerInfo.WagePerHour(w.ToolTier) * WageMultiplier;
 
