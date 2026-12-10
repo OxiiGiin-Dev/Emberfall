@@ -826,6 +826,21 @@ namespace Emberfall.Tests
         }
 
         [Test]
+        public void RobesAndLeathers_AlsoNeedDefense()
+        {
+            var game = NewGame();
+            var hood = game.Content.Items.Get("jade_hood");
+            Assert.AreEqual(SkillId.Magic, hood.RequiredSkill);
+            Assert.AreEqual(20, hood.RequiredDefenseLevel);
+            game.Skills.AddXp(SkillId.Magic, XpTable.XpForLevel(20));
+            string reason;
+            Assert.IsFalse(game.MeetsRequirements(hood, out reason));
+            StringAssert.Contains("Defense", reason);
+            game.Skills.AddXp(SkillId.Defense, XpTable.XpForLevel(20));
+            Assert.IsTrue(game.MeetsRequirements(hood, out reason));
+        }
+
+        [Test]
         public void Flax_SpinsIntoLinen()
         {
             var game = NewGame();

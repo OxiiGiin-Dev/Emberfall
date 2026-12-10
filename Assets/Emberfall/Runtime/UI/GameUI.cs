@@ -760,7 +760,12 @@ namespace Emberfall.UI
             if (def.Tool != ToolType.None) sb.Append("Tool: ").Append(ToolInfo.Name(def.Tool)).Append(", tier ").Append(def.ToolTier).Append(" (can go on your toolbelt)\n");
             if (def.Heals > 0) sb.Append("Heals ").Append(def.Heals).Append('\n');
             if (def.RequiredCharacterLevel > 1) sb.Append("Requires character level ").Append(def.RequiredCharacterLevel).Append('\n');
-            if (def.HasSkillRequirement) sb.Append("Requires ").Append(SkillInfo.Name(def.RequiredSkill)).Append(' ').Append(def.RequiredSkillLevel).Append('\n');
+            if (def.HasSkillRequirement)
+            {
+                sb.Append("Requires ").Append(SkillInfo.Name(def.RequiredSkill)).Append(' ').Append(def.RequiredSkillLevel);
+                if (def.RequiredDefenseLevel > 1) sb.Append(" and Defense ").Append(def.RequiredDefenseLevel);
+                sb.Append('\n');
+            }
             string reason;
             if ((def.IsEquippable || def.Tool != ToolType.None) && !_game.MeetsRequirements(def, out reason)) sb.Append("(You don't meet the requirements yet.)\n");
             if (def.Weight == ArmourWeight.Heavy) sb.Append("Heavy: no DEX bonus to AC, -1 to spell attacks and save DC.\n");

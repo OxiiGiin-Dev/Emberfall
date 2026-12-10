@@ -130,6 +130,8 @@ namespace Emberfall.Core
         public bool HasSkillRequirement;
         public SkillId RequiredSkill;
         public int RequiredSkillLevel = 1;
+        /// <summary>Extra Defense level needed (robes and leathers need Defense as well as Magic or Archery). 0 = none.</summary>
+        public int RequiredDefenseLevel;
 
         public bool IsEquippable => Slot != EquipSlot.None;
 

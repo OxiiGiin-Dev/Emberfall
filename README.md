@@ -68,7 +68,7 @@ Pick a monster on the **Combat** tab and fight it automatically. Each kill drops
   - Robes (light, sewn from linen and gems) keep your full DEX bonus to AC and add spell power.
   - Leathers (medium, stitched from monster hides) cap DEX to AC at +2 and add archery power.
   - Metal armour (heavy) gives the most AC, but no DEX bonus, and each piece is -1 to spell attacks and spell DC.
-  - Robes need Magic, leathers need Archery and metal needs Defense, at the usual tier levels.
+  - Robes need Magic and Defense, leathers need Archery and Defense, and metal needs Defense, all at the usual tier levels (1, 10, 20, 35, 50, 65).
   - Pull flax with Woodcutting and spin it into linen with Crafting.
 - **Monster abilities:** poison (CON save), stuns and hexes (DEX or WIS save), breath weapons (save for half), regeneration (trolls stop healing when hit by magic, D&D style), enrage below a share of HP, life drain and multiattack. Saving throws are d20 + ability modifier + Defense proficiency.
 - Combat XP: 4 per damage to the style skill and 1.33 to Defense. Character XP and skill points apply as usual.

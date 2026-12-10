@@ -140,6 +140,11 @@ namespace Emberfall.Core
                 reason = "Requires " + SkillInfo.Name(def.RequiredSkill) + " level " + def.RequiredSkillLevel + ".";
                 return false;
             }
+            if (def.RequiredDefenseLevel > 1 && Skills.Level(SkillId.Defense) < def.RequiredDefenseLevel)
+            {
+                reason = "Requires Defense level " + def.RequiredDefenseLevel + ".";
+                return false;
+            }
             return true;
         }
 

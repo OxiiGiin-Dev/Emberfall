@@ -113,6 +113,7 @@ namespace Emberfall.Core
                 HasSkillRequirement = true,
                 RequiredSkill = robe ? SkillId.Magic : SkillId.Archery,
                 RequiredSkillLevel = CombatLevelForTier(t),
+                RequiredDefenseLevel = CombatLevelForTier(t),
                 Description = robe
                     ? "Light robes. Keep your full DEX bonus to AC and add spell power."
                     : "Medium leather armour. DEX bonus to AC is capped at +2; adds archery power."
