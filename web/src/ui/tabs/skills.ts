@@ -156,7 +156,25 @@ export class SkillsTab implements Tab {
     const lvl = g.skills.level(s);
     if (SkillInfo.category(s) === SkillCategory.Combat) {
       if (s === SkillId.Vitality) return `Gets 25% of the XP from every fight, whatever your stance. Maximum HP ${g.maxHitpoints}.`;
-      let text = `Proficiency +${EmberfallGame.proficiency(lvl)}. Gear tiers unlock at 1, 10, 20, 35, 50 and 65.`;
+      const prof = EmberfallGame.proficiency(lvl);
+      const dmg = Math.floor(lvl / 10);
+      let text: string;
+      switch (s) {
+        case SkillId.Attack:
+          text = `Proficiency +${prof} to melee attack rolls (2 + 1 per 10 levels). Melee weapon tiers unlock at 1, 10, 20, 35, 50 and 65.`;
+          break;
+        case SkillId.Strength:
+          text = `+${dmg} melee damage on every hit (1 per 10 levels). Strength doesn't affect accuracy; Attack does.`;
+          break;
+        case SkillId.Defense:
+          text = `Proficiency +${prof} to saving throws against monster abilities. Armour tiers unlock at 1, 10, 20, 35, 50 and 65.`;
+          break;
+        case SkillId.Archery:
+          text = `Proficiency +${prof} to archery attack rolls and +${dmg} archery damage. Bow tiers unlock at 1, 10, 20, 35, 50 and 65.`;
+          break;
+        default:
+          text = `Proficiency +${prof} to spell attack rolls and spell save DC, and +${dmg} spell damage. Staff tiers unlock at 1, 10, 20, 35, 50 and 65.`;
+      }
       if (s === SkillId.Magic) {
         const next = g.content.spells.all.find(sp => sp.level > lvl);
         if (next) text += ` Next spell: ${next.name} at level ${next.level}.`;
