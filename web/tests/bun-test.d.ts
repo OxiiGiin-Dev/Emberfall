@@ -14,3 +14,18 @@ declare module "bun:test" {
   export function test(name: string, fn: () => void | Promise<void>): void;
   export function describe(name: string, fn: () => void): void;
 }
+
+declare const Bun: {
+  build(options: { entrypoints: string[]; outdir: string; target: string; minify: boolean; sourcemap: string }): Promise<{
+    success: boolean;
+    logs: unknown[];
+    outputs: { path: string }[];
+  }>;
+};
+declare const process: { argv: string[]; exit(code: number): never };
+declare module "node:fs" {
+  export function cpSync(from: string, to: string): void;
+  export function mkdirSync(path: string, options?: { recursive?: boolean }): void;
+  export function rmSync(path: string, options?: { recursive?: boolean; force?: boolean }): void;
+  export function watch(path: string, options: { recursive?: boolean }, listener: () => void): void;
+}

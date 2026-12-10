@@ -1,5 +1,7 @@
 # Emberfall (V2)
 
+> **Web version:** the game now also runs in the browser. See [`web/`](web/README.md). The Unity version below is kept as a reference and stays in sync with it, including the save format.
+
 A complete Unity rebuild of Emberfall: an idle RPG that combines a D&D-style character sheet with deep, RuneScape-inspired idle skilling, set in its own world.
 
 - **Character:** ten ability scores (STR, DEX, AGI, CON, END, INT, WIS, PER, CHA, LCK). You create the character with D&D-style point-buy: every score starts at 8, you get 45 points, and the maximum is 15. Each character level adds an ability point, up to 30. Every +1 modifier gives one combat stat and one idle/skilling stat.

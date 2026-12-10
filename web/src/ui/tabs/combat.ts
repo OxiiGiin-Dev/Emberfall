@@ -1,0 +1,215 @@
+import { CombatStyle, SkillId } from "../../core/basics";
+import { CombatStyles, MonsterDef, TrainingStances } from "../../core/combat";
+import { ActiveSkills } from "../../core/passiveTree";
+import type { App, Tab } from "../app";
+import { Bar, button, clear, el, fmt, setText, toggle } from "../dom";
+
+interface MonsterRow {
+  def: MonsterDef;
+  root: HTMLElement;
+  kills: HTMLElement;
+  lock: HTMLElement;
+  fight: HTMLButtonElement;
+}
+
+const MaxFeed = 14;
+
+/** Monster list by area, the fight panel with bars, stances, active skills, spells and the battle log. */
+export class CombatTab implements Tab {
+  readonly id = "combat";
+  readonly label = "Combat";
+  readonly root = el("section", "split");
+  private readonly monsterRows: MonsterRow[] = [];
+
+  private readonly fightTitle = el("div", "panel-title");
+  private readonly fightInfo = el("div", "muted");
+  private readonly monsterInfo = el("div", "monster-info");
+  private readonly playerHp = new Bar("bar-hp");
+  private readonly playerMana = new Bar("bar-mana");
+  private readonly playerSwing = new Bar("bar-thin");
+  private readonly monsterHp = new Bar("bar-enemy");
+  private readonly monsterSwing = new Bar("bar-thin");
+  private readonly monsterName = el("div", "fighter-name");
+  private readonly status = el("div", "combat-status");
+  private readonly eatButtons = new Map<number, HTMLButtonElement>();
+  private readonly retreat: HTMLButtonElement;
+  private readonly stanceRow = el("div", "button-row wrap");
+  private readonly stanceInfo = el("div", "muted");
+  private stanceStyle: CombatStyle | null = null;
+  private readonly stanceButtons: HTMLButtonElement[] = [];
+  private readonly skillRow = el("div", "button-row wrap");
+  private skillKey: string | null = null;
+  private readonly skillViews: { id: string; use: HTMLButtonElement; auto: HTMLInputElement; root: HTMLElement }[] = [];
+  private readonly spellRow = el("div", "button-row wrap");
+  private readonly spellButtons = new Map<string, HTMLButtonElement>();
+  private readonly feed = el("div", "feed");
+
+  constructor(private readonly app: App) {
+    const g = app.game;
+    const list = el("div", "panel monster-list");
+    for (const area of g.content.monsters.areas) {
+      list.appendChild(el("div", "list-heading", area));
+      for (const m of g.content.monsters.all.filter(x => x.area === area)) {
+        const row: MonsterRow = {
+          def: m,
+          root: el("div", "card monster" + (m.isBoss ? " boss" : "")),
+          kills: el("div", "muted"),
+          lock: el("div", "note bad"),
+          fight: button("Fight", () => g.startCombat(m.id), "btn-primary"),
+        };
+        const traits: string[] = [];
+        if (m.weakness !== CombatStyle.None) traits.push("Weak to " + CombatStyles.name(m.weakness));
+        if (m.resistance !== CombatStyle.None) traits.push("Resists " + CombatStyles.name(m.resistance));
+        row.root.append(el("div", "card-main",
+          m.isBoss ? el("div", "boss-tag", "BOSS") : null,
+          el("div", "card-title", `${m.name}  Lv ${m.level}`),
+          el("div", "muted", `HP ${m.hitpoints} · AC ${m.armorClass} · hits +${m.toHit} for ${m.diceCount}d${m.diceSides}${m.damageBonus ? "+" + m.damageBonus : ""}`),
+          traits.length ? el("div", "muted", traits.join(" · ")) : null,
+          m.abilities.length ? el("div", "muted", "Abilities: " + m.abilities.map(a => a.name).join(", ")) : null,
+          row.kills, row.lock), el("div", "card-buttons", row.fight));
+        this.monsterRows.push(row);
+        list.appendChild(row.root);
+      }
+    }
+
+    this.retreat = button("Retreat", () => g.stopCombat("You retreat."), "btn-danger");
+    const eat = el("div", "button-row", this.retreat, el("span", "muted", "Auto-eat below:"));
+    for (const p of [0, 30, 50, 70]) {
+      const b = button(p === 0 ? "Off" : p + "%", () => g.setAutoEat(p / 100), "btn-small");
+      this.eatButtons.set(p, b);
+      eat.appendChild(b);
+    }
+
+    for (const spell of g.content.spells.all) {
+      const b = button(`${spell.name} ${spell.isCantrip ? "(free)" : spell.mana + "mp"}`, () => g.selectSpell(spell.id), "btn-small");
+      b.title = `Magic ${spell.level}. ${spell.damageText()}. ${spell.description}`;
+      this.spellButtons.set(spell.id, b);
+      this.spellRow.appendChild(b);
+    }
+
+    this.root.append(list, el("div", "panel grow fight",
+      this.fightTitle, this.fightInfo,
+      el("div", "fighters",
+        el("div", "fighter", el("div", "fighter-name", "You"), this.playerHp.root, this.playerMana.root, this.playerSwing.root),
+        el("div", "versus", "vs"),
+        el("div", "fighter", this.monsterName, this.monsterHp.root, this.monsterSwing.root, this.monsterInfo)),
+      eat, this.status,
+      el("div", "section-title", "Training stance"), this.stanceRow, this.stanceInfo,
+      el("div", "section-title", "Active skills (unlock them on the skill tree)"), this.skillRow,
+      el("div", "section-title", "Spells (wield a staff to cast)"), this.spellRow,
+      el("div", "section-title", "Battle log"), this.feed));
+
+    g.onCombatLog.on(line => this.addFeed(line));
+  }
+
+  private addFeed(line: string): void {
+    const cls = line.includes("CRITICAL") ? " crit" : line.includes("defeated") ? " kill" : line.startsWith("The ") && line.includes("hits you") ? " hurt" : "";
+    this.feed.insertBefore(el("div", "feed-line" + cls, line), this.feed.firstChild);
+    while (this.feed.childElementCount > MaxFeed) this.feed.lastElementChild?.remove();
+  }
+
+  refresh(): void {
+    const g = this.app.game;
+    const m = g.combatTarget;
+    setText(this.fightTitle, m ? `Fighting: ${m.name}` : "Not fighting");
+    const style = g.style;
+    setText(this.fightInfo, `Combat level ${g.combatLevel}. Style: ${CombatStyles.name(style)} (from your weapon). ${g.toHit(style) >= 0 ? "+" : ""}${g.toHit(style)} to hit, ${g.damageBonus(style) >= 0 ? "+" : ""}${g.damageBonus(style)} damage, AC ${g.armorClass}.`);
+    setText(this.monsterName, m ? `${m.name} (Lv ${m.level})` : "-");
+    setText(this.monsterInfo, m ? [m.description, ...m.abilities.map(a => a.describe())].join("\n") : "Pick a monster. Swords and tools are Melee, bows are Archery, staffs are Magic.");
+    this.retreat.disabled = !g.inCombat;
+
+    for (const row of this.monsterRows) {
+      const kills = g.killCount(row.def.id);
+      setText(row.kills, kills > 0 ? `Defeated ${fmt(kills)} times` : "Not yet defeated");
+      const lock = g.lockReason(row.def);
+      setText(row.lock, lock ?? "");
+      const current = m === row.def;
+      toggle(row.root, "active", current);
+      setText(row.fight, current ? "Fighting" : lock ? "Locked" : "Fight");
+      row.fight.disabled = current || !!lock;
+    }
+    for (const [p, b] of this.eatButtons) toggle(b, "selected", Math.round(g.autoEatThreshold * 100) === p);
+    for (const [id, b] of this.spellButtons) {
+      const spell = g.content.spells.get(id)!;
+      toggle(b, "selected", g.selectedSpellId === id);
+      b.disabled = g.skills.level(SkillId.Magic) < spell.level;
+    }
+    this.refreshStances();
+    this.refreshSkills();
+  }
+
+  private refreshStances(): void {
+    const g = this.app.game;
+    const style = g.style === CombatStyle.None ? CombatStyle.Melee : g.style;
+    if (style !== this.stanceStyle) {
+      this.stanceStyle = style;
+      clear(this.stanceRow);
+      this.stanceButtons.length = 0;
+      for (let i = 0; i < TrainingStances.count(style); i++) {
+        const stance = i;
+        const b = button(TrainingStances.name(style, i), () => g.setStance(style, stance), "btn-small");
+        b.title = "Trains " + TrainingStances.describe(style, i);
+        this.stanceButtons.push(b);
+        this.stanceRow.appendChild(b);
+      }
+    }
+    const current = g.stance(style);
+    this.stanceButtons.forEach((b, i) => toggle(b, "selected", i === current));
+    setText(this.stanceInfo, `${CombatStyles.name(style)}: XP goes to ${TrainingStances.describe(style, current)}. 25% of all combat XP always goes to Vitality.`);
+  }
+
+  private refreshSkills(): void {
+    const g = this.app.game;
+    const unlocked = g.unlockedActiveSkills;
+    const key = unlocked.map(s => s.id).join(",");
+    if (key !== this.skillKey) {
+      this.skillKey = key;
+      clear(this.skillRow);
+      this.skillViews.length = 0;
+      if (unlocked.length === 0) this.skillRow.appendChild(el("span", "muted", "None yet. Skill nodes on the passive tree unlock them."));
+      for (const def of unlocked) {
+        const auto = el("input");
+        auto.type = "checkbox";
+        auto.addEventListener("change", () => g.setAutoUse(def.id, auto.checked));
+        const use = button(def.name, () => g.useActiveSkill(def.id), "btn-small");
+        use.title = `${def.description} Cooldown ${def.cooldown}s.`;
+        const root = el("span", "skill-chip", use, el("label", "muted", auto, " Auto"));
+        this.skillViews.push({ id: def.id, use, auto, root });
+        this.skillRow.appendChild(root);
+      }
+    }
+    for (const v of this.skillViews) {
+      v.auto.checked = g.isAutoUse(v.id);
+      v.use.disabled = g.activeSkillProblem(v.id) !== null;
+    }
+  }
+
+  frame(): void {
+    const g = this.app.game;
+    const m = g.combatTarget;
+    this.playerHp.set(g.playerHp / g.maxHitpoints, `HP ${g.playerHp} / ${g.maxHitpoints}`);
+    this.playerMana.set(g.mana / g.maxMana, `Mana ${Math.floor(g.mana)} / ${g.maxMana}`);
+    this.playerSwing.set(g.playerSwingProgress);
+    if (m) this.monsterHp.set(g.monsterAlive ? g.monsterHp / m.hitpoints : 0, g.monsterAlive ? `HP ${g.monsterHp} / ${m.hitpoints}` : "Respawning...");
+    else this.monsterHp.set(0, "");
+    this.monsterSwing.set(g.monsterSwingProgress);
+
+    const parts: string[] = [];
+    if (g.isPoisoned) parts.push("Poisoned");
+    for (const id of ActiveSkills.ids) {
+      const left = g.buffLeft(id);
+      if (left > 0) parts.push(`${ActiveSkills.get(id)!.name} ${Math.ceil(left)}s`);
+    }
+    if (g.monsterEnraged && m) parts.push(`${m.name} is ENRAGED`);
+    const breath = g.breathCountdown;
+    if (breath >= 0 && breath < 1000) parts.push(`Breath attack in ${Math.ceil(breath)}s`);
+    setText(this.status, parts.join("  ·  "));
+
+    for (const v of this.skillViews) {
+      const def = ActiveSkills.get(v.id)!;
+      const cd = g.cooldownLeft(v.id), buff = g.buffLeft(v.id);
+      setText(v.use, def.name + (buff > 0 ? ` (${Math.ceil(buff)}s)` : cd > 0 ? ` [${Math.ceil(cd)}s]` : ""));
+      toggle(v.root, "live", buff > 0);
+    }
+  }
+}

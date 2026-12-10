@@ -1,0 +1,179 @@
+import { AbilityInfo, ActivityDef, AllSkills, MaxLevel, SkillCategory, SkillId, SkillInfo, XpTable } from "../../core/basics";
+import { EmberfallGame, formatDuration } from "../../core/game";
+import type { App, Tab } from "../app";
+import { Bar, button, clear, el, fmt, pct, setText, toggle } from "../dom";
+
+interface SkillRow {
+  root: HTMLButtonElement;
+  level: HTMLElement;
+  bar: Bar;
+}
+
+interface ActivityRow {
+  def: ActivityDef;
+  root: HTMLElement;
+  stats: HTMLElement;
+  note: HTMLElement;
+  start: HTMLButtonElement;
+}
+
+/** Skill list on the left, the chosen skill's activities on the right. */
+export class SkillsTab implements Tab {
+  readonly id = "skills";
+  readonly label = "Skills";
+  readonly root = el("section", "split");
+  private readonly rows = new Map<SkillId, SkillRow>();
+  private selected = SkillId.Mining;
+  private showAll = false;
+  private builtFor: SkillId | null = null;
+  private builtLevel = 0;
+  private activityRows: ActivityRow[] = [];
+
+  private readonly title = el("div", "panel-title");
+  private readonly desc = el("div", "muted");
+  private readonly summary = el("div", "skill-summary");
+  private readonly xpBar = new Bar("bar-xp");
+  private readonly list = el("div", "activity-list");
+  private readonly capeBox = el("div", "cape-box");
+  private readonly showAllBox = el("input");
+
+  constructor(private readonly app: App) {
+    const g = app.game;
+    const side = el("div", "panel skill-list", el("div", "panel-title", "Skills"));
+    let category: SkillCategory | null = null;
+    for (const s of AllSkills) {
+      const cat = SkillInfo.category(s);
+      if (cat !== category) {
+        category = cat;
+        side.appendChild(el("div", "list-heading", ["Gathering", "Production", "Combat"][cat]));
+      }
+      const row: SkillRow = { root: el("button", "skill-row"), level: el("span", "skill-level"), bar: new Bar("bar-thin") };
+      row.root.type = "button";
+      row.root.append(el("span", "skill-name", SkillInfo.name(s)), row.level, row.bar.root);
+      row.root.addEventListener("click", () => {
+        this.selected = s;
+        this.app.markDirty();
+      });
+      this.rows.set(s, row);
+      side.appendChild(row.root);
+    }
+    side.appendChild(el("div", "total-level", ""));
+
+    this.showAllBox.type = "checkbox";
+    this.showAllBox.addEventListener("change", () => {
+      this.showAll = this.showAllBox.checked;
+      this.builtFor = null;
+      this.app.markDirty();
+    });
+
+    this.root.append(side, el("div", "panel grow",
+      el("div", "panel-head", this.title, el("label", "muted", this.showAllBox, " Show all")),
+      this.desc, this.xpBar.root, this.summary, this.capeBox, this.list));
+    void g;
+  }
+
+  refresh(): void {
+    const g = this.app.game;
+    for (const [s, row] of this.rows) {
+      setText(row.level, String(g.skills.level(s)));
+      row.bar.set(g.skills.progress(s));
+      toggle(row.root, "active", s === this.selected);
+      toggle(row.root, "training", g.currentActivity?.skill === s);
+    }
+    const total = this.root.querySelector(".total-level") as HTMLElement;
+    setText(total, `Total level ${g.skills.totalLevel}`);
+
+    const s = this.selected;
+    const lvl = g.skills.level(s);
+    const xp = g.skills.getXp(s);
+    setText(this.title, `${SkillInfo.name(s)} - Level ${lvl}`);
+    setText(this.desc, SkillInfo.description(s));
+    if (lvl >= MaxLevel) this.xpBar.set(1, `${fmt(xp)} xp (max level)`);
+    else this.xpBar.set(g.skills.progress(s), `${fmt(xp - XpTable.xpForLevel(lvl))} / ${fmt(XpTable.xpForLevel(lvl + 1) - XpTable.xpForLevel(lvl))} xp`);
+    setText(this.summary, this.summaryText(g, s));
+
+    clear(this.capeBox);
+    if (g.canClaimSkillcape(s)) this.capeBox.appendChild(button(`Claim the ${SkillInfo.name(s)} mastery cloak`, () => g.claimSkillcape(s), "btn-primary"));
+
+    if (SkillInfo.category(s) === SkillCategory.Combat) {
+      if (this.builtFor !== s) {
+        clear(this.list);
+        this.activityRows = [];
+        this.builtFor = s;
+        this.list.appendChild(el("div", "muted", "Combat skills train by fighting on the Combat tab. Pick a training stance there to choose which skills your XP goes to."));
+      }
+      return;
+    }
+    if (this.builtFor !== s || this.builtLevel !== lvl) this.buildActivities(g, s);
+    for (const row of this.activityRows) this.updateActivity(g, row);
+  }
+
+  private buildActivities(g: EmberfallGame, s: SkillId): void {
+    clear(this.list);
+    this.activityRows = [];
+    this.builtFor = s;
+    const lvl = g.skills.level(s);
+    this.builtLevel = lvl;
+    const all = g.content.activities.forSkill(s);
+    // Show what you can do, plus the next few unlocks (or everything with "Show all").
+    const locked = all.filter(a => a.level > lvl);
+    const visible = this.showAll ? all : all.filter(a => a.level <= lvl).concat(locked.slice(0, 3));
+    for (const a of visible) {
+      const row: ActivityRow = {
+        def: a,
+        root: el("div", "card activity"),
+        stats: el("div", "muted"),
+        note: el("div", "note"),
+        start: button("Start", () => g.startActivity(a.id), "btn-primary"),
+      };
+      const io = el("div", "io");
+      if (a.inputs.length) io.appendChild(el("span", null, "Uses " + a.inputs.map(i => `${i.count} ${g.def(i.itemId)?.name ?? i.itemId}`).join(", ") + "  ->  "));
+      io.appendChild(el("span", null, "Gives " + a.outputs.map(o => `${o.count} ${g.def(o.itemId)?.name ?? o.itemId}`).join(", ")));
+      row.root.append(el("div", "card-main", el("div", "card-title", a.name), row.stats, io, row.note), el("div", "card-buttons", row.start));
+      this.activityRows.push(row);
+      this.list.appendChild(row.root);
+    }
+    if (!this.showAll && locked.length > 3) this.list.appendChild(el("div", "muted", `${locked.length - 3} more unlocks later. Tick "Show all" to see them.`));
+  }
+
+  private updateActivity(g: EmberfallGame, row: ActivityRow): void {
+    const a = row.def;
+    const secs = g.cycleSeconds(a);
+    const perHour = 3600 / secs;
+    const tool = a.tool ? `needs ${g.content.toolTierName(a.tool, a.toolTier)} or better - ` : "";
+    setText(row.stats, `Level ${a.level} - ${tool}${fmt(a.xp)} xp, ${secs.toFixed(1)}s - ~${fmt(perHour)}/hr, ${fmt(perHour * a.xp * g.xpMultiplier)} xp/hr`);
+    const problem = g.runProblem(a);
+    const current = g.currentActivity === a;
+    setText(row.note, current ? "Training now." : problem ?? "");
+    toggle(row.note, "bad", !current && !!problem);
+    toggle(row.root, "active", current);
+    toggle(row.root, "locked", !g.levelMet(a));
+    row.start.disabled = current || !g.character.creationComplete || !g.levelMet(a);
+    setText(row.start, current ? "Training" : "Start");
+  }
+
+  private summaryText(g: EmberfallGame, s: SkillId): string {
+    const lvl = g.skills.level(s);
+    if (SkillInfo.category(s) === SkillCategory.Combat) {
+      if (s === SkillId.Vitality) return `Gets 25% of the XP from every fight, whatever your stance. Maximum HP ${g.maxHitpoints}.`;
+      let text = `Proficiency +${EmberfallGame.proficiency(lvl)}. Gear tiers unlock at 1, 10, 20, 35, 50 and 65.`;
+      if (s === SkillId.Magic) {
+        const next = g.content.spells.all.find(sp => sp.level > lvl);
+        if (next) text += ` Next spell: ${next.name} at level ${next.level}.`;
+      }
+      return text;
+    }
+    const gov = SkillInfo.governingAbility(s);
+    let text = `Governed by ${AbilityInfo.shortName(gov)} (${AbilityInfo.formatModifier(g.mod(gov))}). Speed ${pct(g.skillSpeed(s) - 1)}.`;
+    const next = g.content.activities.forSkill(s).find(a => a.level > lvl);
+    if (next) {
+      const remaining = XpTable.xpForLevel(next.level) - g.skills.getXp(s);
+      text += ` Next unlock: ${next.name} at level ${next.level}.`;
+      if (g.currentActivity?.skill === s) {
+        const xpPerSec = (g.currentActivity.xp * g.xpMultiplier) / g.cycleSeconds(g.currentActivity);
+        if (xpPerSec > 0) text += ` About ${formatDuration(remaining / xpPerSec)} at this rate.`;
+      }
+    }
+    return text;
+  }
+}
