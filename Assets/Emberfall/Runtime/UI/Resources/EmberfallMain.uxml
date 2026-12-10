@@ -21,6 +21,10 @@
                 <ui:Button name="tabCharacter" text="Character" class="nav-tab" />
                 <ui:Button name="tabSkills" text="Skills" class="nav-tab" />
                 <ui:Button name="tabBank" text="Bank" class="nav-tab" />
+                <ui:VisualElement name="itemInfo" class="item-info">
+                    <ui:Label name="itemInfoTitle" class="item-info-title" />
+                    <ui:Label name="itemInfoBody" class="item-info-body" />
+                </ui:VisualElement>
             </ui:VisualElement>
 
             <ui:VisualElement name="main" class="main">
@@ -84,10 +88,6 @@
                 <ui:VisualElement name="equipmentGrid" class="equipment" />
                 <ui:Label name="backpackTitle" text="Backpack" class="side-title" />
                 <ui:VisualElement name="backpackGrid" class="grid backpack-grid" />
-                <ui:VisualElement name="itemInfo" class="item-info">
-                    <ui:Label name="itemInfoTitle" class="item-info-title" />
-                    <ui:Label name="itemInfoBody" class="item-info-body" />
-                </ui:VisualElement>
             </ui:VisualElement>
         </ui:VisualElement>
 

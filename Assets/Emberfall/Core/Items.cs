@@ -122,7 +122,7 @@ namespace Emberfall.Core
 
         public bool IsEmpty => string.IsNullOrEmpty(itemId) || count <= 0;
 
-        public static readonly ItemStack Empty = new ItemStack(null, 0);
+        public static ItemStack Empty => default(ItemStack);
     }
 
     public sealed class ItemAmount

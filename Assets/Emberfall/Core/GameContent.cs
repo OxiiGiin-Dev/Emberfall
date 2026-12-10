@@ -29,7 +29,8 @@ namespace Emberfall.Core
             public double XpPerBar;
         }
 
-        static readonly Metal[] Metals =
+        // A property (not a static field) keeps Unity 6.7's statics analyzer quiet in this engine-free assembly.
+        static Metal[] Metals => new[]
         {
             new Metal { Key = "bronze", Name = "Bronze", Icon = "Br", Tier = 1, SmithLevel = 1, WearLevel = 1, ToolLevel = 1, XpPerBar = 12.5 },
             new Metal { Key = "iron", Name = "Iron", Icon = "Fe", Tier = 2, SmithLevel = 15, WearLevel = 5, ToolLevel = 10, XpPerBar = 25 },

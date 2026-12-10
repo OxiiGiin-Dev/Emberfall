@@ -1,6 +1,7 @@
 using System;
 using Emberfall.Core;
 using Emberfall.UI;
+using Unity.Scripting.LifecycleManagement;
 using UnityEngine;
 using UnityEngine.UIElements;
 
@@ -8,7 +9,8 @@ namespace Emberfall
 {
     /// <summary>Owns the simulation, ticks it every frame, autosaves, and drives the UI.</summary>
     [RequireComponent(typeof(UIDocument))]
-    public sealed class GameController : MonoBehaviour
+    [AutoStaticsCleanup]
+    public sealed partial class GameController : MonoBehaviour
     {
         const float AutosaveInterval = 30f;
 

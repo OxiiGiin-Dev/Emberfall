@@ -171,7 +171,7 @@ Label {
 }
 
 .nav {
-    width: 130px;
+    width: 190px;
     margin-right: 8px;
 }
 
@@ -252,6 +252,12 @@ Label {
 
 .name-field {
     width: 220px;
+}
+
+.name-field .unity-base-text-field__input {
+    background-color: #1a1410;
+    border-color: var(--border);
+    color: var(--text);
 }
 
 .mode-label {
@@ -458,7 +464,7 @@ Label {
 /* ---------- side: equipment + backpack ---------- */
 
 .side {
-    width: 264px;
+    width: 230px;
     background-color: var(--panel);
     border-width: 1px;
     border-color: var(--border);
@@ -475,7 +481,8 @@ Label {
 
 .equipment {
     align-items: center;
-    margin-bottom: 10px;
+    flex-shrink: 0;
+    margin-bottom: 8px;
 }
 
 .equip-row {
@@ -483,15 +490,18 @@ Label {
 }
 
 .backpack-grid {
-    width: 256px;
+    width: 216px;
+    flex-shrink: 0;
+    align-self: center;
 }
 
 /* ---------- slots ---------- */
 
 .slot {
-    width: 56px;
-    height: 56px;
-    margin: 4px;
+    width: 48px;
+    height: 48px;
+    margin: 3px;
+    flex-shrink: 0;
     background-color: #1a1410;
     border-width: 1px;
     border-color: var(--border);
@@ -507,13 +517,15 @@ Label {
 }
 
 .slot-spacer {
-    width: 56px;
-    height: 56px;
-    margin: 4px;
+    width: 48px;
+    height: 48px;
+    margin: 3px;
+    flex-shrink: 0;
 }
 
 .slot-icon {
-    font-size: 16px;
+    font-size: 14px;
+    margin-top: 8px;
     -unity-font-style: bold;
     -unity-text-align: middle-center;
 }
@@ -521,8 +533,8 @@ Label {
 .slot-qty {
     position: absolute;
     left: 3px;
-    top: 1px;
-    font-size: 11px;
+    top: 0;
+    font-size: 10px;
     color: #f2d36b;
     -unity-font-style: bold;
 }
@@ -590,7 +602,7 @@ Label {
 
 .item-info {
     flex-grow: 1;
-    margin: 8px 4px 0 4px;
+    margin: 10px 0 0 0;
     padding: 8px;
     background-color: #1a1410;
     border-width: 1px;
@@ -611,7 +623,7 @@ Label {
 }
 
 .log {
-    height: 110px;
+    height: 84px;
     margin-top: 8px;
     padding: 4px 8px;
     background-color: var(--panel);
