@@ -6,6 +6,8 @@ declare module "bun:test" {
     toBeCloseTo(expected: number, digits?: number): void;
     toBeGreaterThan(n: number): void;
     toBeGreaterThanOrEqual(n: number): void;
+    toBeLessThanOrEqual(n: number): void;
+    toEqual(v: unknown): void;
     toBeLessThan(n: number): void;
     toContain(s: string): void;
     not: Matchers;

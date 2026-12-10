@@ -9,7 +9,9 @@ import { CombatTab } from "./ui/tabs/combat";
 import { BankTab, StorageTab, WorkersTab } from "./ui/tabs/economy";
 import { QuestsTab } from "./ui/tabs/quests";
 import { SkillsTab } from "./ui/tabs/skills";
+import { ChallengesTab } from "./ui/tabs/challenges";
 import { FarmTab } from "./ui/tabs/farm";
+import { WikiTab } from "./ui/tabs/wiki";
 import { FeatsTab } from "./ui/tabs/feats";
 import { TravelTab } from "./ui/tabs/travel";
 
@@ -94,9 +96,11 @@ app.addTab(new SkillsTab(app));
 app.addTab(new FarmTab(app));
 app.addTab(new CombatTab(app));
 app.addTab(new QuestsTab(app));
+app.addTab(new ChallengesTab(app));
 app.addTab(new StorageTab(app));
 app.addTab(new WorkersTab(app));
 app.addTab(new BankTab(app));
+app.addTab(new WikiTab(app));
 
 function loadSave(save: SaveData, imported: boolean): void {
   game.load(save);

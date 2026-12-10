@@ -36,6 +36,10 @@ export class SkillsTab implements Tab {
   private readonly list = el("div", "activity-list");
   private readonly capeBox = el("div", "cape-box");
   private readonly showAllBox = el("input");
+  private readonly groupRow = el("div", "recipe-tabs");
+  private readonly groupBySkill = new Map<SkillId, string>();
+  private readonly limitBox = el("div", "limit-box");
+  private limitKey = "";
 
   constructor(private readonly app: App) {
     const g = app.game;
@@ -68,7 +72,7 @@ export class SkillsTab implements Tab {
 
     this.root.append(side, el("div", "panel grow",
       el("div", "panel-head", this.title, el("label", "muted", this.showAllBox, " Show all")),
-      this.desc, this.xpBar.root, this.summary, this.capeBox, this.list));
+      this.desc, this.xpBar.root, this.summary, this.limitBox, this.capeBox, this.groupRow, this.list));
     void g;
   }
 
@@ -114,17 +118,73 @@ export class SkillsTab implements Tab {
       }
       return;
     }
+    this.refreshLimit(g, s);
     if (this.builtFor !== s || this.builtLevel !== lvl) this.buildActivities(g, s);
     for (const row of this.activityRows) this.updateActivity(g, row);
   }
 
+  /** Gathering limit, and the guilds for this skill. */
+  private refreshLimit(g: EmberfallGame, s: SkillId): void {
+    if (!g.hasGatherLimit(s)) {
+      if (this.limitKey !== "") {
+        this.limitKey = "";
+        clear(this.limitBox);
+      }
+      return;
+    }
+    const left = Math.floor(g.poolLeft(s));
+    const limit = g.gatherLimit(s);
+    const guild = g.guildFor(s);
+    const guilds = g.content.guilds.filter(x => x.skill === s);
+    const key = [s, left, limit, guild?.id, g.region.id, g.isTraveling, guilds.map(x => g.guildProblem(x) ?? "ok").join("|")].join(";");
+    if (key === this.limitKey) return;
+    this.limitKey = key;
+    clear(this.limitBox);
+    const where = guild ? `in the ${guild.name}` : "outside guilds";
+    this.limitBox.append(el("div", null, `Gathering limit ${where}: ${fmt(left)} of ${fmt(limit)} left (refills ${fmt(limit)} an hour).`));
+    const row = el("div", "button-row wrap");
+    for (const x of guilds) {
+      const region = g.content.regions.get(x.regionId)!;
+      const problem = g.guildProblem(x);
+      const here = g.guild === x;
+      const b = button(here ? `Leave the ${x.name}` : `${x.expert ? "Expert area" : "Guild"}: ${x.name} (${region.name}, ${x.poolMultiplier}x)`,
+        () => (here ? g.leaveGuild() : g.enterGuild(x.id)), here ? "btn-small btn-danger" : "btn-small");
+      b.disabled = !here && !!problem;
+      b.title = problem ?? `${x.description} ${x.poolMultiplier}x the gathering limit, +${Math.round(x.xpBonus * 100)}% XP, and every ${SkillInfo.name(s)} spot in one place.`;
+      row.appendChild(b);
+    }
+    this.limitBox.appendChild(row);
+  }
+
   private buildActivities(g: EmberfallGame, s: SkillId): void {
     clear(this.list);
+    clear(this.groupRow);
     this.activityRows = [];
     this.builtFor = s;
     const lvl = g.skills.level(s);
     this.builtLevel = lvl;
-    const all = g.content.activities.forSkill(s);
+    let all = g.content.activities.forSkill(s);
+    const groups = [...new Set(all.map(a => a.group).filter(x => x))];
+    if (groups.length > 1) {
+      let current = this.groupBySkill.get(s);
+      if (!current || !groups.includes(current)) {
+        const training = g.currentActivity?.skill === s ? g.currentActivity.group : "";
+        const best = [...all].reverse().find(a => a.level <= lvl);
+        current = training || best?.group || groups[0];
+        this.groupBySkill.set(s, current);
+      }
+      for (const name of groups) {
+        const unlocked = all.filter(a => a.group === name && a.level <= lvl).length;
+        const b = button(name + (unlocked ? "" : " (locked)"), () => {
+          this.groupBySkill.set(s, name);
+          this.builtFor = null;
+          this.app.markDirty();
+        }, "btn-small tab-btn");
+        toggle(b, "selected", name === current);
+        this.groupRow.appendChild(b);
+      }
+      all = all.filter(a => a.group === current);
+    }
     // Show what you can do, plus the next few unlocks (or everything with "Show all").
     const locked = all.filter(a => a.level > lvl);
     const visible = this.showAll ? all : all.filter(a => a.level <= lvl).concat(locked.slice(0, 3));

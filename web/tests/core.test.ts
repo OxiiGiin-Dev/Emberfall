@@ -360,12 +360,12 @@ describe("saves and migrations", () => {
     const game = newGame();
     game.gold = 2000;
     box(game, SkillId.Fishing).tier = 3;
-    game.hireWorker(SkillId.Woodcutting);
+    expect(game.hireWorker("ashfield", SkillId.Woodcutting)).toBe(true);
     expect(game.takeFeat("tough")).toBe(true);
     const loaded = roundTrip(game);
     expect(loaded.gold).toBeCloseTo(game.gold, 3);
     expect(loaded.getContainer(SkillId.Fishing)!.tier).toBe(3);
-    expect(loaded.getWorker(SkillId.Woodcutting)!.hired).toBe(true);
+    expect(loaded.getWorker("ashfield", SkillId.Woodcutting)!.hired).toBe(true);
     expect(loaded.feats.hasFeat("tough")).toBe(true);
     expect(loaded.featPicksLeft).toBe(0);
   });
@@ -511,7 +511,7 @@ describe("economy, containers and workers", () => {
   test("workers gather into the bank and charge wages", () => {
     const game = newGame();
     game.gold = 1000;
-    expect(game.hireWorker(SkillId.Mining)).toBe(true);
+    expect(game.hireWorker("ashfield", SkillId.Mining)).toBe(true);
     game.tick(600);
     expect(game.bank.count("copper_ore") + game.bank.count("tin_ore")).toBeGreaterThan(0);
     expect(game.gold).toBeLessThan(1000);
@@ -520,20 +520,22 @@ describe("economy, containers and workers", () => {
   test("workers stop when gold runs out", () => {
     const game = newGame();
     game.gold = 200;
-    expect(game.hireWorker(SkillId.Mining)).toBe(true);
+    expect(game.hireWorker("ashfield", SkillId.Mining)).toBe(true);
     game.tick(3 * 3600);
     expect(game.gold).toBeCloseTo(0, 3);
-    expect(game.getWorker(SkillId.Mining)!.paused).toBe(true);
+    expect(game.getWorker("ashfield", SkillId.Mining)!.paused).toBe(true);
   });
 
-  test("workers upgrade with a better tool", () => {
+  test("every region has workers, and later ones are faster and dearer", () => {
     const game = newGame();
-    game.gold = 1000;
-    game.hireWorker(SkillId.Mining);
-    game.bank.add("iron_pickaxe", 1);
-    expect(game.upgradeWorker(SkillId.Mining)).toBe(true);
-    expect(game.getWorker(SkillId.Mining)!.toolTier).toBe(2);
-    expect(game.bank.count("iron_pickaxe")).toBe(0);
+    for (const r of content.regions.all) expect(game.workers.filter(w => w.regionId === r.id).length).toBeGreaterThanOrEqual(3);
+    const ash = game.getWorker("ashfield", SkillId.Mining)!, ember = game.getWorker("emberdeep", SkillId.Mining)!;
+    expect(game.workerWagePerHour(ember)).toBeGreaterThan(game.workerWagePerHour(ash) * 10);
+    const coal = content.activities.get("mine_coal")!;
+    expect(game.workerCycleSeconds(ember, coal)).toBeLessThan(game.workerCycleSeconds(ash, coal));
+    game.gold = 100000;
+    expect(game.hireProblem(ember)).toContain("character level");
+    expect(game.workerProblem(ash, content.activities.get("mine_coal"))).toContain("region");
   });
 
 });
@@ -993,7 +995,8 @@ describe("expansion: skills, failures, elites", () => {
     const game = newGame(4);
     game.gold = 100;
     expect(game.buySeeds("potato_seed", 3)).toBe(true);
-    expect(game.plantProblem(3, "potato_seed")).toContain("allotment");
+    expect(game.plantProblem(2, "potato_seed")).toContain("opens at Farming");
+    expect(game.patches.filter(p => game.isPatchUnlocked(p)).length).toBe(2);
     expect(game.plant(0, "potato_seed")).toBe(true);
     expect(game.bank.count("potato_seed")).toBe(2);
     expect(game.isPatchReady(game.patches[0])).toBe(false);
@@ -1073,5 +1076,123 @@ describe("expansion: skills, failures, elites", () => {
     game.stopCombat(null);
     expect(game.startCombat("elite_field_rat")).toBe(true);
     expect(game.combatTarget!.id).toBe("elite_field_rat");
+  });
+});
+
+describe("bank, limits, guilds, recipes, challenges", () => {
+  test("the bank has 100 slots, stacks cap at 1,000 and spill, and space can be bought", () => {
+    const game = newGame();
+    game.bank.clear();
+    expect(game.bank.capacity).toBe(100);
+    expect(game.bank.add("copper_ore", 2500)).toBe(true);
+    expect(game.bank.usedSlots).toBe(3);
+    expect(game.bank.count("copper_ore")).toBe(2500);
+    expect(game.bank.get(0).count).toBe(1000);
+    expect(game.bank.remove("copper_ore", 600)).toBe(600);
+    expect(game.bank.usedSlots).toBe(2);
+    expect(game.bank.spaceFor("tin_ore")).toBe(98 * 1000);
+    expect(game.bank.add("tin_ore", 98 * 1000 + 1)).toBe(false);
+    game.gold = 300;
+    expect(game.buyBankSpace()).toBe(true);
+    expect(game.bank.capacity).toBe(110);
+    expect(game.bankSpaceCost).toBeGreaterThan(250);
+  });
+
+  test("an old save with huge stacks keeps everything", () => {
+    const save = newGame().toSave();
+    save.version = 9;
+    delete save.bankSlots;
+    save.bank = Array.from({ length: 150 }, (_, i) => ({ itemId: i % 2 ? "copper_ore" : "tin_ore", count: 10 }));
+    save.bank.push({ itemId: "coal", count: 5500 });
+    const loaded = new EmberfallGame(content, 2);
+    loaded.load(JSON.parse(JSON.stringify(save)));
+    expect(loaded.bank.count("coal")).toBe(5500);
+    expect(loaded.bank.count("copper_ore")).toBe(750);
+    expect(loaded.bank.capacity).toBeGreaterThanOrEqual(100);
+  });
+
+  test("gathering stops at the hourly limit and refills over time", () => {
+    const game = newGame(5);
+    box(game, SkillId.Mining).tier = 10;
+    const limit = game.gatherLimit(SkillId.Mining);
+    expect(limit).toBe(123);
+    expect(game.startActivity("mine_copper")).toBe(true);
+    game.tick(3600);
+    expect(game.poolLeft(SkillId.Mining)).toBeLessThan(1);
+    expect(game.gatheringPaused).toBe(true);
+    expect(game.pauseReason).toContain("gathered all you can");
+    const mined = box(game, SkillId.Mining).total;
+    const nowLimit = game.gatherLimit(SkillId.Mining);
+    game.tick(600);
+    expect(box(game, SkillId.Mining).total).toBeGreaterThan(mined);
+    // Ten minutes refills a sixth of the hourly limit (double hauls can add a little more).
+    expect(box(game, SkillId.Mining).total - mined).toBeLessThanOrEqual(Math.ceil(nowLimit / 6) * 1.5);
+  });
+
+  test("guilds need levels (and sometimes quests), and give a bigger limit and more XP", () => {
+    const game = newGame();
+    game.character.addXp(XpTable.xpForLevel(10));
+    const guild = content.guilds.find(g => g.id === "miners_guild")!;
+    expect(game.guildProblem(guild)).toContain("Mining 40");
+    game.skills.addXp(SkillId.Mining, XpTable.xpForLevel(40));
+    expect(game.guildProblem(guild)).toBeNull();
+    expect(game.enterGuild("miners_guild")).toBe(true);
+    expect(game.isTraveling).toBe(true);
+    game.tick(15);
+    expect(game.guild?.id).toBe("miners_guild");
+    expect(game.gatherLimit(SkillId.Mining)).toBe(3 * (120 + 3 * 40));
+    // Every mining spot works in the guild, even ones from other regions.
+    expect(game.availableHere(content.activities.get("mine_copper")!)).toBe(true);
+    expect(roundTrip(game, 3).guild?.id).toBe("miners_guild");
+    game.travelTo("ashfield");
+    expect(game.guild).toBeNull();
+    const deep = content.guilds.find(g => g.id === "deep_mine")!;
+    game.skills.addXp(SkillId.Mining, XpTable.xpForLevel(80));
+    expect(game.guildProblem(deep)).toContain("Deep Veins");
+  });
+
+  test("production recipes are sorted into tabs", () => {
+    const smithing = content.activities.forSkill(SkillId.Smithing);
+    expect(new Set(smithing.map(a => a.group))).toEqual(new Set(["Smelting", "Fishing tools", ...["Bronze", "Iron", "Cindersteel", "Moonsilver", "Starmetal", "Emberheart"].map(m => m + " equipment")]));
+    expect(content.activities.get("smith_bronze_sword")!.group).toBe("Bronze equipment");
+    for (const skill of [SkillId.Fletching, SkillId.Crafting, SkillId.Cooking, SkillId.Herblore, SkillId.Prayer])
+      for (const a of content.activities.forSkill(skill)) expect(a.group).not.toBe("");
+  });
+
+  test("farm patches unlock with level and are named by type", () => {
+    const game = newGame();
+    const open = () => game.patches.filter(p => game.isPatchUnlocked(p)).map(p => p.type);
+    expect(open().length).toBe(2);
+    game.skills.addXp(SkillId.Farming, XpTable.xpForLevel(25));
+    expect(open().length).toBe(8);
+    game.skills.addXp(SkillId.Farming, XpTable.xpForLevel(70));
+    expect(open().length).toBe(game.patches.length);
+    const seed = content.seeds.find(x => x.id === "strawberry_seed")!;
+    expect(seed.type).not.toBe(content.seeds.find(x => x.id === "potato_seed")!.type);
+  });
+
+  test("challenges complete, pay out once, and survive saving", () => {
+    const game = newGame();
+    expect(content.challenges.length).toBeGreaterThan(150);
+    expect(new Set(content.challenges.map(c => c.id)).size).toBe(content.challenges.length);
+    expect(game.claimChallenge("level_mining_10")).toBe(false);
+    game.skills.addXp(SkillId.Mining, XpTable.xpForLevel(10));
+    expect(game.challengesReady).toBeGreaterThan(0);
+    const gold = game.gold;
+    expect(game.claimChallenge("level_mining_10")).toBe(true);
+    expect(game.gold).toBe(gold + 200);
+    expect(game.claimChallenge("level_mining_10")).toBe(false);
+    expect(roundTrip(game, 3).claimedChallenges.has("level_mining_10")).toBe(true);
+
+    wield(game, "bronze_sword");
+    expect(game.startCombat("field_rat")).toBe(true);
+    game.tick(1200);
+    const progress = game.challengeProgressAll();
+    expect(progress.get("kills_100")).toBeGreaterThan(0);
+  });
+
+  test("the new quests are all valid", () => {
+    expect(content.quests.all.length).toBeGreaterThanOrEqual(30);
+    for (const q of content.quests.all) expect(content.regions.byDisplayName(q.area)).not.toBeNull();
   });
 });

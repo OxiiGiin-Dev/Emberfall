@@ -1,0 +1,288 @@
+import { AbilityInfo, AllAbilities, AllSkills, FailKind, SkillCategory, SkillId, SkillInfo, XpTable } from "../../core/basics";
+import { CombatStyles, Dice } from "../../core/combat";
+import { BoneXp, EliteChance, EliteUnlockKills, GatherLimits, PatchTypes, describeMod } from "../../core/expansion";
+import { FeatCategories, FeatInfo } from "../../core/feats";
+import { formatDuration } from "../../core/game";
+import { Bank } from "../../core/containers";
+import { ContainerInfo, WorkerInfo } from "../../core/storage";
+import type { App, Tab } from "../app";
+import { button, el, fmt, toggle } from "../dom";
+
+interface Page {
+  id: string;
+  section: string;
+  title: string;
+  build: () => HTMLElement[];
+  text?: string;
+}
+
+const p = (text: string) => el("p", null, text);
+const h = (text: string) => el("h3", "wiki-h", text);
+const list = (items: string[]) => el("ul", "wiki-list", ...items.map(i => el("li", null, i)));
+
+function table(headers: string[], rows: (string | number)[][]): HTMLElement {
+  return el("div", "wiki-table-wrap", el("table", "wiki-table",
+    el("thead", null, el("tr", null, ...headers.map(x => el("th", null, x)))),
+    el("tbody", null, ...rows.map(r => el("tr", null, ...r.map(c => el("td", null, typeof c === "number" ? fmt(c) : c)))))));
+}
+
+const failWord = (k: FailKind) => ["", "missed", "ruined", "fizzles", "caught", "falls"][k];
+
+/** A searchable guide to every system, generated from the game's own data so it stays accurate. */
+export class WikiTab implements Tab {
+  readonly id = "wiki";
+  readonly label = "Wiki";
+  readonly root = el("section", "wiki split");
+  private readonly pages: Page[] = [];
+  private readonly nav = el("div", "wiki-nav");
+  private readonly body = el("article", "panel grow wiki-body");
+  private readonly search = el("input", "search");
+  private current = "welcome";
+  private links = new Map<string, HTMLButtonElement>();
+
+  constructor(private readonly app: App) {
+    this.addPages();
+    this.search.placeholder = "Search the wiki";
+    this.search.addEventListener("input", () => this.filter());
+    this.root.append(el("div", "panel wiki-side", el("div", "panel-title", "Wiki"), this.search, this.nav), this.body);
+    let section = "";
+    for (const page of this.pages) {
+      if (page.section !== section) {
+        section = page.section;
+        this.nav.appendChild(el("div", "list-heading", section));
+      }
+      const b = button(page.title, () => this.open(page.id), "wiki-link");
+      this.links.set(page.id, b);
+      this.nav.appendChild(b);
+    }
+    this.open(this.current);
+  }
+
+  refresh(): void {
+    // Static content; nothing to update each tick.
+  }
+
+  open(id: string): void {
+    const page = this.pages.find(x => x.id === id) ?? this.pages[0];
+    this.current = page.id;
+    this.body.replaceChildren(el("h2", "wiki-title", page.title), ...page.build());
+    for (const [pid, b] of this.links) toggle(b, "selected", pid === page.id);
+    this.body.scrollTop = 0;
+  }
+
+  private filter(): void {
+    const q = this.search.value.trim().toLowerCase();
+    for (const page of this.pages) {
+      if (q && page.text === undefined) page.text = page.build().map(e => e.textContent ?? "").join(" ").toLowerCase();
+      const match = !q || page.title.toLowerCase().includes(q) || (page.text ?? "").includes(q);
+      this.links.get(page.id)!.classList.toggle("hidden", !match);
+    }
+  }
+
+  private add(section: string, id: string, title: string, build: () => HTMLElement[]): void {
+    this.pages.push({ id, section, title, build });
+  }
+
+  private addPages(): void {
+    const g = this.app.game;
+    const c = g.content;
+    const name = (id: string) => c.items.get(id)?.name ?? id;
+
+    // ---------------------------------------------------------------- getting started
+    this.add("Getting started", "welcome", "Welcome to Emberfall", () => [
+      p("Emberfall is an idle RPG. You build a Dungeons & Dragons-style character, then train RuneScape-style skills and fight your way across six regions. Everything keeps going while the tab is closed (within your offline limit)."),
+      h("Your first hour"),
+      list([
+        "Character tab: spend your 45 point-buy points on ten ability scores, then confirm. Each ability speeds up some skills and boosts some combat stats.",
+        "Feats tab: pick your first feat. You get another every 5 character levels and one for each boss quest.",
+        "Skills tab: start something, like mining copper or snaring rabbits. Gathering fills a storage box; bank it from the side panel when it's full.",
+        "Combat tab: wield a weapon from the bank and fight a field rat. Pick a training stance to choose which combat skills get the XP.",
+        "Quests tab: Captain Hale's \"Rats in the Grain\" is a good first quest.",
+        "Travel tab: new regions open as your character level rises.",
+      ]),
+      h("Where to find things"),
+      list([
+        "Bank: everything you own. Click gear to wear it.",
+        "Storage: your four gathering boxes and their upgrades.",
+        "Farm: your crop, herb, bush and tree patches.",
+        "Workers: hire gatherers in every region.",
+        "Challenges: goals with rewards to claim.",
+      ]),
+    ]);
+    this.add("Getting started", "saving", "Saving and offline progress", () => [
+      p("The game saves to your browser every 30 seconds and whenever you close or hide the tab. Save forces a save now. Export copies your save to the clipboard (and downloads it where allowed); Import loads a save file, including one from the Unity version."),
+      p("When you come back, the time you were away is simulated: your activity or fight, travel, workers, farm patches, potions and gathering limits. The limit is 8 hours, plus 30 minutes per Endurance modifier, plus feats like Tireless. Gathering still stops when a box is full or the spots run dry, so workers and farm patches are the best way to earn while you're away."),
+    ]);
+
+    // ---------------------------------------------------------------- character
+    this.add("Character", "abilities", "Abilities and point-buy", () => [
+      p("Every score starts at 8. At creation you have 45 points, and no score can go above 15 (higher scores cost more, as in D&D point-buy). Each character level after that gives one more point, up to a score of 30. The modifier is (score - 10) / 2, rounded down; gear and feats add to your scores."),
+      table(["Ability", "Combat, per +1 modifier", "Skilling, per +1 modifier"], AllAbilities.map(a => [`${AbilityInfo.shortName(a)} ${AbilityInfo.name(a)}`, AbilityInfo.combatEffect(a), AbilityInfo.idleEffect(a)])),
+      p("Character XP is a quarter of all the skill XP you earn, on the same curve as skills."),
+    ]);
+    this.add("Character", "feats", "Feats", () => {
+      const out: HTMLElement[] = [p("You choose a feat at character creation, another every 5 character levels and one for each boss quest. Some need ability scores, skill levels, a character level or another feat. Feats with an ability are used automatically in combat; you can switch any to manual on the Combat tab. Retraining a feat costs 50 gold per character level.")];
+      for (const cat of FeatCategories.all) {
+        out.push(h(FeatCategories.name(cat)));
+        out.push(table(["Feat", "Needs", "Does"], c.feats.all.filter(f => f.category === cat)
+          .map(f => [f.name, FeatInfo.prereqText(f, id => c.feats.get(id)?.name ?? id).join(", ") || "-", FeatInfo.effects(f).join(" ")])));
+      }
+      return out;
+    });
+
+    // ---------------------------------------------------------------- skills
+    this.add("Skills", "skills", "How skills work", () => [
+      p(`There are ${AllSkills.length} skills, each from level 1 to 99 on the classic idle-MMO curve (level 99 takes ${fmt(XpTable.xpForLevel(99))} XP). Reaching 99 lets you claim that skill's mastery cloak.`),
+      h("Speed"),
+      p("Each non-combat skill is governed by an ability: +4% speed per modifier. Agility adds +1.5% to everything per modifier, and every Agility level adds another 0.15%. Better tools than an activity needs work 15% faster per tier."),
+      h("Failure"),
+      p("Most methods can fail. The chance is highest at the method's level requirement and falls to nothing over the next 30 to 40 levels (Luck shaves a little off). A failed gather wastes the time; failed production ruins its inputs (burnt fish, cracked ingots); a fire that fizzles keeps its log; a caught thief is stunned for 3 seconds and hurt; an Agility fall hurts. Failures give no XP. Each method shows its current fail chance on the Skills tab."),
+      h("Gathering"),
+      p("Mining, Woodcutting, Fishing and Hunter put everything they gather into that skill's storage box, and stop when it's full until you bank it. They also have an hourly gathering limit (see Gathering limits)."),
+      h("Recipe tabs"),
+      p("Production skills sort their recipes into tabs, such as Smelting, Bronze equipment and Iron equipment for Smithing."),
+    ]);
+    for (const skill of AllSkills) {
+      this.add("Skills", "skill_" + skill, SkillInfo.name(skill), () => {
+        const out: HTMLElement[] = [p(SkillInfo.description(skill))];
+        const cat = SkillInfo.category(skill);
+        if (cat === SkillCategory.Combat) {
+          out.push(p("Trained by fighting. See How combat works for training stances."));
+          return out;
+        }
+        out.push(p(`Governed by ${AbilityInfo.name(SkillInfo.governingAbility(skill))}.`));
+        if (skill === SkillId.Farming) {
+          out.push(p("See the Farming page for patches and seeds."));
+          return out;
+        }
+        const limit = GatherLimits[skill];
+        if (limit !== undefined) out.push(p(`Gathering limit: ${limit} + 3 per level items an hour, outside guilds.`));
+        const acts = c.activities.forSkill(skill);
+        out.push(table(["Method", "Level", "XP", "Time", "Fails", "Uses", "Gives", "Where"], acts.map(a => [
+          a.name + (a.group ? ` (${a.group})` : ""), a.level, a.xp, a.seconds.toFixed(1) + "s",
+          a.failBase > 0 ? `${Math.round(a.failBase * 100)}% at ${a.level}, 0% at ${a.level + a.failSpan} (${failWord(a.failKind)})` : "never",
+          a.inputs.map(i => `${i.count} ${name(i.itemId)}`).join(", ") || "-",
+          [a.gold ? `${a.gold[0]}-${a.gold[1]} gold` : "", ...a.outputs.map(o => `${o.count} ${name(o.itemId)}`),
+            ...a.extras.map(x => `${name(x.itemId)} ${Math.round(x.chance * 100)}%`)].filter(x => x).join(", ") || "XP",
+          c.regions.regionsFor(a.id).map(r => r.name).join(", ") || "anywhere",
+        ])));
+        return out;
+      });
+    }
+
+    // ---------------------------------------------------------------- world
+    this.add("World", "regions", "Regions and travel", () => [
+      p("The world is six regions along one road. You can only fight a region's monsters and gather its spots while you're there; production, the bank and workers work anywhere. Travel takes 10 seconds per region along the road. Clicking Fight or Start on something elsewhere travels there and starts it when you arrive."),
+      table(["Region", "Character level", "Monsters", "Gathering and more"], c.regions.all.map(r => [
+        r.name, r.minCharacterLevel, c.monsters.all.filter(m => m.area === r.name && !m.eliteOf).map(m => `${m.name} ${m.level}`).join(", "),
+        r.activities.map(id => c.activities.get(id)?.name ?? id).join(", "),
+      ])),
+    ]);
+    this.add("World", "guilds", "Guilds and expert areas", () => [
+      p("Guilds and expert areas are places inside a region for one gathering skill. Inside, every spot for that skill is available, the gathering limit is much bigger and you earn extra XP. Enter from the Travel tab or the skill's page; travelling anywhere leaves."),
+      table(["Name", "Skill", "Region", "Needs", "Limit", "XP"], c.guilds.map(x => [
+        x.name + (x.expert ? " (expert)" : ""), SkillInfo.name(x.skill), c.regions.get(x.regionId)?.name ?? x.regionId,
+        `${SkillInfo.name(x.skill)} ${x.level}` + (x.quest ? `, "${c.quests.get(x.quest)?.name}"` : ""), `${x.poolMultiplier}x`, `+${Math.round(x.xpBonus * 100)}%`,
+      ])),
+    ]);
+    this.add("World", "limits", "Gathering limits", () => [
+      p("The spots in a region only give up so much. Each gathering skill has an hourly limit: once you've gathered that many items, gathering pauses until the spots recover. They refill continuously at the hourly rate, online or offline. Failed attempts don't count."),
+      table(["Skill", "Limit an hour (outside guilds)", "At level 99"], Object.entries(GatherLimits).map(([k, v]) => [SkillInfo.name(Number(k) as SkillId), `${v} + 3 per level`, v! + 297])),
+      p("Guilds triple the limit and expert areas multiply it by five, with their own separate pool."),
+    ]);
+
+    // ---------------------------------------------------------------- combat
+    this.add("Combat", "combat", "How combat works", () => [
+      p("Fights are D&D-style. Each attack rolls a d20 plus your attack bonus against the target's Armor Class; a natural 1 misses and a roll in your critical range (20, wider with Perception) always hits and crits."),
+      list([
+        "Your style comes from your weapon: swords and tools are Melee, bows are Archery (and need arrows), staffs are Magic.",
+        "Attack bonus: proficiency (2 + 1 per 10 levels in Attack, Archery or Magic) + the governing ability modifier + weapon tier + feats, potions and blessings.",
+        "Damage: weapon dice + ability modifier + 1 per 10 levels (Strength for melee) + gear power / 4 + bonuses.",
+        "Armor Class: 10 + DEX (capped by armour: +3 robes, +2 leather, 0 heavy) + gear defense / 6 + 1 per 10 Defense levels.",
+        "Monsters are weak to one style (+25% damage) and some resist another (-25%).",
+        "Combat XP is 5.33 per damage: a quarter goes to Vitality, the rest is split by your training stance.",
+        "Monster abilities: poison, regeneration, enrage, breath attacks (a saving throw halves them), stuns, life drain and multiattack. Saving throws use the ability modifier plus Defense proficiency.",
+        "Auto-eat eats food (and healing draughts) from your bank below the threshold you set.",
+        "Losing just sends you back to safety. You never lose items.",
+      ]),
+    ]);
+    this.add("Combat", "monsters", "Monsters", () => {
+      const out: HTMLElement[] = [];
+      for (const r of c.regions.all) {
+        out.push(h(r.name));
+        out.push(table(["Monster", "Level", "HP", "AC", "Hits", "Weak to", "Resists", "Abilities"], c.monsters.all.filter(m => m.area === r.name && !m.eliteOf && !m.isBoss).map(m => [
+          m.name, m.level, m.hitpoints, m.armorClass, `+${m.toHit}, ${Dice.text(m.diceCount, m.diceSides, m.damageBonus)}`,
+          CombatStyles.name(m.weakness), m.resistance ? CombatStyles.name(m.resistance) : "-", m.abilities.map(x => x.name).join(", ") || "-",
+        ])));
+      }
+      return out;
+    });
+    this.add("Combat", "elites", "Elites", () => [
+      p(`Every normal monster has an elite version: 6 levels higher, 2.5x the HP, +2 AC and to-hit, harder hits, one extra ability, four times the gold and much better drop chances. While you fight a monster there's a ${Math.round(EliteChance * 100)}% chance its elite turns up instead. After ${EliteUnlockKills} kills of a monster you can hunt its elite directly with the Elite button. Elite kills also count for their monster's quests.`),
+    ]);
+    this.add("Combat", "bosses", "Bosses", () => [
+      p("Each region has two bosses. The first unlocks through the region's quest line; the second unlocks once you've finished the first boss's quest. Bosses drop several bones, big piles of materials and rare uniques."),
+      table(["Boss", "Region", "Level", "HP", "Weak to", "Unlocked by", "Unique drops"], c.monsters.all.filter(m => m.isBoss).map(m => [
+        m.name, m.area, m.level, m.hitpoints, CombatStyles.name(m.weakness), c.quests.get(m.unlockedByQuest)?.name ?? "-",
+        m.drops.filter(d => d.chance < 0.2 && c.items.get(d.itemId)?.description.startsWith("Boss unique")).map(d => name(d.itemId)).join(", ") || "-",
+      ])),
+    ]);
+    this.add("Combat", "spells", "Spells and sigils", () => [
+      p("Wield a staff to fight with magic. Pick a spell on the Combat tab. Every spell except Ember Bolt costs mana and uses one sigil from your bank per cast; without either, you cast Ember Bolt instead. Make sigils with Sigilcraft from mined sigilstone."),
+      table(["Spell", "Magic", "Mana", "Damage", "Sigil"], c.spells.all.map(s => [s.name, s.level, s.mana, s.damageText(), s.sigil ? name(s.sigil) : "-"])),
+    ]);
+    this.add("Combat", "prayer", "Prayer and blessings", () => [
+      p(`Monsters drop bones. Bury them anywhere, or offer them at the Ashfield chapel shrine (Prayer 10) for 3.5x the XP. Bone XP: ${Object.entries(BoneXp).map(([k, v]) => `${name(k)} ${v}`).join(", ")}.`),
+      p("Your prayer points are 10 + your Prayer level. Switch blessings on from the Combat tab. They drain points every second you're fighting, and work while you have points. Points come back out of combat (one every 4 seconds) or from prayer restore potions."),
+      table(["Blessing", "Prayer", "Drain per second", "Effect"], c.blessings.map(b => [b.name, b.level, b.drain, b.mods.map(m => describeMod(m)).join(", ")])),
+    ]);
+    this.add("Combat", "potions", "Potions", () => [
+      p("Brew potions with Herblore from a herb, a vial (shaped from clay with Crafting) and usually a Hunter ingredient. Effect potions last 5 minutes; tick Keep up on the Combat tab to re-drink one whenever it runs out. Healing draughts are eaten automatically like food."),
+      table(["Potion", "Herblore", "Ingredients", "Effect"], c.potions.map(x => [
+        x.name, x.level, [name(x.herb), "vial", x.secondary ? name(x.secondary) : ""].filter(y => y).join(", "),
+        x.heals > 0 ? `Heals ${x.heals}` : x.prayer > 0 ? "Restores 25% prayer + 5" : x.mods.map(m => describeMod(m)).join(", ") + (x.context === "skilling" ? " (skilling)" : ""),
+      ])),
+    ]);
+
+    // ---------------------------------------------------------------- economy
+    this.add("Economy", "bank", "Bank", () => [
+      p(`Everything you own is in your bank. It starts with ${Bank.DefaultCapacity} slots. Each slot holds one stack of up to ${fmt(Bank.StackLimit)}; more of the same item spills into another slot. Buy 10 more slots at a time with gold on the Bank tab (each purchase costs 35% more), up to ${Bank.MaxCapacity}. Some challenges also reward extra slots. When the bank is full, loot and crafted items are lost and workers stop.`),
+    ]);
+    this.add("Economy", "boxes", "Storage boxes", () => [
+      p(`Each gathering skill has a storage box (${ContainerInfo.skills.map(s => ContainerInfo.name(s).toLowerCase()).join(", ")}). Gathering goes into it, and when it's full gathering pauses until you bank it (Bank buttons in the side panel). Production can use what's inside. Boxes start at tier 1 and are upgraded by crafting from logs and ingots; they can't be bought.`),
+      table(["Tier", "Name", "Holds", "Needs", "Materials"], Array.from({ length: ContainerInfo.MaxTier }, (_, i) => i + 1).map(t => {
+        const def = ContainerInfo.getTier(t)!;
+        return [t, ContainerInfo.tierName(t), def.capacity, t === 1 ? "free" : `Smithing ${def.smithingLevel}, Woodcutting ${def.woodcuttingLevel}`,
+          def.materials.map(m => `${m.count} ${name(m.itemId)}`).join(", ") || "-"];
+      })),
+    ]);
+    this.add("Economy", "workers", "Workers", () => [
+      p("Each region has its own miner, woodcutter, fisher and trapper (where it has those spots). They gather that region's spots into your bank, online and offline, for an hourly wage, and can only do what you know how to do yourself. Charisma and some feats make them faster and cheaper."),
+      table(["Region", "Speed (vs. a base-speed player)", "Wage an hour", "Tools up to tier"], c.regions.all.map(r => [r.name, `${Math.round(WorkerInfo.speed(r.index) * 100)}%`, WorkerInfo.wagePerHour(r.index), WorkerInfo.toolTier(r.index)])),
+    ]);
+    this.add("Economy", "farming", "Farming", () => [
+      p("Plant from the Farm tab. Crops grow in real time, including offline, then wait to be harvested into the bank. When a crop is ready there's a chance it was diseased and gives nothing: 30% at the seed's level, falling to 0 over 40 levels. With Auto on, a ready patch harvests itself and replants if you have another seed. Common seeds are sold by the seed merchant; rarer ones drop from monsters, bosses and Thieving."),
+      h("Patches"),
+      table(["Patch", "Opens at Farming"], PatchTypes.layout.map((x, i) => [`${PatchTypes.name(x.type)} ${PatchTypes.layout.slice(0, i + 1).filter(y => y.type === x.type).length}`, x.level])),
+      h("Seeds"),
+      table(["Seed", "Patch", "Farming", "Grows", "Gives", "Price"], c.seeds.map(sd => [
+        sd.name, PatchTypes.name(sd.type), sd.level, formatDuration(sd.growSeconds), `${sd.yieldMin}-${sd.yieldMax} ${name(sd.product)}`, sd.price > 0 ? `${sd.price} gold` : "drops only",
+      ])),
+    ]);
+
+    // ---------------------------------------------------------------- adventure
+    this.add("Adventure", "quests", "Quests", () => [
+      p("Quests give gold, XP, items and quest points. Boss quests also give a bonus feat. Kill objectives count kills made after you accept the quest; delivery objectives take the items when you hand in."),
+      ...c.regions.all.flatMap(r => {
+        const qs = c.quests.all.filter(q => q.area === r.name);
+        return qs.length ? [h(r.name), table(["Quest", "Giver", "After", "Objectives"], qs.map(q => [
+          q.name, q.giver, q.requires.map(id => c.quests.get(id)?.name ?? id).join(", ") || "-",
+          q.objectives.map(o => o.kind === 0 ? `Defeat ${c.monsters.get(o.target)?.name ?? o.target} x${o.amount}` : o.kind === 1 ? `Bring ${o.amount} ${name(o.target)}` : `${SkillInfo.name(o.skill)} ${o.amount}`).join("; "),
+        ]))] : [];
+      }),
+    ]);
+    this.add("Adventure", "challenges", "Challenges", () => [
+      p(`There are ${c.challenges.length} challenges on the Challenges tab: level milestones in every skill (10, 25, 50, 75, 99), totals of things gathered and made, total level, monsters, elites, bosses and regions, quests and character level. Each pays gold, and often XP, items or extra bank slots. Claim them when they're done.`),
+    ]);
+  }
+}

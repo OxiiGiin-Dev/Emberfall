@@ -139,7 +139,7 @@ export class App implements UiContext {
     const start = xpFor(lvl), end = xpFor(lvl + 1);
     this.charBar.set(lvl >= 99 ? 1 : (c.xp - start) / (end - start), `${fmt(c.xp - start)} / ${fmt(end - start)} xp`);
     if (g.currentActivity && g.gatheringPaused) {
-      setText(this.activityLabel, `${g.currentActivity.name}: your ${ContainerInfo.name(g.currentActivity.skill).toLowerCase()} is full. Bank it to carry on.`);
+      setText(this.activityLabel, `${g.currentActivity.name}: ${g.pauseReason ?? "paused."}`);
       this.activityBar.set(1, "");
     } else if (g.currentActivity && g.stunSeconds > 0) {
       setText(this.activityLabel, `${g.currentActivity.name}: stunned! (${Math.ceil(g.stunSeconds)}s)`);

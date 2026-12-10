@@ -7,24 +7,45 @@ import {
 import { DropDef, MonsterAbility, MonsterAbilityKind, MonsterDef } from "./combat";
 import type { GameContent } from "./content";
 import {
-  Metals, Regions, a, bonus, breath, drain, drop, enrage, makeBoss, multiattack, poison, regenerate, stun, weaponDice,
+  Metals, Regions, a, bonus, breath, deliver, drain, drop, enrage, kill, makeBoss, multiattack, poison, reach, regenerate, stun, weaponDice,
 } from "./content";
 import { PassiveMod, PassiveStat } from "./feats";
 
 // ---------------------------------------------------------------------------- definitions
 
 export enum PatchType {
-  Allotment,
+  Vegetable,
   Herb,
   Tree,
+  Bush,
+  FruitTree,
 }
 
 export const PatchTypes = {
   name(t: PatchType): string {
-    return ["Allotment", "Herb patch", "Tree patch"][t];
+    return ["Vegetable patch", "Herb patch", "Tree patch", "Fruit bush", "Fruit tree"][t];
   },
-  /** How many patches of each kind the farm has. */
-  layout: [PatchType.Allotment, PatchType.Allotment, PatchType.Allotment, PatchType.Herb, PatchType.Herb, PatchType.Herb, PatchType.Tree, PatchType.Tree] as const,
+  /** What grows there, for "Potato seeds go in a vegetable patch". */
+  seedWord(t: PatchType): string {
+    return ["seeds", "seeds", "saplings", "cuttings", "saplings"][t];
+  },
+  /** The farm's patches, in the order they unlock with Farming level. You start with two vegetable patches. */
+  layout: [
+    { type: PatchType.Vegetable, level: 1 },
+    { type: PatchType.Vegetable, level: 1 },
+    { type: PatchType.Herb, level: 6 },
+    { type: PatchType.Bush, level: 10 },
+    { type: PatchType.Tree, level: 15 },
+    { type: PatchType.Vegetable, level: 20 },
+    { type: PatchType.Herb, level: 25 },
+    { type: PatchType.FruitTree, level: 25 },
+    { type: PatchType.Bush, level: 35 },
+    { type: PatchType.Tree, level: 40 },
+    { type: PatchType.Herb, level: 45 },
+    { type: PatchType.Vegetable, level: 50 },
+    { type: PatchType.FruitTree, level: 60 },
+    { type: PatchType.Herb, level: 70 },
+  ] as const,
 };
 
 /** A seed or sapling and what it grows into. */
@@ -107,6 +128,132 @@ export function addExpansion(c: GameContent): void {
   addMonsterDrops(c);
   addElites(c);
   applyFailRates(c);
+  addGuilds(c);
+  assignGroups(c);
+  addMoreQuests(c);
+}
+
+function addMoreQuests(c: GameContent): void {
+  const R = Regions;
+  const q = (id: string, name: string, area: string, giver: string, text: string, requires: string[],
+    objectives: ReturnType<typeof kill>[], gold: number, combatXp: number, qp: number,
+    xp: [SkillId, number][] = [], items: [string, number][] = []) => {
+    const def = c.quest(id, name, area, giver, text, requires, objectives, gold, combatXp, 0, qp);
+    for (const [skill, amount] of xp) def.rewardXp.push({ skill, xp: amount });
+    for (const [itemId, count] of items) def.rewardItems.push(a(itemId, count));
+    return def;
+  };
+  q("fresh_catch", "A Fresh Catch", R.Ashfield, "Baker Tamsin", "The bakery is making fish pies and needs cooked sardines. Burnt ones won't do.",
+    [], [reach(SkillId.Cooking, 15), deliver("cooked_sardine", 15)], 250, 0, 1, [[SkillId.Cooking, 1500]], [["bread", 10]]);
+  q("bones_for_the_chapel", "Bones for the Chapel", R.Ashfield, "Brother Aldric", "The chapel shrine needs bones for its rites. Bring some, and Aldric will teach you to pray properly.",
+    [], [deliver("bones", 25)], 100, 0, 1, [[SkillId.Prayer, 1000]]);
+  q("green_thumb", "Green Thumb", R.Ashfield, "Farmer Odo", "Odo will part with his good seed stock if you can show him a decent potato harvest.",
+    [], [reach(SkillId.Farming, 10), deliver("potato", 20)], 150, 0, 1, [[SkillId.Farming, 1500]],
+    [["onion_seed", 10], ["cabbage_seed", 5], ["redberries_seed", 3]]);
+  q("pest_control", "Pest Control", R.Ashfield, "Captain Hale", "The hedge spiders are breeding, and someone has seen an elite goblin. Deal with both.",
+    ["goblin_trouble"], [kill("hedge_spider", 20), kill("elite_goblin_skulker", 1)], 500, 3000, 2, [], [["tonic_accuracy", 5]]);
+  q("elite_hunter", "Elite Hunter", R.Ashfield, "Captain Hale", "Elite beasts are turning up all over the outskirts. Hale wants the worst of them gone.",
+    ["pest_control"], [kill("elite_ash_wolf", 3), kill("elite_barrow_skeleton", 3)], 3000, 12000, 2, [], [["uncut_jade", 2], ["uncut_garnet", 1]]);
+
+  q("trappers_apprentice", "Trapper's Apprentice", R.Cinderwood, "Huntswoman Brea", "Brea needs wolf pelts for the winter, and an apprentice who knows a snare from a noose.",
+    [], [reach(SkillId.Hunter, 20), deliver("wolf_pelt", 10)], 400, 0, 1, [[SkillId.Hunter, 4000]]);
+  q("light_the_beacons", "Light the Beacons", R.Cinderwood, "Warden Fen", "The signal beacons along the Cinderwood road have gone out. Bring pine and light them.",
+    [], [reach(SkillId.Firemaking, 25), deliver("pine_logs", 30)], 300, 0, 1, [[SkillId.Firemaking, 5000]]);
+  q("redcaps_reckoning", "Redcap's Reckoning", R.Cinderwood, "Ranger Coll", "With the Thornmother gone, the bandits have a new leader. Coll wants him stopped.",
+    ["the_thornmother"], [kill("redcap", 1)], 2500, 15000, 3);
+
+  q("witchbrew", "Witchbrew", R.Duskmire, "Sister Maren", "The refugees need healing draughts. Maren will share her recipes if you can brew.",
+    [], [reach(SkillId.Herblore, 30), deliver("healing_draught", 5)], 800, 0, 2, [[SkillId.Herblore, 8000]], [["vial", 20]]);
+  q("sunken_sigils", "The Sunken Sigils", R.Duskmire, "Scholar Vey", "Vey is restoring the drowned library's wards. She needs ember sigils, lots of them.",
+    [], [reach(SkillId.Sigilcraft, 25), deliver("ember_sigil", 50)], 600, 0, 1, [[SkillId.Sigilcraft, 6000]], [["storm_sigil", 25]]);
+  q("the_old_croc", "The Old Croc", R.Duskmire, "Sister Maren", "Something huge has been taking boats in the mire. Mossjaw is awake.",
+    ["old_mother_gloam"], [kill("mossjaw", 1)], 5000, 30000, 3);
+
+  q("cliffside_courier", "Cliffside Courier", R.Greyspire, "Warden Holt", "The high outposts need food, and the only way up is the cliff path.",
+    [], [reach(SkillId.Agility, 45), deliver("cooked_glowfin", 20)], 2000, 0, 2, [[SkillId.Agility, 15000]]);
+  q("storm_chaser", "Storm Chaser", R.Greyspire, "Warden Holt", "With Skarn gone, the storm griffon has claimed the peaks.",
+    ["the_stone_king"], [kill("vyrnax", 1)], 9000, 60000, 3);
+
+  q("tomb_raider", "Tomb Raider", R.AshenWastes, "Pilgrim Sefa", "The old tombs hold relics the pilgrims want back. Quietly.",
+    [], [reach(SkillId.Thieving, 60), deliver("uncut_opal", 3)], 4000, 0, 2, [[SkillId.Thieving, 30000]]);
+  q("shattered_glass", "Shattered Glass", R.AshenWastes, "Pilgrim Sefa", "The Glass Colossus guards the road to the ruined throne. Break it.",
+    ["the_ashen_tyrant"], [kill("glass_colossus", 1)], 14000, 100000, 3);
+
+  q("heart_of_the_mountain", "Heart of the Mountain", R.Vents, "Foreman Dagny", "Dagny's last job: emberheart from the deepest seams.",
+    [], [reach(SkillId.Mining, 80), deliver("emberheart_ore", 25)], 10000, 0, 2, [[SkillId.Mining, 60000]]);
+  q("silence_the_herald", "Silence the Herald", R.Vents, "Archivist Orren", "Ignaros speaks for the wyrm. Silence him.",
+    ["into_the_vents"], [kill("ignaros", 1)], 20000, 150000, 4);
+}
+
+/** Sorts recipes into tabs: smithing by metal, crafting by kind, cooking by source, and so on. */
+function assignGroups(c: GameContent): void {
+  const metalOf = (id: string) => Metals.find(m => id.startsWith("smith_" + m.key + "_"));
+  const raw = (def: ActivityDef) => def.inputs.find(i => i.itemId.startsWith("raw_"))?.itemId ?? "";
+  const game = new Set(["raw_rabbit", "raw_boar", "raw_venison", "raw_salamander"]);
+  for (const def of c.activities.all) {
+    const id = def.id;
+    const out = def.outputs.length ? c.items.get(def.outputs[0].itemId) : null;
+    switch (def.skill) {
+      case SkillId.Smithing:
+        if (id.startsWith("smelt_")) def.group = "Smelting";
+        else if (id.includes("harpoon")) def.group = "Fishing tools";
+        else def.group = (metalOf(id)?.name ?? "Other") + " equipment";
+        break;
+      case SkillId.Fletching:
+        def.group = id.includes("shafts") ? "Arrow shafts" : id.endsWith("_arrows") ? "Arrows" : id.includes("bow") ? "Bows" : "Tools";
+        break;
+      case SkillId.Crafting:
+        if (id.startsWith("cut_")) def.group = "Gem cutting";
+        else if (id.endsWith("_ring") || id.endsWith("_amulet")) def.group = "Jewellery";
+        else if (id.endsWith("_staff")) def.group = "Staffs";
+        else if (out && out.weight === ArmourWeight.Light) def.group = "Robes";
+        else if (out && out.weight === ArmourWeight.Medium) def.group = "Leather";
+        else def.group = "Spinning and pottery";
+        break;
+      case SkillId.Cooking:
+        def.group = game.has(raw(def)) ? "Game" : raw(def) ? "Fish" : "Farm dishes";
+        break;
+      case SkillId.Herblore: {
+        const p = c.potions.find(x => "brew_" + x.id === id);
+        def.group = !p ? "Other" : p.heals > 0 || p.prayer > 0 ? "Restoratives" : p.context === "skilling" ? "Skilling brews" : "Combat potions";
+        break;
+      }
+      case SkillId.Prayer:
+        def.group = id.startsWith("offer_") ? "Shrine offerings" : "Burying";
+        break;
+      case SkillId.Thieving:
+        def.group = c.regions.regionsFor(id)[0]?.name ?? "";
+        break;
+      default:
+        break;
+    }
+  }
+}
+
+/** Hourly gathering limit outside guilds: a base for the skill plus 3 per level. */
+export const GatherLimits: Partial<Record<SkillId, number>> = {
+  [SkillId.Mining]: 120, [SkillId.Woodcutting]: 140, [SkillId.Fishing]: 130, [SkillId.Hunter]: 100,
+};
+
+function addGuilds(c: GameContent): void {
+  const g = (id: string, name: string, skill: SkillId, regionId: string, expert: boolean, level: number, quest: string | null, description: string) =>
+    c.guilds.push({ id, name, skill, regionId, expert, level, quest, poolMultiplier: expert ? 5 : 3, xpBonus: expert ? 0.1 : 0.05, description });
+  g("miners_guild", "Miners' Guild", SkillId.Mining, "cinderwood", false, 40, null,
+    "A warren of tunnels under the Cinderwood hills, open to any miner who knows their trade.");
+  g("woodcutters_lodge", "Woodcutters' Lodge", SkillId.Woodcutting, "cinderwood", false, 40, null,
+    "Managed woodland where the lodge replants faster than you can chop.");
+  g("fishing_guild", "Fishing Guild", SkillId.Fishing, "duskmire", false, 50, null,
+    "Stocked ponds and a long pier over the deepest pools of the mire.");
+  g("hunters_lodge", "Hunters' Lodge", SkillId.Hunter, "greyspire", false, 45, null,
+    "Trapping grounds high on the moor, kept by the lodge's gamekeepers.");
+  g("deep_mine", "The Deep Mine", SkillId.Mining, "emberdeep", true, 75, "deep_veins",
+    "Expert area. Seams that run all the way down to the vents. Only Foreman Dagny's best get the key.");
+  g("elderwood_grove", "Elderwood Grove", SkillId.Woodcutting, "ashen_wastes", true, 75, "embers_in_the_wood",
+    "Expert area. An ancient grove that survived the burning.");
+  g("abyssal_pier", "Abyssal Pier", SkillId.Fishing, "emberdeep", true, 80, "a_fishers_favour",
+    "Expert area. A pier over a lake of warm, glowing water. Old Pell's recommendation gets you in.");
+  g("wildwarden_reserve", "Wildwarden Reserve", SkillId.Hunter, "ashen_wastes", true, 80, "the_stone_king",
+    "Expert area. A walled reserve where the wardens raise rare game.");
 }
 
 // ---------------------------------------------------------------------------- items
@@ -274,8 +421,8 @@ function addFarming(c: GameContent): void {
     c.resource(key, name, icon, value, "A Herblore herb. Grow it in a herb patch.", ItemType.Material);
   const seed = (s: SeedDef) => {
     c.items.add(new ItemDef({
-      id: s.id, name: s.name, icon: s.type === PatchType.Tree ? "Spl" : "Sd", type: ItemType.Seed, value: Math.max(1, Math.floor(s.price / 2) || s.level),
-      description: `Plant in ${s.type === PatchType.Tree ? "a tree patch" : s.type === PatchType.Herb ? "a herb patch" : "an allotment"} at Farming ${s.level} (Farm tab).`,
+      id: s.id, name: s.name, icon: s.type === PatchType.Tree || s.type === PatchType.FruitTree ? "Spl" : s.type === PatchType.Bush ? "Ctg" : "Sd", type: ItemType.Seed, value: Math.max(1, Math.floor(s.price / 2) || s.level),
+      description: `Plant in a ${PatchTypes.name(s.type).toLowerCase()} at Farming ${s.level} (Farm tab).`,
     }));
     c.seeds.push(s);
   };
@@ -283,20 +430,23 @@ function addFarming(c: GameContent): void {
     product: string, yieldMin: number, yieldMax: number, price: number): SeedDef =>
     ({ id, name, type, level, growSeconds: minutes * 60, plantXp, harvestXp, product, yieldMin, yieldMax, price });
 
-  const crops: [string, string, string, number, number, number, number, number, number, number][] = [
-    // key, name, icon, heals, value, level, minutes, plantXp, harvestXp, price
-    ["potato", "Potato", "Pot", 4, 2, 1, 4, 8, 9, 2],
-    ["onion", "Onion", "Oni", 4, 3, 5, 5, 10, 11, 4],
-    ["cabbage", "Cabbage", "Cab", 5, 4, 12, 6, 14, 15, 8],
-    ["tomato", "Tomato", "Tom", 6, 6, 20, 8, 20, 22, 15],
-    ["sweetcorn", "Sweetcorn", "Crn", 8, 10, 30, 10, 28, 30, 30],
-    ["strawberry", "Strawberry", "Str", 10, 15, 40, 12, 35, 40, 60],
-    ["watermelon", "Watermelon", "Wml", 12, 25, 55, 15, 50, 60, 120],
-    ["emberfruit", "Emberfruit", "Emf", 18, 45, 70, 20, 70, 90, 250],
+  const crops: [string, string, string, number, number, number, number, number, number, number, PatchType, string, number, number][] = [
+    // key, name, icon, heals, value, level, minutes, plantXp, harvestXp, price, patch, seed name, yield min, max
+    ["potato", "Potato", "Pot", 4, 2, 1, 4, 8, 9, 2, PatchType.Vegetable, "Potato seeds", 3, 7],
+    ["onion", "Onion", "Oni", 4, 3, 5, 5, 10, 11, 4, PatchType.Vegetable, "Onion seeds", 3, 7],
+    ["redberries", "Redberries", "Rbr", 6, 5, 10, 10, 12, 14, 10, PatchType.Bush, "Redberry cuttings", 4, 8],
+    ["cabbage", "Cabbage", "Cab", 5, 4, 12, 6, 14, 15, 8, PatchType.Vegetable, "Cabbage seeds", 3, 7],
+    ["tomato", "Tomato", "Tom", 6, 6, 20, 8, 20, 22, 15, PatchType.Vegetable, "Tomato seeds", 3, 7],
+    ["apple", "Apple", "Apl", 8, 8, 25, 60, 40, 25, 80, PatchType.FruitTree, "Apple sapling", 5, 10],
+    ["sweetcorn", "Sweetcorn", "Crn", 8, 10, 30, 10, 28, 30, 30, PatchType.Vegetable, "Sweetcorn seeds", 3, 7],
+    ["strawberry", "Strawberry", "Str", 10, 15, 40, 12, 35, 40, 60, PatchType.Bush, "Strawberry cuttings", 4, 8],
+    ["watermelon", "Watermelon", "Wml", 12, 25, 55, 15, 50, 60, 120, PatchType.Vegetable, "Watermelon seeds", 3, 7],
+    ["goldberries", "Goldberries", "Gbr", 14, 35, 65, 18, 60, 75, 0, PatchType.Bush, "Goldberry cuttings", 4, 8],
+    ["emberfruit", "Emberfruit", "Emf", 18, 45, 70, 120, 120, 90, 0, PatchType.FruitTree, "Emberfruit sapling", 6, 12],
   ];
-  for (const [key, name, icon, heals, value, level, minutes, plantXp, harvestXp, price] of crops) {
+  for (const [key, name, icon, heals, value, level, minutes, plantXp, harvestXp, price, patch, seedName, yMin, yMax] of crops) {
     crop(key, name, icon, heals, value);
-    seed(S(key + "_seed", name + " seeds", PatchType.Allotment, level, minutes, plantXp, harvestXp, key, 3, 7, price));
+    seed(S(key + "_seed", seedName, patch, level, minutes, plantXp, harvestXp, key, yMin, yMax, price));
   }
   const herbs: [string, string, string, number, number, number, number, number, number][] = [
     // key, name, icon, value, level, minutes, plantXp, harvestXp, price
@@ -351,6 +501,8 @@ function addCookingAndCrafting(c: GameContent): void {
   dish("corn_bread", "Corn bread", "CBr", 40, 120, 65, 50, [["sweetcorn", 2]]);
   dish("strawberry_tart", "Strawberry tart", "Trt", 50, 145, 80, 70, [["strawberry", 2]]);
   dish("melon_platter", "Melon platter", "Mel", 62, 170, 95, 100, [["watermelon", 1]]);
+  dish("apple_pie", "Apple pie", "APi", 35, 110, 70, 45, [["apple", 2]]);
+  dish("redberry_jam", "Redberry jam", "Jam", 15, 50, 28, 15, [["redberries", 3]]);
   dish("emberfruit_pie", "Emberfruit pie", "Pie", 78, 230, 130, 200, [["emberfruit", 2]]);
 
   c.activity("craft_vials", "Shape vials", SkillId.Crafting, 1, 2.4, 6, [a("clay", 1)], [a("vial", 2)]);
@@ -620,7 +772,9 @@ function addBosses(c: GameContent): void {
     drop("heralds_aegis", 1, 1, 0.1), drop("emberheart_ingot", 2, 4, 1.0), drop("emberbark_sapling", 1, 1, 0.25));
   // The later boss uniques also drop rare saplings, since those can't be bought.
   c.monsters.get("malgrith")!.drops.push(drop("glimmerwood_sapling", 1, 1, 0.2));
-  c.monsters.get("cinder_wyrm")!.drops.push(drop("emberbark_sapling", 1, 1, 0.3), drop("phoenix_bloom_seed", 1, 2, 0.4));
+  c.monsters.get("cinder_wyrm")!.drops.push(drop("emberbark_sapling", 1, 1, 0.3), drop("phoenix_bloom_seed", 1, 2, 0.4), drop("emberfruit_seed", 1, 2, 0.3));
+  c.monsters.get("glass_colossus")!.drops.push(drop("goldberries_seed", 1, 3, 0.3));
+  c.monsters.get("vyrnax")!.drops.push(drop("goldberries_seed", 1, 2, 0.2));
 }
 
 /** Bones on everything with a body, and herb seeds by region. */

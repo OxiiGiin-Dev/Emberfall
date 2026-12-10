@@ -7,54 +7,91 @@ import {
 export type IdMigrator = (id: string) => string;
 const identity: IdMigrator = id => id;
 
-/** Bank storage. Every item stacks; each distinct item uses one tab slot. */
+/**
+ * Bank storage: a number of slots, each holding one stack of up to StackLimit. More of an item than fits in its
+ * stacks spills into a new slot. Buy more slots with gold.
+ */
 export class Bank {
-  static readonly DefaultCapacity = 400;
+  static readonly DefaultCapacity = 100;
+  static readonly MaxCapacity = 1000;
+  static readonly StackLimit = 1000;
   private readonly slots: ItemStack[] = [];
 
-  constructor(private readonly db: ItemDatabase, readonly capacity = Bank.DefaultCapacity, private readonly migrate: IdMigrator = identity) {}
+  constructor(private readonly db: ItemDatabase, public capacity = Bank.DefaultCapacity, private readonly migrate: IdMigrator = identity) {}
 
   get usedSlots(): number {
     return this.slots.length;
+  }
+
+  get freeSlots(): number {
+    return Math.max(0, this.capacity - this.slots.length);
   }
 
   get(index: number): ItemStack {
     return this.slots[index];
   }
 
+  /** The first slot holding an item, or -1. */
   indexOf(itemId: string): number {
     return this.slots.findIndex(s => s.itemId === itemId);
   }
 
   count(itemId: string): number {
-    const i = this.indexOf(itemId);
-    return i < 0 ? 0 : this.slots[i].count;
+    let n = 0;
+    for (const s of this.slots) if (s.itemId === itemId) n += s.count;
+    return n;
   }
 
-  canAdd(itemId: string): boolean {
-    return this.indexOf(itemId) >= 0 || this.slots.length < this.capacity;
+  /** How many more of an item fit: room in its stacks plus free slots. */
+  spaceFor(itemId: string): number {
+    let room = this.freeSlots * Bank.StackLimit;
+    for (const s of this.slots) if (s.itemId === itemId) room += Math.max(0, Bank.StackLimit - s.count);
+    return room;
   }
 
+  canAdd(itemId: string, amount = 1): boolean {
+    return this.spaceFor(itemId) >= amount;
+  }
+
+  /** Adds all of it, or nothing if it doesn't fit. */
   add(itemId: string, amount: number): boolean {
-    if (amount <= 0 || !this.db.contains(itemId)) return false;
-    const i = this.indexOf(itemId);
-    if (i >= 0) {
-      this.slots[i] = stack(itemId, this.slots[i].count + amount);
-      return true;
-    }
-    if (this.slots.length >= this.capacity) return false;
-    this.slots.push(stack(itemId, amount));
+    if (amount <= 0 || !this.db.contains(itemId) || this.spaceFor(itemId) < amount) return false;
+    this.addUpTo(itemId, amount);
     return true;
   }
 
+  /** Adds as much as fits and returns how many went in. */
+  addUpTo(itemId: string, amount: number): number {
+    if (amount <= 0 || !this.db.contains(itemId)) return 0;
+    let left = amount;
+    for (let i = 0; i < this.slots.length && left > 0; i++) {
+      const s = this.slots[i];
+      if (s.itemId !== itemId || s.count >= Bank.StackLimit) continue;
+      const put = Math.min(left, Bank.StackLimit - s.count);
+      this.slots[i] = stack(itemId, s.count + put);
+      left -= put;
+    }
+    while (left > 0 && this.slots.length < this.capacity) {
+      const put = Math.min(left, Bank.StackLimit);
+      this.slots.push(stack(itemId, put));
+      left -= put;
+    }
+    return amount - left;
+  }
+
+  /** Removes from the item's last stacks first. Returns how many were removed. */
   remove(itemId: string, amount: number): number {
-    const i = this.indexOf(itemId);
-    if (i < 0 || amount <= 0) return 0;
-    const take = Math.min(amount, this.slots[i].count);
-    const left = this.slots[i].count - take;
-    if (left > 0) this.slots[i] = stack(itemId, left);
-    else this.slots.splice(i, 1);
-    return take;
+    if (amount <= 0) return 0;
+    let left = amount;
+    for (let i = this.slots.length - 1; i >= 0 && left > 0; i--) {
+      const s = this.slots[i];
+      if (s.itemId !== itemId) continue;
+      const take = Math.min(left, s.count);
+      left -= take;
+      if (s.count - take > 0) this.slots[i] = stack(itemId, s.count - take);
+      else this.slots.splice(i, 1);
+    }
+    return amount - left;
   }
 
   /** Moves the stack at from to position to. */
@@ -70,24 +107,43 @@ export class Bank {
     this.slots.length = 0;
   }
 
+  /** Sorts by type and merges partial stacks of the same item. */
   sort(): void {
-    this.slots.sort((x, y) => compareItems(this.db, x, y));
+    const totals = new Map<string, number>();
+    for (const s of this.slots) totals.set(s.itemId, (totals.get(s.itemId) ?? 0) + s.count);
+    const merged = [...totals].map(([itemId, count]) => stack(itemId, count)).sort((x, y) => compareItems(this.db, x, y));
+    this.slots.length = 0;
+    for (const s of merged) {
+      let left = s.count;
+      while (left > 0) {
+        const put = Math.min(left, Bank.StackLimit);
+        this.slots.push(stack(s.itemId, put));
+        left -= put;
+      }
+    }
   }
 
   toList(): ItemStack[] {
     return this.slots.map(s => ({ ...s }));
   }
 
-  load(slots: ItemStack[] | undefined): void {
+  /**
+   * Loads saved stacks. Older saves allowed bigger stacks and more slots: anything that doesn't fit gets the
+   * slots it needs (the bank grows to hold it), so nothing is lost.
+   */
+  load(slots: ItemStack[] | undefined, capacity = Bank.DefaultCapacity): void {
     this.clear();
+    this.capacity = Math.max(Bank.DefaultCapacity, Math.min(Bank.MaxCapacity, capacity));
     if (!slots) return;
     for (const s of slots) {
       if (isEmpty(s)) continue;
       const def = this.db.get(this.migrate(s.itemId));
       if (!def) continue;
-      const existing = this.indexOf(def.id);
-      if (existing >= 0) this.slots[existing] = stack(def.id, this.slots[existing].count + s.count);
-      else if (this.slots.length < this.capacity) this.slots.push(stack(def.id, s.count));
+      let left = s.count - this.addUpTo(def.id, s.count);
+      while (left > 0 && this.capacity < Bank.MaxCapacity) {
+        this.capacity = Math.min(Bank.MaxCapacity, this.capacity + 10);
+        left -= this.addUpTo(def.id, left);
+      }
     }
   }
 }

@@ -141,73 +141,65 @@ export class GatherContainer {
 }
 
 export const WorkerInfo = {
-  /** Gathering skills you can hire a worker for. */
-  skills: [SkillId.Mining, SkillId.Woodcutting, SkillId.Fishing] as readonly SkillId[],
-
-  /** Workers gather at 35% of a base-speed player. */
-  BaseSpeed: 0.35,
+  /** Gathering skills you can hire a worker for (one in every region that has that kind of spot). */
+  skills: [SkillId.Mining, SkillId.Woodcutting, SkillId.Fishing, SkillId.Hunter] as readonly SkillId[],
 
   title(skill: SkillId): string {
     switch (skill) {
-      case SkillId.Mining: return "Hired miner";
-      case SkillId.Woodcutting: return "Hired woodcutter";
-      case SkillId.Fishing: return "Hired fisher";
+      case SkillId.Mining: return "Miner";
+      case SkillId.Woodcutting: return "Woodcutter";
+      case SkillId.Fishing: return "Fisher";
+      case SkillId.Hunter: return "Trapper";
       default: return "Worker";
     }
   },
 
-  toolFor(skill: SkillId): ToolType {
-    switch (skill) {
-      case SkillId.Mining: return ToolType.Pickaxe;
-      case SkillId.Woodcutting: return ToolType.Hatchet;
-      case SkillId.Fishing: return ToolType.FishingGear;
-      default: return ToolType.None;
-    }
+  /** Workers in later regions gather faster: 35% of a base-speed player in Ashfield, up to 75% in the Emberdeep Vents. */
+  speed(regionIndex: number): number {
+    return 0.35 + 0.08 * regionIndex;
   },
 
-  /** Gold per hour before discounts. Better-equipped workers cost more. */
-  wagePerHour(toolTier: number): number {
-    switch (toolTier) {
-      case 1: return 120;
-      case 2: return 300;
-      case 3: return 700;
-      default: return 1500;
-    }
+  /** Gold per hour before discounts. Each region along the road costs about 75% more. */
+  wagePerHour(regionIndex: number): number {
+    return Math.round((100 * Math.pow(1.75, regionIndex)) / 5) * 5;
+  },
+
+  /** The best tool tier a region's workers bring with them. */
+  toolTier(regionIndex: number): number {
+    return regionIndex + 1;
   },
 };
 
-/**
- * An NPC who gathers one skill for you, slowly, for an hourly wage. Give them better tools for their skill to
- * unlock better resources and faster work. Output goes to the bank.
- */
+/** An NPC who gathers one skill in one region for an hourly wage. Output goes to the bank. */
 export class Worker {
   hired = false;
-  toolTier = 1;
   activityId: string | null = null;
   /** Progress through the current gathering cycle, 0..1. */
   progress = 0;
   /** Stopped because you couldn't pay them or the bank was full. */
   paused = false;
 
-  constructor(readonly skill: SkillId) {}
+  constructor(readonly skill: SkillId, readonly regionId: string, readonly regionIndex: number) {}
+
+  get id(): string {
+    return this.regionId + ":" + this.skill;
+  }
 
   reset(): void {
     this.hired = false;
-    this.toolTier = 1;
     this.activityId = null;
     this.progress = 0;
     this.paused = false;
   }
 
   toSave(): WorkerSave {
-    return { skill: this.skill, hired: this.hired, toolTier: this.toolTier, activityId: this.activityId, progress: this.progress, paused: this.paused };
+    return { skill: this.skill, region: this.regionId, hired: this.hired, toolTier: 0, activityId: this.activityId, progress: this.progress, paused: this.paused };
   }
 
   load(save: WorkerSave | undefined): void {
     this.reset();
     if (!save) return;
     this.hired = !!save.hired;
-    this.toolTier = Math.max(1, save.toolTier || 1);
     this.activityId = save.activityId || null;
     this.progress = Math.max(0, Math.min(1, save.progress || 0));
     this.paused = !!save.paused;

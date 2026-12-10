@@ -7,8 +7,9 @@ import {
   QuestObjective, QuestObjectiveKind, SpellBook, SpellDef,
 } from "./combat";
 import { FeatDatabase } from "./feats";
-import { RegionDatabase } from "./regions";
+import { GuildDef, RegionDatabase } from "./regions";
 import { BlessingDef, PotionDef, SeedDef, addExpansion } from "./expansion";
+import { ChallengeDef, buildChallenges } from "./challenges";
 
 /**
  * All items, recipes, spells, monsters, bosses and quests. Kept in code so it's easy to read and balance.
@@ -30,6 +31,8 @@ export class GameContent {
   readonly potions: PotionDef[] = [];
   readonly blessings: BlessingDef[] = [];
   readonly seeds: SeedDef[] = [];
+  readonly guilds: GuildDef[] = [];
+  challenges: ChallengeDef[] = [];
 
   static create(): GameContent {
     const c = new GameContent();
@@ -52,6 +55,7 @@ export class GameContent {
     c.addQuests();
     c.addRegions();
     addExpansion(c);
+    c.challenges = buildChallenges(c);
 
     c.starterToolbelt.push("bronze_pickaxe", "bronze_hatchet", "small_net");
     c.starterBank.push({ itemId: "cooked_minnow", count: 10 });
@@ -739,7 +743,7 @@ export class GameContent {
 
   // ------------------------------------------------------------------ quests
 
-  private quest(id: string, name: string, area: string, giver: string, description: string, requires: string[],
+  quest(id: string, name: string, area: string, giver: string, description: string, requires: string[],
     objectives: QuestObjective[], rewardGold: number, rewardCombatXp: number, rewardFeats: number, questPoints: number): QuestDef {
     return this.quests.add(new QuestDef({ id, name, area, giver, description, requires, objectives, rewardGold, rewardCombatXp, rewardFeats, questPoints }));
   }
@@ -915,9 +919,9 @@ export const stun = (name: string, chance: number, dc: number, save: Ability, se
 export const drain = (name: string, share: number) => new MonsterAbility({ kind: MonsterAbilityKind.Drain, name, value: share });
 export const multiattack = (name: string, attacks: number) => new MonsterAbility({ kind: MonsterAbilityKind.Multiattack, name, value: attacks });
 
-const kill = (target: string, amount: number): QuestObjective => ({ kind: QuestObjectiveKind.Kill, target, skill: SkillId.Mining, amount });
-const deliver = (target: string, amount: number): QuestObjective => ({ kind: QuestObjectiveKind.Deliver, target, skill: SkillId.Mining, amount });
-const reach = (skill: SkillId, level: number): QuestObjective => ({ kind: QuestObjectiveKind.ReachLevel, target: "", skill, amount: level });
+export const kill = (target: string, amount: number): QuestObjective => ({ kind: QuestObjectiveKind.Kill, target, skill: SkillId.Mining, amount });
+export const deliver = (target: string, amount: number): QuestObjective => ({ kind: QuestObjectiveKind.Deliver, target, skill: SkillId.Mining, amount });
+export const reach = (skill: SkillId, level: number): QuestObjective => ({ kind: QuestObjectiveKind.ReachLevel, target: "", skill, amount: level });
 
 interface ArmourSet {
   key: string;

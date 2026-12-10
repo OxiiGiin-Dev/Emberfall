@@ -1,5 +1,6 @@
 import { SkillId, SkillInfo, isEmpty, toolName } from "../../core/basics";
 import { ContainerInfo, WorkerInfo } from "../../core/storage";
+import { Bank } from "../../core/containers";
 import type { App, Tab } from "../app";
 import { button, clear, el, fmt, setText } from "../dom";
 import { bankClick, bankMenu, fillSlot, wireSlot } from "../items";
@@ -55,63 +56,76 @@ export class StorageTab implements Tab {
   }
 }
 
-/** Hired miner, woodcutter and fisher. */
+/** Hired miners, woodcutters, fishers and trappers in every region. */
 export class WorkersTab implements Tab {
   readonly id = "workers";
   readonly label = "Workers";
   readonly root = el("section");
-  private readonly cards = new Map<SkillId, HTMLElement>();
-  private readonly keys = new Map<SkillId, string>();
+  private readonly cards = new Map<string, HTMLElement>();
+  private readonly keys = new Map<string, string>();
+  private readonly summary = el("div", "muted");
 
   constructor(private readonly app: App) {
+    const g = app.game;
     this.root.appendChild(el("div", "panel", el("div", "panel-title", "Workers"),
-      el("div", "muted", "Workers gather into your bank at about a third of your speed for an hourly gold wage, online and offline. Give them a better tool from your bank to unlock better resources. They stop if you run out of gold or bank space.")));
-    const grid = el("div", "card-grid");
-    for (const s of WorkerInfo.skills) {
-      const card = el("div", "panel");
-      this.cards.set(s, card);
-      grid.appendChild(card);
+      el("div", "muted", "Workers gather into your bank for an hourly wage, online and offline, wherever you are. Each region has its own miner, woodcutter, fisher and trapper: "
+        + "the further along the road, the faster they work and the more they cost. They can only gather what their region has, and only what you know how to do yourself. "
+        + "They stop if you run out of gold or bank space."), this.summary));
+    for (const r of g.content.regions.all) {
+      const grid = el("div", "card-grid");
+      for (const w of g.workers.filter(x => x.regionId === r.id)) {
+        const card = el("div", "panel worker-card");
+        this.cards.set(w.id, card);
+        grid.appendChild(card);
+      }
+      this.root.appendChild(el("div", "panel region-workers",
+        el("div", "panel-head", el("div", "panel-title", r.name),
+          el("span", "region-levels", `Speed ${Math.round(WorkerInfo.speed(r.index) * 100)}% · ${fmt(WorkerInfo.wagePerHour(r.index))} gold/hr · tools up to tier ${WorkerInfo.toolTier(r.index)}`)),
+        grid));
     }
-    this.root.appendChild(grid);
+  }
+
+  badge(): string {
+    const n = this.app.game.hiredWorkers.length;
+    return n > 0 ? ` (${n})` : "";
   }
 
   refresh(): void {
     const g = this.app.game;
-    for (const [skill, card] of this.cards) {
-      const w = g.getWorker(skill)!;
-      // Only rebuild when something visible changed, so an open job menu isn't destroyed while workers tick.
-      const key = [w.hired, w.paused, w.activityId, w.toolTier, Math.round(g.workerWagePerHour(w)), g.workerToolUpgrade(w)?.id,
-        g.skills.level(skill), g.character.creationComplete, g.gold >= g.workerWagePerHour(w)].join("|");
-      if (this.keys.get(skill) === key) continue;
-      this.keys.set(skill, key);
+    const hired = g.hiredWorkers;
+    const wages = hired.filter(w => !w.paused).reduce((t, w) => t + g.workerWagePerHour(w), 0);
+    setText(this.summary, hired.length ? `${hired.length} hired, costing ${fmt(wages)} gold an hour.` : "Nobody hired yet.");
+    for (const w of g.workers) {
+      const card = this.cards.get(w.id)!;
+      const options = g.workerActivities(w);
+      const key = [w.hired, w.paused, w.activityId, g.hireProblem(w), options.map(a => a.id + (g.workerProblem(w, a) ? "x" : "")).join(","), Math.floor(g.gold / 100)].join("|");
+      if (this.keys.get(w.id) === key) continue;
+      this.keys.set(w.id, key);
       clear(card);
-      card.appendChild(el("div", "panel-title", WorkerInfo.title(skill)));
-      card.appendChild(el("div", "muted", `Tool tier ${w.toolTier} ${toolName(WorkerInfo.toolFor(skill))} · ${fmt(g.workerWagePerHour(w))} gold/hour`));
+      card.appendChild(el("div", "panel-title", `${WorkerInfo.title(w.skill)} (${SkillInfo.name(w.skill)})`));
       if (!w.hired) {
-        card.appendChild(el("div", "button-row", button("Hire", () => g.hireWorker(skill), "btn-primary")));
-      } else {
-        const a = g.content.activities.get(w.activityId);
-        card.appendChild(el("div", null, w.paused ? "Stopped." : a ? `Working: ${a.name} (${g.workerCycleSeconds(w, a).toFixed(1)}s each)` : "Idle: pick a job."));
-        const select = el("select", "select");
-        select.appendChild(new Option("Choose a job...", ""));
-        for (const act of g.content.activities.forSkill(skill)) {
-          if (!act.isGathering) continue;
-          const problem = g.workerProblem(w, act);
-          const opt = new Option(act.name + (problem ? ` (${problem})` : ""), act.id);
-          opt.disabled = !!problem;
-          select.appendChild(opt);
-        }
-        select.value = w.activityId ?? "";
-        select.addEventListener("change", () => g.assignWorker(skill, select.value));
-        card.appendChild(select);
-        const row = el("div", "button-row");
-        if (w.paused) row.appendChild(button("Resume", () => g.resumeWorker(skill), "btn-primary"));
-        const tool = g.workerToolUpgrade(w);
-        const up = button(tool ? `Give ${tool.name}` : "Give a better tool", () => g.upgradeWorker(skill));
-        up.disabled = !tool;
-        row.append(up, button("Dismiss", () => g.dismissWorker(skill), "btn-danger btn-small"));
-        card.appendChild(row);
+        const problem = g.hireProblem(w);
+        const hire = button(`Hire (${fmt(g.workerWagePerHour(w))} gold/hr)`, () => g.hireWorker(w.regionId, w.skill), "btn-primary");
+        hire.disabled = !!problem;
+        card.append(el("div", "muted", `Can gather: ${options.map(a => a.name.toLowerCase()).join(", ") || "nothing yet"}.`),
+          el("div", "button-row", hire));
+        if (problem) card.append(el("div", "note bad", problem));
+        continue;
       }
+      const a = g.content.activities.get(w.activityId);
+      const perHour = a ? 3600 / g.workerCycleSeconds(w, a) : 0;
+      card.append(el("div", w.paused ? "note bad" : "note", w.paused ? "Stopped. Make room in the bank or earn gold, then resume." : a ? `${a.name}: about ${fmt(perHour)} an hour.` : "Idle."));
+      const select = el("select", "select");
+      for (const opt of options) {
+        const o = new Option(opt.name + (g.workerProblem(w, opt) ? ` (${SkillInfo.name(opt.skill)} ${opt.level})` : ""), opt.id);
+        o.disabled = !!g.workerProblem(w, opt);
+        select.add(o);
+      }
+      if (w.activityId) select.value = w.activityId;
+      select.addEventListener("change", () => g.assignWorker(w.regionId, w.skill, select.value));
+      card.append(select, el("div", "button-row",
+        w.paused ? button("Resume", () => g.resumeWorker(w.regionId, w.skill), "btn-primary btn-small") : null,
+        button("Dismiss", () => g.dismissWorker(w.regionId, w.skill), "btn-danger btn-small")));
     }
   }
 }
@@ -126,9 +140,11 @@ export class BankTab implements Tab {
   private readonly search = el("input", "search");
   private slots: HTMLDivElement[] = [];
   private filter = "";
+  private readonly buySpace: HTMLButtonElement;
 
   constructor(private readonly app: App) {
     const g = app.game;
+    this.buySpace = button("Buy 10 slots", () => g.buyBankSpace(), "btn-primary btn-small");
     this.search.placeholder = "Search the bank";
     this.search.addEventListener("input", () => {
       this.filter = this.search.value.trim().toLowerCase();
@@ -136,8 +152,9 @@ export class BankTab implements Tab {
     });
     this.root.appendChild(el("div", "panel",
       el("div", "panel-head", this.title, this.search, el("span", "grow"),
-        button("Bank all boxes", () => g.depositAll(), "btn-small"), button("Sort", () => g.sortBank(), "btn-small")),
-      el("div", "muted", "Everything you own lives here. Click gear to wear it or a tool to put it on your toolbelt. Right-click to sell or examine. Drag to reorder, or onto your equipment. Food is eaten from here in combat."),
+        button("Bank all boxes", () => g.depositAll(), "btn-small"), button("Sort", () => g.sortBank(), "btn-small"), this.buySpace),
+      el("div", "muted", `Everything you own lives here. Each slot holds one stack of up to ${Bank.StackLimit.toLocaleString("en-US")}; more spills into another slot. Sorting merges partial stacks. `
+        + "Click gear to wear it, a tool to put it on your toolbelt, or a potion to drink it. Right-click to sell or examine. Drag to reorder, or onto your equipment. Food is eaten from here in combat."),
       this.grid));
   }
 
@@ -145,6 +162,9 @@ export class BankTab implements Tab {
     const g = this.app.game;
     const n = g.bank.usedSlots;
     setText(this.title, `Bank ${n} / ${g.bank.capacity}`);
+    const full = g.bank.capacity >= Bank.MaxCapacity;
+    setText(this.buySpace, full ? "Bank at its largest" : `Buy 10 slots (${fmt(g.bankSpaceCost)} gold)`);
+    this.buySpace.disabled = full || g.gold < g.bankSpaceCost;
     while (this.slots.length < n) {
       const index = this.slots.length;
       const s = el("div", "slot");

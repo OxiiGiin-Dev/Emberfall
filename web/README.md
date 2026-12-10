@@ -12,6 +12,12 @@ The browser version of Emberfall, and now the main version: TypeScript with no r
   - Farming runs on the Farm tab (8 patches, real-time growth, disease, auto-replant, seed merchant).
   - Potions run on a Keep-up toggle on the Combat tab. Spells use sigils. Bones are buried or offered for Prayer, and blessings drain prayer points in combat.
 - **More monsters:** a second boss in every region (12 in total), and an elite version of every normal monster. Elites turn up 5% of the time, or can be hunted directly after 50 kills. Every monster has a weakness.
+- **Gathering limits and guilds.** Mining, Woodcutting, Fishing and Hunter each have an hourly pool (base plus 3 per level) that refills over time. Guilds multiply the pool by 3 and give +5% XP; expert areas (level plus quest requirements) multiply it by 5 and give +10% XP.
+- **Farming patches by type.** You start with two vegetable patches; herb patches, fruit bushes, tree patches and fruit trees open as Farming rises, 14 patches in all.
+- **Bank of 100 slots.** Stacks hold up to 1,000 and then spill into a new slot. Buy 10 more slots for gold (the price rises each time), or earn them from challenges.
+- **Workers in every region.** Each region has its own miner, woodcutter, fisher and trapper; speed and wages rise along the road.
+- **Recipe tabs** for production skills (for example each metal's equipment in Smithing), 17 more quests, over 190 challenges with rewards, and an in-game Wiki tab.
+- **Tabletop parchment look:** parchment pages on a wooden table, leather and brass navigation, wax-seal buttons, Cinzel and Crimson Pro type.
 - 13 new monsters, plus two new bosses (Skarn, the Stone King and Malgrith, the Ashen Tyrant) with quests and unique drops.
 - Save version 9 (old backpacks move to the bank, old box tiers map onto the new ten, new skills start at level 1). Unity saves still import, but a web save won't load in Unity.
 

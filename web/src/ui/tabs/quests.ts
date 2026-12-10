@@ -37,9 +37,10 @@ export class QuestsTab implements Tab {
   constructor(private readonly app: App) {
     const g = app.game;
     const list = el("div", "panel quest-list", this.points);
+    const ordered = g.content.regions.all.flatMap(r => g.content.quests.all.filter(q => q.area === r.name));
     let area = "";
-    for (const q of g.content.quests.all) {
-      if (q.area !== area && !this.rows.some(r => r.def.area === q.area)) list.appendChild(el("div", "list-heading", q.area));
+    for (const q of ordered) {
+      if (q.area !== area) list.appendChild(el("div", "list-heading", q.area));
       area = q.area;
       const row: QuestRow = { def: q, root: el("button", "quest-row"), status: el("div", "muted") };
       row.root.type = "button";

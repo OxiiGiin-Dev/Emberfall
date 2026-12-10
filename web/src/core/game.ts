@@ -11,8 +11,9 @@ import {
 import { Bank, Equipment, Toolbelt } from "./containers";
 import { GameContent, migrateItemId } from "./content";
 import { ActiveSkillDef, ActiveSkillTrigger, ActiveSkills, FeatDef, FeatInfo, FeatSet, PassiveStat, PassiveStatCount } from "./feats";
-import { BlessingDef, EliteChance, EliteUnlockKills, PatchType, PatchTypes, PotionDef, SeedDef } from "./expansion";
-import { RegionDatabase, RegionDef } from "./regions";
+import { BlessingDef, EliteChance, EliteUnlockKills, GatherLimits, PatchType, PatchTypes, PotionDef, SeedDef } from "./expansion";
+import { GuildDef, RegionDatabase, RegionDef } from "./regions";
+import { ChallengeDef, ChallengeKind, describeReward } from "./challenges";
 import { ContainerSave, CurrentSaveVersion, QuestSave, SaveData, WorkerSave, newSave } from "./save";
 import { ContainerInfo, ContainerTierDef, GatherContainer, Worker, WorkerInfo } from "./storage";
 
@@ -33,6 +34,8 @@ export class GameEvent<T extends unknown[]> {
 /** One farm patch and what's growing in it. */
 export interface FarmPatch {
   type: PatchType;
+  /** Farming level that opens this patch. */
+  unlockLevel: number;
   seedId: string | null;
   /** Seconds of growth left (at base speed). 0 or less: ready to harvest. */
   growLeft: number;
@@ -88,7 +91,7 @@ export class EmberfallGame {
   travelLeft = 0;
   travelTotal = 0;
   /** What to start when you arrive. */
-  private afterTravel: { kind: "activity" | "combat"; id: string } | null = null;
+  private afterTravel: { kind: "activity" | "combat" | "guild"; id: string } | null = null;
 
   /** Attempts and failures since you started your current activity. */
   sessionAttempts = 0;
@@ -108,10 +111,20 @@ export class EmberfallGame {
   readonly activeBlessings = new Set<string>();
   private readonly boostTotals = new Array<number>(PassiveStatCount).fill(0);
 
-  readonly patches: FarmPatch[] = PatchTypes.layout.map(type => ({ type, seedId: null, growLeft: 0, auto: true }));
+  readonly patches: FarmPatch[] = PatchTypes.layout.map(p => ({ type: p.type, unlockLevel: p.level, seedId: null, growLeft: 0, auto: true }));
 
   /** The monster you chose to fight (the one on screen can be its elite). */
   huntTarget: MonsterDef | null = null;
+
+  /** The guild or expert area you're training in, if any (you leave when you travel). */
+  guild: GuildDef | null = null;
+  /** Items you can still gather before the spots run dry, by pool key (skill, or skill in a guild). */
+  private readonly pools = new Map<string, number>();
+
+  /** Successful actions per skill, and farm harvests, for challenges. */
+  readonly actionCounts = new Array<number>(SkillCount).fill(0);
+  harvests = 0;
+  readonly claimedChallenges = new Set<string>();
 
   /** A one-off message produced while loading (for example a save migration). */
   loadNotice: string | null = null;
@@ -134,7 +147,10 @@ export class EmberfallGame {
     this.equipment = new Equipment(content.items, migrateItemId);
     this.toolbelt = new Toolbelt(content.items, migrateItemId);
     this.containers = ContainerInfo.skills.map(s => new GatherContainer(s));
-    this.workers = WorkerInfo.skills.map(s => new Worker(s));
+    this.workers = [];
+    for (const r of content.regions.all)
+      for (const skill of WorkerInfo.skills)
+        if (r.activities.some(id => content.activities.get(id)?.skill === skill)) this.workers.push(new Worker(skill, r.id, r.index));
     this.rng = new Rng(seed === 0 ? (Date.now() ^ Math.floor(Math.random() * 0x7fffffff)) : seed);
   }
 
@@ -164,8 +180,14 @@ export class EmberfallGame {
     this.bonfireLeft = 0;
     for (const p of this.patches) Object.assign(p, { seedId: null, growLeft: 0, auto: true });
     this.recalcBoosts();
+    this.guild = null;
+    this.pools.clear();
+    this.actionCounts.fill(0);
+    this.harvests = 0;
+    this.claimedChallenges.clear();
     this.resetActiveSkills();
     this.bank.clear();
+    this.bank.capacity = Bank.DefaultCapacity;
     this.equipment.clear();
     this.toolbelt.clear();
     for (const c of this.containers) c.reset();
@@ -198,9 +220,8 @@ export class EmberfallGame {
     return i < 0 ? null : this.containers[i];
   }
 
-  getWorker(skill: SkillId): Worker | null {
-    const i = WorkerInfo.skills.indexOf(skill);
-    return i < 0 ? null : this.workers[i];
+  getWorker(regionId: string, skill: SkillId): Worker | null {
+    return this.workers.find(w => w.regionId === regionId && w.skill === skill) ?? null;
   }
 
   // ------------------------------------------------------------------ requirements
@@ -311,8 +332,107 @@ export class EmberfallGame {
   /** Null unless this is gathering and its storage box has no room for another haul. */
   boxProblem(a: ActivityDef): string | null {
     const box = this.outputContainer(a);
-    if (!box || this.containerCapacity(box) - box.total >= this.outputCount(a)) return null;
-    return `Your ${ContainerInfo.name(box.skill).toLowerCase()} is full (${fmt(box.total)}/${fmt(this.containerCapacity(box))}). Bank it to keep ${ContainerInfo.verb(box.skill)}.`;
+    if (box && this.containerCapacity(box) - box.total < this.outputCount(a))
+      return `Your ${ContainerInfo.name(box.skill).toLowerCase()} is full (${fmt(box.total)}/${fmt(this.containerCapacity(box))}). Bank it to keep ${ContainerInfo.verb(box.skill)}.`;
+    if (a.isGathering && this.hasGatherLimit(a.skill) && this.poolLeft(a.skill) < 1) {
+      const where = this.guildFor(a.skill) ? `in the ${this.guildFor(a.skill)!.name}` : "here";
+      return `You've gathered all you can ${where} for now: more in ${formatDuration(this.poolRefillSeconds(a.skill))}.`
+        + (this.guildFor(a.skill) ? "" : " Guilds have much bigger limits.");
+    }
+    return null;
+  }
+
+  /** Why your current activity is paused (a full box, or the spots are worked out), or null. */
+  get pauseReason(): string | null {
+    return this.currentActivity ? this.boxProblem(this.currentActivity) : null;
+  }
+
+  // ------------------------------------------------------------------ gathering limits and guilds
+
+  hasGatherLimit(skill: SkillId): boolean {
+    return GatherLimits[skill] !== undefined;
+  }
+
+  /** The guild you're in, if it's for this skill. */
+  guildFor(skill: SkillId): GuildDef | null {
+    return this.guild && this.guild.skill === skill ? this.guild : null;
+  }
+
+  /** Items an hour you can gather of a skill: a base for the skill plus 3 per level, times the guild's multiplier. */
+  gatherLimit(skill: SkillId, guild: GuildDef | null = this.guildFor(skill)): number {
+    const base = GatherLimits[skill];
+    if (base === undefined) return Number.POSITIVE_INFINITY;
+    const limit = base + 3 * this.skills.level(skill);
+    return guild ? limit * guild.poolMultiplier : limit;
+  }
+
+  private poolKey(skill: SkillId, guild: GuildDef | null): string {
+    return guild ? `${skill}:${guild.id}` : String(skill);
+  }
+
+  /** How many more items you can gather right now before the spots run dry. */
+  poolLeft(skill: SkillId, guild: GuildDef | null = this.guildFor(skill)): number {
+    const key = this.poolKey(skill, guild);
+    return this.pools.has(key) ? this.pools.get(key)! : this.gatherLimit(skill, guild);
+  }
+
+  /** Seconds until there's at least one item to gather again. */
+  poolRefillSeconds(skill: SkillId): number {
+    const left = this.poolLeft(skill);
+    return left >= 1 ? 0 : ((1 - left) * 3600) / this.gatherLimit(skill);
+  }
+
+  private usePool(skill: SkillId): void {
+    if (!this.hasGatherLimit(skill)) return;
+    const guild = this.guildFor(skill);
+    this.pools.set(this.poolKey(skill, guild), this.poolLeft(skill, guild) - 1);
+  }
+
+  /** Pools refill at their hourly limit; full pools are forgotten. */
+  private tickPools(seconds: number): void {
+    for (const [key, value] of [...this.pools]) {
+      const [skillText, guildId] = key.split(":");
+      const guild = guildId ? this.content.guilds.find(g => g.id === guildId) ?? null : null;
+      const limit = this.gatherLimit(Number(skillText) as SkillId, guild);
+      const next = value + (limit * seconds) / 3600;
+      if (next >= limit) this.pools.delete(key);
+      else this.pools.set(key, next);
+    }
+  }
+
+  /** Null if you can enter the guild now, otherwise why not. */
+  guildProblem(g: GuildDef): string | null {
+    const r = this.content.regions.get(g.regionId)!;
+    if (this.skills.level(g.skill) < g.level) return `Needs ${SkillInfo.name(g.skill)} ${g.level}.`;
+    if (g.quest && this.questState(g.quest) !== QuestStatus.Complete)
+      return `Needs the quest "${this.content.quests.get(g.quest)?.name ?? g.quest}".`;
+    if (this.character.level < r.minCharacterLevel) return `${r.name} needs character level ${r.minCharacterLevel}.`;
+    return null;
+  }
+
+  /** Enters a guild, travelling to its region first if needed. */
+  enterGuild(id: string): boolean {
+    const g = this.content.guilds.find(x => x.id === id);
+    if (!g) return false;
+    const problem = this.guildProblem(g);
+    if (problem) {
+      this.say(problem);
+      return false;
+    }
+    if (this.region.id !== g.regionId || this.isTraveling) return this.travelTo(g.regionId, { kind: "guild", id });
+    this.guild = g;
+    this.say(`You enter the ${g.name}. ${SkillInfo.name(g.skill)} here: every spot, ${g.poolMultiplier}x the gathering limit and +${Math.round(g.xpBonus * 100)}% XP.`);
+    this.touch();
+    return true;
+  }
+
+  leaveGuild(): void {
+    if (!this.guild) return;
+    const g = this.guild;
+    this.guild = null;
+    if (this.currentActivity && !this.availableHere(this.currentActivity)) this.stopActivity(`You leave the ${g.name} and stop ${this.currentActivity.name.toLowerCase()}.`);
+    else this.say(`You leave the ${g.name}.`);
+    this.touch();
   }
 
   /** Seconds you're still stunned or knocked out from a Thieving or Agility failure. */
@@ -403,6 +523,7 @@ export class EmberfallGame {
     if (!(deltaSeconds > 0)) return;
     this.bonfireLeft = Math.max(0, this.bonfireLeft - deltaSeconds);
     this.tickFarm(deltaSeconds);
+    this.tickPools(deltaSeconds);
     if (this.isTraveling) {
       this.tickWorkers(deltaSeconds);
       this.tickActiveSkills(deltaSeconds);
@@ -487,10 +608,12 @@ export class EmberfallGame {
     if (a.skill === SkillId.Firemaking) this.bonfireLeft = 600;
 
     if (container && this.boxProblem(a)) this.say(this.boxProblem(a)!);
+    this.actionCounts[a.skill]++;
+    if (a.isGathering) this.usePool(a.skill);
     if (a.isGathering) this.rollRareFind(a.skill);
     if (a.skill === SkillId.Mining) this.rollGem();
 
-    const xp = a.xp * this.xpMultiplier;
+    const xp = a.xp * this.xpMultiplier * (1 + (this.guildFor(a.skill)?.xpBonus ?? 0));
     const skillLevels = this.skills.addXp(a.skill, xp);
     this.onXpGained.emit(a.skill, xp);
     if (skillLevels > 0) {
@@ -544,9 +667,9 @@ export class EmberfallGame {
     if (container) {
       stored = Math.min(amount, Math.max(0, this.containerCapacity(container) - container.total));
       container.add(itemId, stored);
-    } else if (!this.bank.add(itemId, amount)) {
-      stored = 0;
-      this.say(`Your bank is full: the ${this.def(itemId)?.name.toLowerCase() ?? itemId} is lost.`);
+    } else {
+      stored = this.bank.addUpTo(itemId, amount);
+      if (stored < amount) this.say(`Your bank is full: ${amount - stored} x ${this.def(itemId)?.name.toLowerCase() ?? itemId} lost. Buy more space on the Bank tab.`);
     }
     if (stored > 0) this.onItemGained.emit(itemId, stored);
   }
@@ -1166,7 +1289,7 @@ export class EmberfallGame {
   }
 
   /** Sets off for a region. Optionally starts an activity or a fight on arrival. */
-  travelTo(regionId: string, after: { kind: "activity" | "combat"; id: string } | null = null): boolean {
+  travelTo(regionId: string, after: { kind: "activity" | "combat" | "guild"; id: string } | null = null): boolean {
     const r = this.content.regions.get(regionId);
     if (!r) return false;
     if (!this.character.creationComplete) {
@@ -1185,6 +1308,7 @@ export class EmberfallGame {
     }
     this.stopActivity(null);
     this.stopCombat(null);
+    this.guild = null;
     this.travelTarget = r;
     this.travelTotal = this.content.regions.travelSeconds(this.region, r);
     this.travelLeft = this.travelTotal;
@@ -1226,8 +1350,9 @@ export class EmberfallGame {
     return leftover;
   }
 
-  private startAfterTravel(after: { kind: "activity" | "combat"; id: string }): void {
+  private startAfterTravel(after: { kind: "activity" | "combat" | "guild"; id: string }): void {
     if (after.kind === "activity") this.startActivity(after.id);
+    else if (after.kind === "guild") this.enterGuild(after.id);
     else this.startCombat(after.id);
   }
 
@@ -1238,6 +1363,7 @@ export class EmberfallGame {
 
   /** True if the activity can be done where you are. */
   availableHere(a: ActivityDef): boolean {
+    if (!this.isTraveling && a.isGathering && this.guildFor(a.skill)) return true;
     const regions = this.regionsFor(a);
     return regions.length === 0 || regions.includes(this.region);
   }
@@ -1322,14 +1448,41 @@ export class EmberfallGame {
     return true;
   }
 
+  /** Banks as much of a box as fits. Returns how many kinds of item moved (in full or part). */
   private emptyContainerToBank(c: GatherContainer): number {
     let moved = 0;
     for (const s of [...c.items]) {
-      if (!this.bank.add(s.itemId, s.count)) continue;
-      c.remove(s.itemId, s.count);
+      const put = this.bank.addUpTo(s.itemId, s.count);
+      if (put <= 0) continue;
+      c.remove(s.itemId, put);
       moved++;
     }
     return moved;
+  }
+
+  // ------------------------------------------------------------------ bank space
+
+  /** Gold for the next 10 bank slots. Each purchase costs 35% more than the last. */
+  get bankSpaceCost(): number {
+    const bought = Math.max(0, Math.round((this.bank.capacity - Bank.DefaultCapacity) / 10));
+    return Math.round(250 * Math.pow(1.35, bought) / 10) * 10;
+  }
+
+  buyBankSpace(): boolean {
+    if (this.bank.capacity >= Bank.MaxCapacity) {
+      this.say("Your bank can't get any bigger.");
+      return false;
+    }
+    const cost = this.bankSpaceCost;
+    if (this.gold < cost) {
+      this.say(`10 more bank slots cost ${fmt(cost)} gold.`);
+      return false;
+    }
+    this.gold -= cost;
+    this.bank.capacity = Math.min(Bank.MaxCapacity, this.bank.capacity + 10);
+    this.say(`Your bank now holds ${this.bank.capacity} stacks.`);
+    this.touch();
+    return true;
   }
 
   /** Banks everything in one storage box. If you were gathering into it, you carry on. */
@@ -1353,65 +1506,78 @@ export class EmberfallGame {
   }
 
   workerWagePerHour(w: Worker): number {
-    return WorkerInfo.wagePerHour(w.toolTier) * this.wageMultiplier;
+    return WorkerInfo.wagePerHour(w.regionIndex) * this.wageMultiplier;
   }
 
   workerCycleSeconds(w: Worker, a: ActivityDef): number {
-    const speed = WorkerInfo.BaseSpeed * (1 + 0.15 * Math.max(0, w.toolTier - a.toolTier)) * this.workerSpeedMultiplier;
-    return a.seconds / speed;
+    return a.seconds / (WorkerInfo.speed(w.regionIndex) * this.workerSpeedMultiplier);
+  }
+
+  workerTitle(w: Worker): string {
+    return `${this.content.regions.get(w.regionId)?.name ?? w.regionId} ${WorkerInfo.title(w.skill).toLowerCase()}`;
   }
 
   /** Null if the worker can do this activity, otherwise why not. */
   workerProblem(w: Worker, a: ActivityDef | null): string | null {
     if (!a || a.skill !== w.skill || !a.isGathering) return "They can't do that.";
-    if (a.toolTier > w.toolTier) return `Give them ${this.content.toolTierName(a.tool, a.toolTier)}.`;
+    if (!this.content.regions.regionsFor(a.id).some(r => r.id === w.regionId)) return "That isn't found in their region.";
+    if (a.toolTier > WorkerInfo.toolTier(w.regionIndex)) return "Their tools aren't good enough for that.";
     if (this.skills.level(a.skill) < a.level) return `You need ${SkillInfo.name(a.skill)} ${a.level} to show them how.`;
     return null;
   }
 
+  /** Activities a worker could be given (whether or not you can show them yet). */
+  workerActivities(w: Worker): ActivityDef[] {
+    return this.content.activities.forSkill(w.skill).filter(a => this.content.regions.regionsFor(a.id).some(r => r.id === w.regionId)
+      && a.toolTier <= WorkerInfo.toolTier(w.regionIndex));
+  }
+
   private bestWorkerActivity(w: Worker): ActivityDef | null {
     let best: ActivityDef | null = null;
-    for (const a of this.content.activities.forSkill(w.skill))
-      if (!this.workerProblem(w, a) && (!best || a.level >= best.level)) best = a;
+    for (const a of this.workerActivities(w)) if (!this.workerProblem(w, a) && (!best || a.level >= best.level)) best = a;
     return best;
   }
 
-  hireWorker(skill: SkillId): boolean {
-    const w = this.getWorker(skill);
-    if (!w || w.hired) return false;
-    if (!this.character.creationComplete) {
-      this.say("Finish creating your character first (Character tab).");
-      return false;
-    }
+  /** Null if you can hire this worker now, otherwise why not. */
+  hireProblem(w: Worker): string | null {
+    if (w.hired) return "Already working for you.";
+    if (!this.character.creationComplete) return "Finish creating your character first.";
+    const r = this.content.regions.get(w.regionId)!;
+    if (this.character.level < r.minCharacterLevel) return `Needs character level ${r.minCharacterLevel} (to reach ${r.name}).`;
+    if (!this.bestWorkerActivity(w)) return "You can't show them anything yet.";
     const wage = this.workerWagePerHour(w);
-    if (this.gold < wage) {
-      this.say(`You need at least ${fmt(Math.ceil(wage))} gold (one hour's wages) to hire them.`);
+    if (this.gold < wage) return `You need ${fmt(Math.ceil(wage))} gold (one hour's wages) to hire them.`;
+    return null;
+  }
+
+  hireWorker(regionId: string, skill: SkillId): boolean {
+    const w = this.getWorker(regionId, skill);
+    if (!w) return false;
+    const problem = this.hireProblem(w);
+    if (problem) {
+      this.say(problem);
       return false;
     }
     w.hired = true;
     w.paused = false;
     w.progress = 0;
-    const best = this.bestWorkerActivity(w);
-    w.activityId = best ? best.id : null;
-    this.say(`${WorkerInfo.title(skill)} joins you${best ? " and starts on: " + best.name.toLowerCase() : ""}.`);
+    const best = this.bestWorkerActivity(w)!;
+    w.activityId = best.id;
+    this.say(`The ${this.workerTitle(w).toLowerCase()} joins you and starts on: ${best.name.toLowerCase()}.`);
     this.touch();
     return true;
   }
 
-  dismissWorker(skill: SkillId): void {
-    const w = this.getWorker(skill);
+  dismissWorker(regionId: string, skill: SkillId): void {
+    const w = this.getWorker(regionId, skill);
     if (!w || !w.hired) return;
-    // They keep the tools you gave them, so rehiring later keeps the upgrade.
-    w.hired = false;
-    w.paused = false;
-    w.activityId = null;
-    w.progress = 0;
-    this.say(`${WorkerInfo.title(skill)} heads home.`);
+    w.reset();
+    this.say(`The ${this.workerTitle(w).toLowerCase()} heads home.`);
     this.touch();
   }
 
-  resumeWorker(skill: SkillId): boolean {
-    const w = this.getWorker(skill);
+  resumeWorker(regionId: string, skill: SkillId): boolean {
+    const w = this.getWorker(regionId, skill);
     if (!w || !w.hired || !w.paused) return false;
     if (this.gold < 1 && this.wageMultiplier > 0) {
       this.say("You can't pay them yet.");
@@ -1422,8 +1588,8 @@ export class EmberfallGame {
     return true;
   }
 
-  assignWorker(skill: SkillId, activityId: string): boolean {
-    const w = this.getWorker(skill);
+  assignWorker(regionId: string, skill: SkillId, activityId: string): boolean {
+    const w = this.getWorker(regionId, skill);
     const a = this.content.activities.get(activityId);
     if (!w || !w.hired) return false;
     const problem = this.workerProblem(w, a);
@@ -1437,30 +1603,8 @@ export class EmberfallGame {
     return true;
   }
 
-  workerToolUpgrade(w: Worker): ItemDef | null {
-    const type = WorkerInfo.toolFor(w.skill);
-    let best: ItemDef | null = null;
-    for (const def of this.content.items.all) {
-      if (def.tool !== type || def.toolTier <= w.toolTier) continue;
-      if (this.bank.count(def.id) <= 0) continue;
-      if (!best || def.toolTier > best.toolTier) best = def;
-    }
-    return best;
-  }
-
-  upgradeWorker(skill: SkillId): boolean {
-    const w = this.getWorker(skill);
-    if (!w) return false;
-    const tool = this.workerToolUpgrade(w);
-    if (!tool) {
-      this.say(`You don't have a better ${toolName(WorkerInfo.toolFor(skill))} to give them. Worn tools don't count.`);
-      return false;
-    }
-    this.bank.remove(tool.id, 1);
-    w.toolTier = tool.toolTier;
-    this.say(`You give the ${WorkerInfo.title(skill).toLowerCase()} your ${tool.name.toLowerCase()}. Wage is now ${fmt(this.workerWagePerHour(w))} gold/hour.`);
-    this.touch();
-    return true;
+  get hiredWorkers(): Worker[] {
+    return this.workers.filter(w => w.hired);
   }
 
   private tickWorkers(deltaSeconds: number): void {
@@ -1470,7 +1614,7 @@ export class EmberfallGame {
       const problem = this.workerProblem(w, a);
       if (problem || !a) {
         w.activityId = null;
-        this.say(`${WorkerInfo.title(w.skill)} stopped: ${problem}`);
+        this.say(`The ${this.workerTitle(w).toLowerCase()} stopped: ${problem}`);
         this.touch();
         continue;
       }
@@ -1491,18 +1635,24 @@ export class EmberfallGame {
         w.progress -= cycles;
         for (const output of a.outputs) {
           const amount = output.count * cycles;
-          if (!this.bank.add(output.itemId, amount)) {
+          const put = this.bank.addUpTo(output.itemId, amount);
+          if (put > 0) this.onItemGained.emit(output.itemId, put);
+          if (put < amount) {
             w.paused = true;
-            this.say(`${WorkerInfo.title(w.skill)} stopped: your bank is full.`);
+            this.say(`The ${this.workerTitle(w).toLowerCase()} stopped: your bank is full.`);
             break;
           }
-          this.onItemGained.emit(output.itemId, amount);
+        }
+        for (const x of a.extras) {
+          let n = 0;
+          for (let i = 0; i < Math.min(cycles, 1000); i++) if (this.rng.nextDouble() < x.chance) n += this.rng.next(x.min, x.max + 1);
+          if (n > 0) this.bank.addUpTo(x.itemId, n);
         }
         this.touch();
       }
       if (ranOut) {
         w.paused = true;
-        this.say(`${WorkerInfo.title(w.skill)} stopped working: you ran out of gold for wages.`);
+        this.say(`The ${this.workerTitle(w).toLowerCase()} stopped working: you ran out of gold for wages.`);
         this.touch();
       }
     }
@@ -2525,6 +2675,10 @@ export class EmberfallGame {
     return this.content.seeds.filter(s => s.type === type);
   }
 
+  isPatchUnlocked(p: FarmPatch): boolean {
+    return this.skills.level(SkillId.Farming) >= p.unlockLevel;
+  }
+
   isPatchReady(p: FarmPatch): boolean {
     return !!p.seedId && p.growLeft <= 0;
   }
@@ -2551,8 +2705,9 @@ export class EmberfallGame {
     const seed = this.seedDef(seedId);
     if (!p || !seed) return "Unknown patch or seed.";
     if (!this.character.creationComplete) return "Finish creating your character first.";
+    if (!this.isPatchUnlocked(p)) return `This ${PatchTypes.name(p.type).toLowerCase()} opens at Farming ${p.unlockLevel}.`;
     if (p.seedId) return "Something is already growing there.";
-    if (seed.type !== p.type) return `${seed.name} go in ${PatchTypes.name(seed.type).toLowerCase()}s.`;
+    if (seed.type !== p.type) return `${seed.name} go in a ${PatchTypes.name(seed.type).toLowerCase()}.`;
     if (this.skills.level(SkillId.Farming) < seed.level) return `${seed.name} need Farming level ${seed.level}.`;
     if (this.bank.count(seed.id) <= 0) return `You have no ${seed.name.toLowerCase()} in your bank.`;
     return null;
@@ -2588,6 +2743,7 @@ export class EmberfallGame {
       const bonus = Math.max(0, Math.floor((this.skills.level(SkillId.Farming) - seed.level) / 15));
       gathered = this.rng.next(seed.yieldMin, seed.yieldMax + 1) + bonus;
       this.store(seed.product, gathered, null);
+      this.harvests++;
       this.gainSkillXp(SkillId.Farming, seed.harvestXp * gathered);
       if (!quiet) this.say(`You harvest ${gathered} x ${this.def(seed.product)?.name ?? seed.product}.`);
     }
@@ -2652,6 +2808,81 @@ export class EmberfallGame {
     this.onXpGained.emit(skill, xp);
     if (levels > 0) this.say(`Level up! ${SkillInfo.name(skill)} is now level ${this.skills.level(skill)}.`);
     this.giveCharacterXp(xp);
+  }
+
+  // ================================================================== challenges
+
+  /** Kill totals for challenges: all monsters (elites count as their monster), elites, bosses and per region. */
+  private killTotals(): { all: number; elites: number; bosses: number; byRegion: Map<string, number> } {
+    let all = 0, elites = 0, bosses = 0;
+    const byRegion = new Map<string, number>();
+    for (const m of this.content.monsters.all) {
+      const n = this.killCount(m.id);
+      if (n === 0) continue;
+      if (m.eliteOf) {
+        elites += n;
+        continue;
+      }
+      all += n;
+      if (m.isBoss) bosses += n;
+      byRegion.set(m.area, (byRegion.get(m.area) ?? 0) + n);
+    }
+    return { all, elites, bosses, byRegion };
+  }
+
+  /** Progress toward every challenge at once (cheaper than one at a time). */
+  challengeProgressAll(): Map<string, number> {
+    const kills = this.killTotals();
+    const quests = this.content.quests.all.filter(q => this.questState(q.id) === QuestStatus.Complete).length;
+    const out = new Map<string, number>();
+    for (const ch of this.content.challenges) {
+      let v = 0;
+      switch (ch.kind) {
+        case ChallengeKind.SkillLevel: v = this.skills.level(ch.skill!); break;
+        case ChallengeKind.TotalLevel: v = this.skills.totalLevel; break;
+        case ChallengeKind.Actions: v = this.actionCounts[ch.skill!]; break;
+        case ChallengeKind.Kills: v = kills.all; break;
+        case ChallengeKind.EliteKills: v = kills.elites; break;
+        case ChallengeKind.BossKills: v = kills.bosses; break;
+        case ChallengeKind.DefeatMonster: v = this.killCount(ch.target!); break;
+        case ChallengeKind.RegionKills: v = kills.byRegion.get(ch.target!) ?? 0; break;
+        case ChallengeKind.QuestsDone: v = quests; break;
+        case ChallengeKind.Harvests: v = this.harvests; break;
+        case ChallengeKind.CharacterLevel: v = this.character.level; break;
+      }
+      out.set(ch.id, Math.min(v, ch.goal));
+    }
+    return out;
+  }
+
+  /** Challenges finished but not yet claimed. */
+  get challengesReady(): number {
+    const p = this.challengeProgressAll();
+    return this.content.challenges.filter(ch => !this.claimedChallenges.has(ch.id) && (p.get(ch.id) ?? 0) >= ch.goal).length;
+  }
+
+  claimChallenge(id: string, progress = this.challengeProgressAll()): boolean {
+    const ch = this.content.challenges.find(x => x.id === id);
+    if (!ch || this.claimedChallenges.has(id) || (progress.get(id) ?? 0) < ch.goal) return false;
+    this.claimedChallenges.add(id);
+    const r = ch.reward;
+    this.gold += r.gold;
+    for (const it of r.items) this.store(it.itemId, it.count, null);
+    if (r.xp) {
+      const levels = this.skills.addXp(r.xp.skill, r.xp.xp);
+      if (levels > 0) this.say(`Level up! ${SkillInfo.name(r.xp.skill)} is now level ${this.skills.level(r.xp.skill)}.`);
+    }
+    if (r.bankSlots > 0) this.bank.capacity = Math.min(Bank.MaxCapacity, this.bank.capacity + r.bankSlots);
+    this.say(`Challenge complete: ${ch.name}! Reward: ${describeReward(this.content, r)}.`);
+    this.touch();
+    return true;
+  }
+
+  claimAllChallenges(): number {
+    const progress = this.challengeProgressAll();
+    let n = 0;
+    for (const ch of this.content.challenges) if (this.claimChallenge(ch.id, progress)) n++;
+    return n;
   }
 
   // ================================================================== quests
@@ -2788,6 +3019,7 @@ export class EmberfallGame {
     save.travelTo = this.travelTarget ? this.travelTarget.id : null;
     save.travelLeft = this.travelLeft;
     save.bank = this.bank.toList();
+    save.bankSlots = this.bank.capacity;
     save.worn = this.equipment.toArray();
     save.toolbelt = this.toolbelt.toArray();
     save.activityId = this.currentActivity ? this.currentActivity.id : null;
@@ -2806,6 +3038,11 @@ export class EmberfallGame {
     save.blessings = [...this.activeBlessings];
     save.bonfireLeft = this.bonfireLeft;
     save.patches = this.patches.map(p => ({ seedId: p.seedId, growLeft: p.growLeft, auto: p.auto }));
+    save.guild = this.guild ? this.guild.id : null;
+    save.actionCounts = [...this.actionCounts];
+    save.harvests = this.harvests;
+    save.challenges = [...this.claimedChallenges];
+    save.pools = [...this.pools].map(([key, left]) => ({ key, left }));
     save.selectedSpellId = this.selectedSpellId;
     save.autoEatThreshold = this.autoEatThreshold;
     save.kills = [...this.kills].map(([monster, count]) => ({ monster, count }));
@@ -2834,7 +3071,7 @@ export class EmberfallGame {
     this.skills.read(save.skillXp);
     const splitLevels = version < 6 ? this.splitOldMeleeSkill() : 0;
     this.feats.load(save.feats);
-    this.bank.load(save.bank);
+    this.bank.load(save.bank, save.bankSlots ?? Bank.DefaultCapacity);
     // The backpack is gone (save version 8): anything that was in it goes to the bank.
     let carried = 0;
     for (const st of save.backpack ?? []) {
@@ -2850,7 +3087,7 @@ export class EmberfallGame {
     this.gold = Math.max(0, save.gold || 0);
 
     for (const c of this.containers) c.load(save.containers?.find(s => s && s.skill === c.skill), this.content.items, migrateItemId, version);
-    for (const w of this.workers) w.load(save.workers?.find(s => s && s.skill === w.skill));
+    for (const w of this.workers) w.load(save.workers?.find(s => s && s.skill === w.skill && (s.region ?? "ashfield") === w.regionId));
 
     // Quests and active skills.
     this.quests.clear();
@@ -2887,14 +3124,27 @@ export class EmberfallGame {
     for (const id of save.blessings ?? []) if (this.blessingDef(id)) this.activeBlessings.add(id);
     this.prayerPoints = clamp(save.prayerPoints ?? this.maxPrayer, 0, this.maxPrayer);
     this.bonfireLeft = Math.max(0, save.bonfireLeft ?? 0);
-    this.patches.forEach((p, i) => {
-      const ps = save.patches?.[i];
-      const seed = ps ? this.seedDef(ps.seedId) : null;
-      p.seedId = seed && seed.type === p.type ? seed.id : null;
-      p.growLeft = p.seedId ? Math.max(0, ps!.growLeft ?? 0) : 0;
-      p.auto = ps ? ps.auto !== false : true;
-    });
+    if (version < 10) {
+      // The farm was laid out differently: give back anything that was growing.
+      for (const ps of save.patches ?? []) if (ps && this.seedDef(ps.seedId)) this.bank.addUpTo(ps.seedId!, 1);
+      for (const p of this.patches) Object.assign(p, { seedId: null, growLeft: 0, auto: true });
+    } else {
+      this.patches.forEach((p, i) => {
+        const ps = save.patches?.[i];
+        const seed = ps ? this.seedDef(ps.seedId) : null;
+        p.seedId = seed && seed.type === p.type ? seed.id : null;
+        p.growLeft = p.seedId ? Math.max(0, ps!.growLeft ?? 0) : 0;
+        p.auto = ps ? ps.auto !== false : true;
+      });
+    }
     this.recalcBoosts();
+    this.actionCounts.fill(0);
+    (save.actionCounts ?? []).slice(0, SkillCount).forEach((n, i) => (this.actionCounts[i] = Math.max(0, n || 0)));
+    this.harvests = Math.max(0, save.harvests ?? 0);
+    this.claimedChallenges.clear();
+    for (const id of save.challenges ?? []) if (this.content.challenges.some(c => c.id === id)) this.claimedChallenges.add(id);
+    this.pools.clear();
+    for (const p of save.pools ?? []) if (p && typeof p.key === "string") this.pools.set(p.key, Math.max(0, p.left || 0));
     this.combatTarget = this.content.monsters.get(save.combatMonsterId);
     this.huntTarget = this.combatTarget;
     if (this.combatTarget && !this.isUnlocked(this.combatTarget)) this.combatTarget = null;
@@ -2915,6 +3165,8 @@ export class EmberfallGame {
       this.travelTotal = this.content.regions.travelSeconds(this.region, to);
       this.travelLeft = Math.min(save.travelLeft!, this.travelTotal);
     }
+    const guild = this.content.guilds.find(g => g.id === save.guild) ?? null;
+    this.guild = guild && !this.travelTarget && guild.regionId === this.region.id && !this.guildProblem(guild) ? guild : null;
     if (this.combatTarget && this.regionFightProblem(this.combatTarget)) this.combatTarget = null;
     if (this.currentActivity && !this.availableHere(this.currentActivity)) this.currentActivity = null;
     if (this.combatTarget) {

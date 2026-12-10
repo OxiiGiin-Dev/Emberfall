@@ -1,3 +1,5 @@
+import type { SkillId } from "./basics";
+
 /** A place you can travel to. You fight its monsters and gather its resources only while you're there. */
 export interface RegionDef {
   id: string;
@@ -51,4 +53,22 @@ export class RegionDatabase {
   travelSeconds(from: RegionDef, to: RegionDef): number {
     return Math.abs(from.index - to.index) * RegionDatabase.SecondsPerStep;
   }
+}
+
+/** A guild or expert area: a place inside a region with a much bigger gathering limit for one skill. */
+export interface GuildDef {
+  id: string;
+  name: string;
+  skill: SkillId;
+  regionId: string;
+  expert: boolean;
+  /** Skill level needed to get in. */
+  level: number;
+  /** A quest you must have finished, if any. */
+  quest: string | null;
+  /** How many times bigger the gathering limit is. */
+  poolMultiplier: number;
+  /** Extra XP while training there. */
+  xpBonus: number;
+  description: string;
 }

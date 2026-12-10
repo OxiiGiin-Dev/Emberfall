@@ -524,6 +524,8 @@ export class ActivityDef {
   failKind = FailKind.None;
   /** Most damage a Caught or Fall failure deals. */
   failDamage = 0;
+  /** Which tab it's listed under on the Skills page (e.g. "Bronze equipment"). Empty: no tabs. */
+  group = "";
 
   constructor(init?: Partial<ActivityDef>) {
     if (init) Object.assign(this, init);

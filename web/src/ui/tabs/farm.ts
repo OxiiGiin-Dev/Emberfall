@@ -1,5 +1,5 @@
 import { SkillId } from "../../core/basics";
-import { PatchType, PatchTypes } from "../../core/expansion";
+import { PatchTypes } from "../../core/expansion";
 import { formatDuration } from "../../core/game";
 import type { App, Tab } from "../app";
 import { Bar, button, el, fmt, setText, toggle } from "../dom";
@@ -15,6 +15,7 @@ interface PatchView {
   clear: HTMLButtonElement;
   auto: HTMLInputElement;
   optionsKey: string;
+  lock: HTMLElement;
 }
 
 /** Farm patches (allotments, herbs, trees) and the seed merchant. */
@@ -30,8 +31,9 @@ export class FarmTab implements Tab {
   constructor(private readonly app: App) {
     const g = app.game;
     this.root.appendChild(el("div", "panel", el("div", "panel-title", "Farm"),
-      el("div", "muted", "Plant seeds from your bank. Crops grow in real time, even while you're away. When they're ready, harvest them into the bank. "
-        + "Some come up diseased and give nothing; that happens less as your Farming level rises. With auto on, a ready patch harvests itself and replants if you have another seed."),
+      el("div", "muted", "Plant seeds, cuttings and saplings from your bank. They grow in real time, even while you're away; when they're ready, harvest them into the bank. "
+        + "You start with two vegetable patches; herb patches, fruit bushes, tree patches and fruit trees open as your Farming level rises. "
+        + "Some crops come up diseased and give nothing, less often as you level. With auto on, a ready patch harvests itself and replants if you have another seed."),
       this.info));
 
     const grid = el("div", "card-grid");
@@ -47,12 +49,13 @@ export class FarmTab implements Tab {
         clear: button("Pull up", () => g.clearPatch(index), "btn-small btn-danger"),
         auto: el("input"),
         optionsKey: "",
+        lock: el("div", "note bad"),
       };
       v.auto.type = "checkbox";
       v.auto.addEventListener("change", () => g.setPatchAuto(index, v.auto.checked));
       v.root.append(
         el("div", "panel-head", el("div", "panel-title", `${PatchTypes.name(p.type)} ${this.numberOf(index)}`)),
-        v.status, v.bar.root, v.select,
+        v.lock, v.status, v.bar.root, v.select,
         el("div", "button-row", v.plant, v.harvest, v.clear, el("label", "muted", v.auto, " Auto")));
       this.views.push(v);
       grid.appendChild(v.root);
@@ -82,7 +85,7 @@ export class FarmTab implements Tab {
   }
 
   badge(): string {
-    const n = this.app.game.patches.filter(p => this.app.game.isPatchReady(p)).length;
+    const n = this.app.game.patches.filter(p => this.app.game.isPatchReady(p) && !p.auto).length;
     return n > 0 ? ` (${n}!)` : "";
   }
 
@@ -98,12 +101,16 @@ export class FarmTab implements Tab {
         v.optionsKey = key;
         const keep = v.select.value;
         v.select.replaceChildren(...(seeds.length === 0
-          ? [new Option(`No ${p.type === PatchType.Tree ? "saplings" : "seeds"} for this patch in your bank`, "")]
+          ? [new Option(`No ${PatchTypes.seedWord(p.type)} for this patch in your bank`, "")]
           : seeds.map(sd => new Option(`${sd.name} x${fmt(g.bank.count(sd.id))} (Farming ${sd.level}${lvl < sd.level ? ", too low" : ""})`, sd.id))));
         if (seeds.some(sd => sd.id === keep)) v.select.value = keep;
       }
       const growing = !!p.seedId;
       const ready = g.isPatchReady(p);
+      const locked = !g.isPatchUnlocked(p);
+      setText(v.lock, locked ? `Opens at Farming ${p.unlockLevel}.` : "");
+      toggle(v.root, "locked", locked);
+      for (const e of [v.status, v.bar.root, v.select, v.plant.parentElement!]) e.classList.toggle("hidden", locked);
       v.select.classList.toggle("hidden", growing);
       v.plant.classList.toggle("hidden", growing);
       v.plant.disabled = !v.select.value || !!g.plantProblem(v.index, v.select.value);

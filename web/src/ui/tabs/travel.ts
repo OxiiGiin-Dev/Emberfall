@@ -1,5 +1,5 @@
 import { SkillInfo } from "../../core/basics";
-import type { RegionDef } from "../../core/regions";
+import type { GuildDef, RegionDef } from "../../core/regions";
 import type { App, Tab } from "../app";
 import { Bar, button, el, setText, toggle } from "../dom";
 
@@ -8,6 +8,7 @@ interface RegionCard {
   root: HTMLElement;
   status: HTMLElement;
   go: HTMLButtonElement;
+  guilds: { def: GuildDef; button: HTMLButtonElement; note: HTMLElement }[];
 }
 
 /** The six regions: where you are, what lives and grows in each, and travel between them. */
@@ -41,7 +42,17 @@ export class TravelTab implements Tab {
         root: el("div", "panel region-card"),
         status: el("div", "note"),
         go: button("Travel", () => g.travelTo(r.id), "btn-primary"),
+        guilds: [],
       };
+      const guildBox = el("div", "guild-list");
+      for (const def of g.content.guilds.filter(x => x.regionId === r.id)) {
+        const b = button("Enter", () => (g.guild === def ? g.leaveGuild() : g.enterGuild(def.id)), "btn-small");
+        const note = el("span", "note");
+        card.guilds.push({ def, button: b, note });
+        guildBox.appendChild(el("div", "guild-row", el("div", "grow",
+          el("div", "card-title", `${def.name}${def.expert ? " (expert area)" : ""}`),
+          el("div", "muted", `${SkillInfo.name(def.skill)} ${def.level}${def.quest ? `, quest "${g.content.quests.get(def.quest)?.name ?? def.quest}"` : ""}. ${def.poolMultiplier}x gathering limit, +${Math.round(def.xpBonus * 100)}% XP. ${def.description}`), note), b));
+      }
       card.root.append(
         el("div", "panel-head", el("div", "panel-title", r.name), el("span", "region-levels", `Monsters Lv ${r.levels}`)),
         el("div", "muted", r.minCharacterLevel > 1 ? `Needs character level ${r.minCharacterLevel}` : "Open to everyone"),
@@ -51,6 +62,7 @@ export class TravelTab implements Tab {
         el("div", "section-title", "Gathering, thieving and agility"),
         el("div", "chip-list", ...spots.map(a => el("span", "chip", `${a.name} (${SkillInfo.name(a.skill)} ${a.level})`))),
         el("div", "button-row", card.go, card.status));
+      if (card.guilds.length) card.root.insertBefore(el("div", null, el("div", "section-title", "Guilds"), guildBox), card.root.lastChild);
       this.cards.push(card);
       grid.appendChild(card.root);
     }
@@ -59,7 +71,7 @@ export class TravelTab implements Tab {
 
   refresh(): void {
     const g = this.app.game;
-    setText(this.where, g.isTraveling ? `On the road to ${g.travelTarget!.name}` : `You are in ${g.region.name}`);
+    setText(this.where, g.isTraveling ? `On the road to ${g.travelTarget!.name}` : `You are in ${g.region.name}${g.guild ? `, at the ${g.guild.name}` : ""}`);
     this.roadBox.classList.toggle("hidden", !g.isTraveling);
     for (const c of this.cards) {
       const here = c.region === g.region && !g.isTraveling;
@@ -72,6 +84,14 @@ export class TravelTab implements Tab {
       setText(c.go, `Travel (${g.travelSecondsTo(c.region)}s)`);
       setText(c.status, here ? "You are here." : heading ? "On your way." : problem ?? "");
       toggle(c.status, "bad", !!problem && !here);
+      for (const gv of c.guilds) {
+        const inside = g.guild === gv.def;
+        const gp = g.guildProblem(gv.def);
+        setText(gv.button, inside ? "Leave" : here ? "Enter" : "Go and enter");
+        gv.button.disabled = !inside && !!gp;
+        setText(gv.note, inside ? "You're training here." : gp ?? "");
+        toggle(gv.note, "bad", !inside && !!gp);
+      }
     }
   }
 
