@@ -33,7 +33,7 @@ export class TravelTab implements Tab {
 
     const grid = el("div", "region-grid");
     for (const r of g.content.regions.all) {
-      const monsters = g.content.monsters.all.filter(m => m.area === r.name);
+      const monsters = g.content.monsters.all.filter(m => m.area === r.name && !m.eliteOf).sort((x, y) => Number(x.isBoss) - Number(y.isBoss) || x.level - y.level);
       const spots = r.activities.map(id => g.content.activities.get(id)!).filter(Boolean)
         .sort((a, b) => a.skill - b.skill || a.level - b.level);
       const card: RegionCard = {
@@ -48,7 +48,7 @@ export class TravelTab implements Tab {
         el("p", "region-desc", r.description),
         el("div", "section-title", "Monsters"),
         el("div", "chip-list", ...monsters.map(m => el("span", "chip" + (m.isBoss ? " chip-boss" : ""), `${m.name} ${m.level}`))),
-        el("div", "section-title", "Gathering"),
+        el("div", "section-title", "Gathering, thieving and agility"),
         el("div", "chip-list", ...spots.map(a => el("span", "chip", `${a.name} (${SkillInfo.name(a.skill)} ${a.level})`))),
         el("div", "button-row", card.go, card.status));
       this.cards.push(card);

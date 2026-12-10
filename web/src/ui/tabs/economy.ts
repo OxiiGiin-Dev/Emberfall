@@ -67,7 +67,7 @@ export class WorkersTab implements Tab {
     this.root.appendChild(el("div", "panel", el("div", "panel-title", "Workers"),
       el("div", "muted", "Workers gather into your bank at about a third of your speed for an hourly gold wage, online and offline. Give them a better tool from your bank to unlock better resources. They stop if you run out of gold or bank space.")));
     const grid = el("div", "card-grid");
-    for (const s of ContainerInfo.skills) {
+    for (const s of WorkerInfo.skills) {
       const card = el("div", "panel");
       this.cards.set(s, card);
       grid.appendChild(card);

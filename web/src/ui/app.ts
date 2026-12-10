@@ -141,8 +141,12 @@ export class App implements UiContext {
     if (g.currentActivity && g.gatheringPaused) {
       setText(this.activityLabel, `${g.currentActivity.name}: your ${ContainerInfo.name(g.currentActivity.skill).toLowerCase()} is full. Bank it to carry on.`);
       this.activityBar.set(1, "");
+    } else if (g.currentActivity && g.stunSeconds > 0) {
+      setText(this.activityLabel, `${g.currentActivity.name}: stunned! (${Math.ceil(g.stunSeconds)}s)`);
+      this.activityBar.set(g.activityProgress, "");
     } else if (g.currentActivity) {
-      setText(this.activityLabel, `${g.currentActivity.name}  (${(g.cycleSeconds(g.currentActivity)).toFixed(1)}s each)`);
+      const fail = g.failChance(g.currentActivity);
+      setText(this.activityLabel, `${g.currentActivity.name}  (${(g.cycleSeconds(g.currentActivity)).toFixed(1)}s each${fail > 0 ? `, ${Math.round(fail * 100)}% fail` : ""})`);
       this.activityBar.set(g.activityProgress, "");
     } else if (g.inCombat) {
       setText(this.activityLabel, `Fighting ${g.combatTarget!.name} (you: ${g.playerHp}/${g.maxHitpoints} HP, it: ${Math.max(0, g.monsterHp)}/${g.combatTarget!.hitpoints})`);

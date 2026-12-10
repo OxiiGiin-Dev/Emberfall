@@ -383,6 +383,20 @@ input[type="checkbox"] { accent-color: var(--ember); vertical-align: middle; }
 .chip { font-size: 0.82em; background: #120d0a; border: 1px solid var(--border-soft); border-radius: 4px; padding: 1px 7px; }
 .chip-boss { color: #ff7a52; border-color: #7e3226; font-weight: 700; }
 
+/* ---------- expansion: elites, potions, prayer, farm ---------- */
+
+.btn-elite { border-color: #7e5a26; color: #ffcf7a; }
+.btn-elite:hover:not(:disabled) { border-color: #ffb347; }
+.bar-prayer { width: 220px; height: 16px; }
+.bar-prayer .bar-fill { background: linear-gradient(90deg, #6b5a1a, #e6cf5c); }
+.blessing-head { margin: 14px 0 6px; }
+.blessing-head .section-title { margin: 0; }
+.patch { margin-bottom: 0; display: flex; flex-direction: column; gap: 6px; }
+.patch.active { border-color: var(--ember-dark); }
+.patch.ready { border-color: var(--good); box-shadow: inset 3px 0 0 var(--good); }
+.patch-status { min-height: 1.3em; }
+.farm-tab .card-grid { margin-bottom: 8px; }
+
 /* ---------- responsive ---------- */
 
 @media (max-width: 1200px) {

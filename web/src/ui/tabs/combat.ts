@@ -1,6 +1,8 @@
 import { CombatStyle, SkillId } from "../../core/basics";
 import { CombatStyles, MonsterDef, TrainingStances } from "../../core/combat";
 import { ActiveSkills } from "../../core/feats";
+import { describeMod } from "../../core/expansion";
+import { formatDuration } from "../../core/game";
 import type { RegionDef } from "../../core/regions";
 import type { App, Tab } from "../app";
 import { Bar, button, clear, el, fmt, setText, toggle } from "../dom";
@@ -11,6 +13,7 @@ interface MonsterRow {
   kills: HTMLElement;
   lock: HTMLElement;
   fight: HTMLButtonElement;
+  elite: HTMLButtonElement | null;
 }
 
 const MaxFeed = 14;
@@ -45,6 +48,13 @@ export class CombatTab implements Tab {
   private readonly spellRow = el("div", "button-row wrap");
   private readonly spellButtons = new Map<string, HTMLButtonElement>();
   private readonly feed = el("div", "feed");
+  private readonly potionRow = el("div", "button-row wrap");
+  private potionKey: string | null = null;
+  private readonly potionViews: { id: string; drink: HTMLButtonElement; auto: HTMLInputElement; root: HTMLElement }[] = [];
+  private readonly blessingRow = el("div", "button-row wrap");
+  private blessingKey: string | null = null;
+  private readonly blessingButtons = new Map<string, HTMLButtonElement>();
+  private readonly prayerBar = new Bar("bar-prayer");
 
   constructor(private readonly app: App) {
     const g = app.game;
@@ -54,14 +64,19 @@ export class CombatTab implements Tab {
       const go = button("Travel", () => g.travelTo(region.id), "btn-small");
       this.regionHeads.push({ region, here, go });
       list.appendChild(el("div", "region-head", el("div", "list-heading", region.name), el("span", "muted", `Lv ${region.levels}`), here, go));
-      for (const m of g.content.monsters.all.filter(x => x.area === region.name)) {
+      const monsters = g.content.monsters.all.filter(x => x.area === region.name && !x.eliteOf)
+        .sort((x, y) => Number(x.isBoss) - Number(y.isBoss) || x.level - y.level);
+      for (const m of monsters) {
+        const elite = m.eliteId ? g.content.monsters.get(m.eliteId) : null;
         const row: MonsterRow = {
           def: m,
           root: el("div", "card monster" + (m.isBoss ? " boss" : "")),
           kills: el("div", "muted"),
           lock: el("div", "note bad"),
           fight: button("Fight", () => g.goAndFight(m.id), "btn-primary"),
+          elite: elite ? button("Elite", () => g.goAndFight(elite.id), "btn-small btn-elite") : null,
         };
+        if (row.elite && elite) row.elite.title = `${elite.name}, level ${elite.level}: ${elite.hitpoints} HP, AC ${elite.armorClass}, much better loot.`;
         const traits: string[] = [];
         if (m.weakness !== CombatStyle.None) traits.push("Weak to " + CombatStyles.name(m.weakness));
         if (m.resistance !== CombatStyle.None) traits.push("Resists " + CombatStyles.name(m.resistance));
@@ -71,7 +86,7 @@ export class CombatTab implements Tab {
           el("div", "muted", `HP ${m.hitpoints} · AC ${m.armorClass} · hits +${m.toHit} for ${m.diceCount}d${m.diceSides}${m.damageBonus ? "+" + m.damageBonus : ""}`),
           traits.length ? el("div", "muted", traits.join(" · ")) : null,
           m.abilities.length ? el("div", "muted", "Abilities: " + m.abilities.map(a => a.name).join(", ")) : null,
-          row.kills, row.lock), el("div", "card-buttons", row.fight));
+          row.kills, row.lock), el("div", "card-buttons", row.fight, row.elite));
         this.monsterRows.push(row);
         list.appendChild(row.root);
       }
@@ -101,6 +116,8 @@ export class CombatTab implements Tab {
       eat, this.status,
       el("div", "section-title", "Training stance"), this.stanceRow, this.stanceInfo,
       el("div", "section-title", "Abilities (from your feats)"), this.skillRow,
+      el("div", "section-title", "Potions"), this.potionRow,
+      el("div", "panel-head blessing-head", el("div", "section-title", "Blessings (Prayer)"), this.prayerBar.root), this.blessingRow,
       el("div", "section-title", "Spells (wield a staff to cast)"), this.spellRow,
       el("div", "section-title", "Battle log"), this.feed));
 
@@ -134,12 +151,19 @@ export class CombatTab implements Tab {
     }
     for (const row of this.monsterRows) {
       const kills = g.killCount(row.def.id);
-      setText(row.kills, kills > 0 ? `Defeated ${fmt(kills)} times` : "Not yet defeated");
+      const eliteKills = row.def.eliteId ? g.killCount(row.def.eliteId) : 0;
+      setText(row.kills, (kills > 0 ? `Defeated ${fmt(kills)} times` : "Not yet defeated") + (eliteKills > 0 ? ` (${fmt(eliteKills)} elites)` : ""));
+      if (row.elite && row.def.eliteId) {
+        const eliteLock = g.lockReason(g.content.monsters.get(row.def.eliteId));
+        row.elite.disabled = !!eliteLock || g.huntTarget?.id === row.def.eliteId;
+        row.elite.title = eliteLock ?? row.elite.title;
+        setText(row.elite, g.huntTarget?.id === row.def.eliteId ? "Hunting elite" : eliteLock ? `Elite ${Math.min(kills, 50)}/50` : "Hunt elite");
+      }
       const region = g.monsterRegion(row.def);
       const away = !!region && (region !== g.region || g.isTraveling);
       const lock = g.lockReason(row.def) ?? (away && region ? g.regionProblem(region) : null);
       setText(row.lock, lock ?? "");
-      const current = m === row.def;
+      const current = g.huntTarget === row.def;
       toggle(row.root, "active", current);
       setText(row.fight, current ? "Fighting" : lock ? "Locked" : away ? "Travel & fight" : "Fight");
       row.fight.disabled = current || !!lock;
@@ -149,9 +173,59 @@ export class CombatTab implements Tab {
       const spell = g.content.spells.get(id)!;
       toggle(b, "selected", g.selectedSpellId === id);
       b.disabled = g.skills.level(SkillId.Magic) < spell.level;
+      setText(b, `${spell.name} ${spell.isCantrip ? "(free)" : spell.mana + "mp"}${spell.sigil ? ` · ${fmt(g.countAnywhere(spell.sigil))} sigils` : ""}`);
     }
     this.refreshStances();
     this.refreshSkills();
+    this.refreshPotions();
+    this.refreshBlessings();
+  }
+
+  private refreshPotions(): void {
+    const g = this.app.game;
+    const owned = g.content.potions.filter(p => p.heals === 0 && (g.bank.count(p.id) > 0 || g.autoPotions.has(p.id) || g.potionLeft(p.id) > 0));
+    const key = owned.map(p => p.id).join(",");
+    if (key !== this.potionKey) {
+      this.potionKey = key;
+      this.potionRow.replaceChildren();
+      this.potionViews.length = 0;
+      if (owned.length === 0) this.potionRow.appendChild(el("span", "muted", "None in your bank. Brew them with Herblore. Healing draughts are eaten automatically like food."));
+      for (const p of owned) {
+        const auto = el("input");
+        auto.type = "checkbox";
+        auto.addEventListener("change", () => g.setAutoPotion(p.id, auto.checked));
+        const drink = button(p.name, () => g.drinkPotion(p.id), "btn-small");
+        drink.title = g.def(p.id)?.description ?? "";
+        const root = el("span", "skill-chip", drink, el("label", "muted", auto, " Keep up"));
+        this.potionViews.push({ id: p.id, drink, auto, root });
+        this.potionRow.appendChild(root);
+      }
+    }
+    for (const v of this.potionViews) {
+      v.auto.checked = g.autoPotions.has(v.id);
+      v.drink.disabled = g.bank.count(v.id) <= 0;
+    }
+  }
+
+  private refreshBlessings(): void {
+    const g = this.app.game;
+    const lvl = g.skills.level(SkillId.Prayer);
+    const shown = g.content.blessings.filter(b => b.level <= lvl);
+    const next = g.content.blessings.find(b => b.level > lvl);
+    const key = shown.map(b => b.id).join(",");
+    if (key !== this.blessingKey) {
+      this.blessingKey = key;
+      this.blessingRow.replaceChildren();
+      this.blessingButtons.clear();
+      for (const b of shown) {
+        const btn = button(b.name, () => g.toggleBlessing(b.id), "btn-small");
+        btn.title = `${b.mods.map(m => describeMod(m)).join(", ")}. Drains ${b.drain} prayer per second in combat.`;
+        this.blessingButtons.set(b.id, btn);
+        this.blessingRow.appendChild(btn);
+      }
+      if (next) this.blessingRow.appendChild(el("span", "muted", `Next: ${next.name} at Prayer ${next.level}.`));
+    }
+    for (const [id, b] of this.blessingButtons) toggle(b, "selected", g.activeBlessings.has(id));
   }
 
   private refreshStances(): void {
@@ -210,8 +284,11 @@ export class CombatTab implements Tab {
     else this.monsterHp.set(0, "");
     this.monsterSwing.set(g.monsterSwingProgress);
 
+    this.prayerBar.set(g.prayerPoints / g.maxPrayer, `Prayer ${Math.floor(g.prayerPoints)} / ${g.maxPrayer}${g.activeBlessings.size ? ` (-${g.prayerDrain.toFixed(2)}/s)` : ""}`);
     const parts: string[] = [];
+    if (m && m.eliteOf) parts.push("ELITE");
     if (g.isPoisoned) parts.push("Poisoned");
+    for (const p of g.runningPotions) parts.push(`${p.def.name} ${formatDuration(p.left)}`);
     for (const id of ActiveSkills.ids) {
       const left = g.buffLeft(id);
       if (left > 0) parts.push(`${ActiveSkills.get(id)!.name} ${Math.ceil(left)}s`);

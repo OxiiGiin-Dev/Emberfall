@@ -12,8 +12,9 @@ import type { ItemStack } from "./basics";
  * 6: Melee becomes Attack + Strength, new Vitality skill, training stances.
  * 7 (web only): feats replace the passive tree and prestige; regions and travel.
  * 8 (web only): no backpack; storage boxes have 10 tiers (the old 4 are mapped onto them).
+ * 9 (web only): eight new skills (ids 13-20), farm patches, potions, prayer, elites.
  */
-export const CurrentSaveVersion = 8;
+export const CurrentSaveVersion = 9;
 
 export interface ContainerSave {
   skill: number;
@@ -92,6 +93,12 @@ export interface SaveData {
   kills?: KillCount[];
 
   feats?: string[];
+  potionBuffs?: { id: string; left: number }[];
+  autoPotions?: string[];
+  prayerPoints?: number;
+  blessings?: string[];
+  bonfireLeft?: number;
+  patches?: { seedId: string | null; growLeft: number; auto: boolean }[];
   region?: string;
   travelTo?: string | null;
   travelLeft?: number;

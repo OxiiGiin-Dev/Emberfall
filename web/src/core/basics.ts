@@ -76,15 +76,15 @@ export const AbilityInfo = {
   idleEffect(a: Ability): string {
     switch (a) {
       case Ability.Strength: return "+4% Mining speed";
-      case Ability.Dexterity: return "+4% Fletching speed";
-      case Ability.Constitution: return "+4% Woodcutting speed";
-      case Ability.Intelligence: return "+4% Smithing speed";
-      case Ability.Wisdom: return "+3% XP on all skills, +4% Cooking speed";
-      case Ability.Charisma: return "+4% Crafting speed, +2% sell prices, -3% wages, +3% worker speed";
-      case Ability.Perception: return "+4% Fishing speed, +15% rare-find chance";
-      case Ability.Luck: return "+2% double yield, +2% save materials";
+      case Ability.Dexterity: return "+4% Fletching and Thieving speed";
+      case Ability.Constitution: return "+4% Woodcutting and Firemaking speed";
+      case Ability.Intelligence: return "+4% Smithing and Sigilcraft speed";
+      case Ability.Wisdom: return "+3% XP on all skills, +4% Cooking and Herblore speed";
+      case Ability.Charisma: return "+4% Crafting and Prayer speed, +2% sell prices, -3% wages, +3% worker speed";
+      case Ability.Perception: return "+4% Fishing and Hunter speed, +15% rare-find chance";
+      case Ability.Luck: return "+4% Farming growth, +2% double yield, +2% save materials, -3% failure chance";
       case Ability.Agility: return "+1.5% speed on every skill";
-      case Ability.Endurance: return "+30 min offline-progress cap";
+      case Ability.Endurance: return "+4% Agility speed, +30 min offline-progress cap";
     }
   },
 
@@ -146,20 +146,30 @@ export enum SkillId {
   Defense = 10,
   Strength = 11,
   Vitality = 12,
+  Thieving = 13,
+  Agility = 14,
+  Hunter = 15,
+  Farming = 16,
+  Herblore = 17,
+  Firemaking = 18,
+  Sigilcraft = 19,
+  Prayer = 20,
 }
 
 export enum SkillCategory {
   Gathering,
   Production,
   Combat,
+  Support,
 }
 
-export const SkillCount = 13;
+export const SkillCount = 21;
 
 export const AllSkills: readonly SkillId[] = [
   SkillId.Attack, SkillId.Strength, SkillId.Defense, SkillId.Archery, SkillId.Magic, SkillId.Vitality,
-  SkillId.Mining, SkillId.Woodcutting, SkillId.Fishing,
-  SkillId.Smithing, SkillId.Fletching, SkillId.Cooking, SkillId.Crafting,
+  SkillId.Mining, SkillId.Woodcutting, SkillId.Fishing, SkillId.Hunter, SkillId.Farming,
+  SkillId.Smithing, SkillId.Fletching, SkillId.Cooking, SkillId.Crafting, SkillId.Herblore, SkillId.Firemaking, SkillId.Sigilcraft,
+  SkillId.Thieving, SkillId.Agility, SkillId.Prayer,
 ];
 
 export const SkillInfo = {
@@ -170,7 +180,13 @@ export const SkillInfo = {
       case SkillId.Mining:
       case SkillId.Woodcutting:
       case SkillId.Fishing:
+      case SkillId.Hunter:
+      case SkillId.Farming:
         return SkillCategory.Gathering;
+      case SkillId.Thieving:
+      case SkillId.Agility:
+      case SkillId.Prayer:
+        return SkillCategory.Support;
       case SkillId.Attack:
       case SkillId.Strength:
       case SkillId.Archery:
@@ -199,18 +215,34 @@ export const SkillInfo = {
       case SkillId.Archery: return Ability.Dexterity;
       case SkillId.Magic: return Ability.Intelligence;
       case SkillId.Defense: return Ability.Endurance;
+      case SkillId.Thieving: return Ability.Dexterity;
+      case SkillId.Agility: return Ability.Endurance;
+      case SkillId.Hunter: return Ability.Perception;
+      case SkillId.Farming: return Ability.Luck;
+      case SkillId.Herblore: return Ability.Wisdom;
+      case SkillId.Firemaking: return Ability.Constitution;
+      case SkillId.Sigilcraft: return Ability.Intelligence;
+      case SkillId.Prayer: return Ability.Charisma;
     }
   },
 
   description(s: SkillId): string {
     switch (s) {
-      case SkillId.Mining: return "Mine ore and coal for smithing. Better pickaxes open richer rocks, and you'll sometimes find uncut gems.";
-      case SkillId.Woodcutting: return "Chop logs for fletching and pull flax for linen. Better hatchets fell tougher trees.";
+      case SkillId.Mining: return "Mine ore, coal, clay, sigilstone and gem rocks. Better pickaxes open richer rocks, and you'll sometimes find uncut gems.";
+      case SkillId.Woodcutting: return "Chop logs for fletching, firemaking and building, and pull flax for linen. Better hatchets fell tougher trees.";
       case SkillId.Fishing: return "Catch fish to cook. Better gear reaches deeper water.";
       case SkillId.Smithing: return "Smelt ingots and forge tools, weapons and armour.";
-      case SkillId.Fletching: return "Carve logs into bows, arrows and fishing rods.";
-      case SkillId.Cooking: return "Cook raw fish into food.";
-      case SkillId.Crafting: return "Cut gems, set jewellery, carve staffs, spin linen, sew robes and stitch leather.";
+      case SkillId.Fletching: return "Carve logs into bows, arrow shafts and fishing rods, and fletch arrows.";
+      case SkillId.Cooking: return "Cook fish, game and farm produce into food. Low-level cooks burn a lot.";
+      case SkillId.Crafting: return "Cut gems, set jewellery, carve staffs, shape vials, spin linen, sew robes and stitch leather.";
+      case SkillId.Thieving: return "Pick pockets and rob stalls and chests for gold and loot. Get caught and you're stunned and hurt.";
+      case SkillId.Agility: return "Run obstacle courses in each region. Every Agility level makes all your skilling a little faster.";
+      case SkillId.Hunter: return "Snare, net and track creatures for meat, hides and potion ingredients. Catches fill your trapper's sack.";
+      case SkillId.Farming: return "Plant seeds in your farm patches (Farm tab). They grow in real time, even offline. Disease ruins crops less as you level.";
+      case SkillId.Herblore: return "Brew potions from herbs, vials and hunter ingredients: combat tonics, skilling brews, healing and prayer restores.";
+      case SkillId.Firemaking: return "Burn logs. Each fire also warms you: +3% XP for 10 minutes.";
+      case SkillId.Sigilcraft: return "Inscribe sigilstone into spell sigils. Every spell except Ember Bolt uses one sigil per cast.";
+      case SkillId.Prayer: return "Bury or offer the bones monsters drop. Prayer levels unlock blessings you can keep up in combat while you have prayer points.";
       case SkillId.Attack: return "Melee accuracy. Raises your melee proficiency (attack rolls) and lets you wield better swords.";
       case SkillId.Strength: return "Melee power. Raises your melee damage.";
       case SkillId.Vitality: return "Your hit points: +5 maximum HP per level. Always gets 25% of the XP from every fight.";
@@ -276,6 +308,8 @@ export enum ItemType {
   Weapon,
   Armour,
   Food,
+  Potion,
+  Seed,
 }
 
 export enum EquipSlot {
@@ -447,6 +481,28 @@ export class ItemDatabase {
 // ---------------------------------------------------------------------------- activities
 
 /** A repeatable idle action: mining a rock, smelting a bar, forging a sword. */
+/** What a failed attempt costs. */
+export enum FailKind {
+  None,
+  /** Gathering: the time is spent and nothing is gained. */
+  Miss,
+  /** Production: the inputs are ruined (burnt, cracked) and no XP is gained. */
+  Ruin,
+  /** Firemaking: the fire won't catch; nothing is used up. */
+  Fizzle,
+  /** Thieving: you're stunned for a few seconds and take damage. */
+  Caught,
+  /** Agility: you fall, take damage and gain no XP. */
+  Fall,
+}
+
+export interface ChanceOutput {
+  itemId: string;
+  min: number;
+  max: number;
+  chance: number;
+}
+
 export class ActivityDef {
   id = "";
   name = "";
@@ -458,6 +514,16 @@ export class ActivityDef {
   toolTier = 0;
   inputs: ItemAmount[] = [];
   outputs: ItemAmount[] = [];
+  /** Gold earned each time (Thieving). */
+  gold: [number, number] | null = null;
+  /** Extra items that sometimes come with a success. */
+  extras: ChanceOutput[] = [];
+  /** Chance to fail at the level requirement; it falls to 0 over failSpan levels. */
+  failBase = 0;
+  failSpan = 30;
+  failKind = FailKind.None;
+  /** Most damage a Caught or Fall failure deals. */
+  failDamage = 0;
 
   constructor(init?: Partial<ActivityDef>) {
     if (init) Object.assign(this, init);

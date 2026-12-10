@@ -45,7 +45,7 @@ export class SkillsTab implements Tab {
       const cat = SkillInfo.category(s);
       if (cat !== category) {
         category = cat;
-        side.appendChild(el("div", "list-heading", ["Gathering", "Production", "Combat"][cat]));
+        side.appendChild(el("div", "list-heading", ["Gathering", "Production", "Combat", "Support"][cat]));
       }
       const row: SkillRow = { root: el("button", "skill-row"), level: el("span", "skill-level"), bar: new Bar("bar-thin") };
       row.root.type = "button";
@@ -104,6 +104,16 @@ export class SkillsTab implements Tab {
       }
       return;
     }
+    if (s === SkillId.Farming) {
+      if (this.builtFor !== s) {
+        clear(this.list);
+        this.activityRows = [];
+        this.builtFor = s;
+        this.list.append(el("div", "muted", "Farming happens on the Farm tab: buy or find seeds, plant them in your patches, and harvest when they're grown. Crops keep growing while you do other things, and offline."),
+          el("div", "button-row", button("Open the Farm tab", () => this.app.show("farm"), "btn-primary")));
+      }
+      return;
+    }
     if (this.builtFor !== s || this.builtLevel !== lvl) this.buildActivities(g, s);
     for (const row of this.activityRows) this.updateActivity(g, row);
   }
@@ -127,8 +137,12 @@ export class SkillsTab implements Tab {
         start: button("Start", () => g.goAndStartActivity(a.id), "btn-primary"),
       };
       const io = el("div", "io");
-      if (a.inputs.length) io.appendChild(el("span", null, "Uses " + a.inputs.map(i => `${i.count} ${g.def(i.itemId)?.name ?? i.itemId}`).join(", ") + "  ->  "));
-      io.appendChild(el("span", null, "Gives " + a.outputs.map(o => `${o.count} ${g.def(o.itemId)?.name ?? o.itemId}`).join(", ")));
+      const name = (id: string) => g.def(id)?.name ?? id;
+      if (a.inputs.length) io.appendChild(el("span", null, "Uses " + a.inputs.map(i => `${i.count} ${name(i.itemId)}`).join(", ") + "  ->  "));
+      const gives = a.outputs.map(o => `${o.count} ${name(o.itemId)}`);
+      if (a.gold) gives.unshift(`${a.gold[0]}-${a.gold[1]} gold`);
+      io.appendChild(el("span", null, gives.length ? "Gives " + gives.join(", ") : "XP only"));
+      if (a.extras.length) io.appendChild(el("div", "muted", "Sometimes: " + a.extras.map(x => `${name(x.itemId)} (${Math.round(x.chance * 100)}%)`).join(", ")));
       row.root.append(el("div", "card-main", el("div", "card-title", a.name), row.stats, io, row.note), el("div", "card-buttons", row.start));
       this.activityRows.push(row);
       this.list.appendChild(row.root);
@@ -139,12 +153,15 @@ export class SkillsTab implements Tab {
   private updateActivity(g: EmberfallGame, row: ActivityRow): void {
     const a = row.def;
     const secs = g.cycleSeconds(a);
-    const perHour = 3600 / secs;
+    const fail = g.failChance(a);
+    const perHour = (3600 / secs) * (1 - fail);
     const tool = a.tool ? `needs ${g.content.toolTierName(a.tool, a.toolTier)} or better - ` : "";
-    setText(row.stats, `Level ${a.level} - ${tool}${fmt(a.xp)} xp, ${secs.toFixed(1)}s - ~${fmt(perHour)}/hr, ${fmt(perHour * a.xp * g.xpMultiplier)} xp/hr`);
+    const failText = a.failBase > 0 ? ` - ${fail > 0 ? Math.round(fail * 100) + "% fail" : "never fails"}` : "";
+    setText(row.stats, `Level ${a.level} - ${tool}${fmt(a.xp)} xp, ${secs.toFixed(1)}s${failText} - ~${fmt(perHour)}/hr, ${fmt(perHour * a.xp * g.xpMultiplier)} xp/hr`);
     const problem = g.runProblem(a);
     const current = g.currentActivity === a;
-    setText(row.note, current ? "Training now." : problem ?? "");
+    const session = current && g.sessionAttempts > 0 ? ` ${fmt(g.sessionFails)} of ${fmt(g.sessionAttempts)} attempts failed.` : "";
+    setText(row.note, current ? "Training now." + session : problem ?? "");
     toggle(row.note, "bad", !current && !!problem);
     toggle(row.root, "active", current);
     toggle(row.root, "locked", !g.levelMet(a));
@@ -185,6 +202,10 @@ export class SkillsTab implements Tab {
     }
     const gov = SkillInfo.governingAbility(s);
     let text = `Governed by ${AbilityInfo.shortName(gov)} (${AbilityInfo.formatModifier(g.mod(gov))}). Speed ${pct(g.skillSpeed(s) - 1)}.`;
+    if (s === SkillId.Agility) text += ` Your Agility adds ${pct(g.agilitySpeedBonus)} speed to every skill.`;
+    if (s === SkillId.Prayer) text += ` Prayer points ${Math.floor(g.prayerPoints)} / ${g.maxPrayer}. Switch blessings on from the Combat tab.`;
+    if (s === SkillId.Firemaking && g.bonfireLeft > 0) text += ` Warm from your fire: +3% XP for ${formatDuration(g.bonfireLeft)}.`;
+    if (s === SkillId.Sigilcraft) text += " Spells use one sigil per cast.";
     const next = g.content.activities.forSkill(s).find(a => a.level > lvl);
     if (next) {
       const remaining = XpTable.xpForLevel(next.level) - g.skills.getXp(s);

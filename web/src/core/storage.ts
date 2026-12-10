@@ -14,8 +14,8 @@ export interface ContainerTierDef {
 export const ContainerInfo = {
   MaxTier: 10,
 
-  /** Gathering skills that have a storage box (and a worker). */
-  skills: [SkillId.Mining, SkillId.Woodcutting, SkillId.Fishing] as readonly SkillId[],
+  /** Gathering skills that have a storage box. */
+  skills: [SkillId.Mining, SkillId.Woodcutting, SkillId.Fishing, SkillId.Hunter] as readonly SkillId[],
 
   capacity(tier: number): number {
     return [0, 28, 50, 80, 120, 170, 230, 300, 400, 520, 700][tier] ?? 0;
@@ -47,6 +47,7 @@ export const ContainerInfo = {
       case SkillId.Mining: return "Ore cart";
       case SkillId.Woodcutting: return "Timber rack";
       case SkillId.Fishing: return "Fish creel";
+      case SkillId.Hunter: return "Trapper's sack";
       default: return "Storage box";
     }
   },
@@ -57,6 +58,7 @@ export const ContainerInfo = {
       case SkillId.Mining: return "mining";
       case SkillId.Woodcutting: return "woodcutting";
       case SkillId.Fishing: return "fishing";
+      case SkillId.Hunter: return "hunting";
       default: return "gathering";
     }
   },
@@ -139,6 +141,9 @@ export class GatherContainer {
 }
 
 export const WorkerInfo = {
+  /** Gathering skills you can hire a worker for. */
+  skills: [SkillId.Mining, SkillId.Woodcutting, SkillId.Fishing] as readonly SkillId[],
+
   /** Workers gather at 35% of a base-speed player. */
   BaseSpeed: 0.35,
 

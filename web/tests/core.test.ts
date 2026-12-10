@@ -186,7 +186,9 @@ describe("skilling", () => {
     game.bank.add("tin_ore", 5);
     expect(game.startActivity("smelt_bronze")).toBe(true);
     game.tick(600);
-    expect(game.bank.count("bronze_ingot")).toBe(5);
+    // Some smelts fail (the ore is ruined) at level 1.
+    expect(game.bank.count("bronze_ingot") + game.sessionFails).toBe(5);
+    expect(game.bank.count("bronze_ingot")).toBeGreaterThan(0);
     expect(game.bank.count("copper_ore")).toBe(0);
     expect(game.currentActivity).toBeNull();
   });
@@ -208,8 +210,9 @@ describe("skilling", () => {
 
   test("mining sometimes finds gems", () => {
     const game = newGame();
+    box(game, SkillId.Mining).tier = 10;
     game.startActivity("mine_copper");
-    game.tick(4 * 3600);
+    game.tick(3600);
     const gems = ["uncut_lapis", "uncut_jade", "uncut_garnet", "uncut_opal", "uncut_sunstone"].reduce((n, g) => n + game.countAnywhere(g), 0);
     expect(gems).toBeGreaterThan(0);
   });
@@ -658,7 +661,11 @@ describe("feats and abilities", () => {
 describe("regions and travel", () => {
   test("every region is valid and every gathering spot is somewhere", () => {
     expect(content.regions.all.length).toBe(6);
-    for (const r of content.regions.all) for (const id of r.activities) expect(content.activities.get(id)?.isGathering).toBe(true);
+    const regional = (s: SkillId) => [SkillId.Thieving, SkillId.Agility, SkillId.Prayer].includes(s);
+    for (const r of content.regions.all) for (const id of r.activities) {
+      const def = content.activities.get(id)!;
+      expect(def.isGathering || regional(def.skill)).toBe(true);
+    }
     for (const a of content.activities.all) if (a.isGathering) expect(content.regions.regionsFor(a.id).length).toBeGreaterThan(0);
     for (const m of content.monsters.all) expect(content.regions.byDisplayName(m.area)).not.toBeNull();
     for (const q of content.quests.all) expect(content.regions.byDisplayName(q.area)).not.toBeNull();
@@ -900,5 +907,171 @@ describe("quests and bosses", () => {
       for (const item of q.rewardItems) expect(content.items.contains(item.itemId)).toBe(true);
     }
     for (const m of content.monsters.all) if (m.isBoss) expect(content.quests.get(m.unlockedByQuest)).not.toBeNull();
+  });
+});
+
+describe("expansion: skills, failures, elites", () => {
+  test("there are 21 skills and every new one has training", () => {
+    expect(SkillCount).toBe(21);
+    for (const s of [SkillId.Thieving, SkillId.Agility, SkillId.Hunter, SkillId.Herblore, SkillId.Firemaking, SkillId.Sigilcraft, SkillId.Prayer])
+      expect(content.activities.forSkill(s).length).toBeGreaterThanOrEqual(5);
+    expect(content.seeds.length).toBeGreaterThan(20);
+    for (const a of content.activities.all) {
+      for (const x of [...a.inputs, ...a.outputs, ...a.extras]) expect(content.items.contains(x.itemId)).toBe(true);
+    }
+    for (const sd of content.seeds) expect(content.items.contains(sd.product)).toBe(true);
+  });
+
+  test("every monster has a weakness, and every normal monster has an elite", () => {
+    for (const m of content.monsters.all) expect(m.weakness).not.toBe(CombatStyle.None);
+    const normal = content.monsters.all.filter(m => !m.isBoss && !m.eliteOf);
+    expect(normal.length).toBeGreaterThanOrEqual(40);
+    for (const m of normal) {
+      const e = content.monsters.get(m.eliteId)!;
+      expect(e.eliteOf).toBe(m.id);
+      expect(e.hitpoints).toBeGreaterThan(m.hitpoints * 2);
+      expect(e.abilities.length).toBe(m.abilities.length + 1);
+    }
+    expect(content.monsters.all.filter(m => m.isBoss).length).toBe(12);
+  });
+
+  test("failure chances fall as you level, to nothing", () => {
+    const game = newGame();
+    const cook = content.activities.get("cook_minnow")!;
+    const at1 = game.failChance(cook);
+    expect(at1).toBeGreaterThan(0.3);
+    game.skills.addXp(SkillId.Cooking, XpTable.xpForLevel(20));
+    expect(game.failChance(cook)).toBeLessThan(at1);
+    game.skills.addXp(SkillId.Cooking, XpTable.xpForLevel(40));
+    expect(game.failChance(cook)).toBe(0);
+  });
+
+  test("burnt food ruins the fish; fires that won't light keep the log", () => {
+    const game = newGame(3);
+    game.bank.add("raw_minnow", 200);
+    expect(game.startActivity("cook_minnow")).toBe(true);
+    game.tick(60 * 10);
+    const cooked = game.bank.count("cooked_minnow") - 10;
+    expect(game.sessionFails).toBeGreaterThan(0);
+    expect(cooked + game.sessionFails).toBe(200 - game.bank.count("raw_minnow"));
+
+    game.bank.add("birch_logs", 100);
+    expect(game.startActivity("burn_birch_logs")).toBe(true);
+    game.tick(60);
+    expect(game.sessionFails).toBeGreaterThan(0);
+    expect(100 - game.bank.count("birch_logs")).toBe(game.sessionAttempts - game.sessionFails);
+    expect(game.bonfireLeft).toBeGreaterThan(0);
+  });
+
+  test("thieving pays gold, and getting caught stuns and hurts", () => {
+    const game = newGame(9);
+    game.bank.clear();
+    expect(game.startActivity("thieve_farmer")).toBe(true);
+    game.tick(600);
+    expect(game.gold).toBeGreaterThan(0);
+    expect(game.sessionFails).toBeGreaterThan(0);
+    expect(game.skills.getXp(SkillId.Thieving)).toBeGreaterThan(0);
+  });
+
+  test("agility makes skilling faster", () => {
+    const game = newGame();
+    const before = game.skillSpeed(SkillId.Mining);
+    game.skills.addXp(SkillId.Agility, XpTable.xpForLevel(99));
+    expect(game.skillSpeed(SkillId.Mining)).toBeCloseTo(before + 0.0015 * 98, 6);
+    expect(game.startActivity("agility_ashfield")).toBe(true);
+  });
+
+  test("hunter catches go in the trapper's sack", () => {
+    const game = newGame();
+    expect(game.startActivity("hunt_rabbits")).toBe(true);
+    game.tick(120);
+    expect(box(game, SkillId.Hunter).count("raw_rabbit")).toBeGreaterThan(0);
+    expect(game.bank.count("raw_rabbit")).toBe(0);
+  });
+
+  test("farming: plant, grow in real time, harvest, auto-replant", () => {
+    const game = newGame(4);
+    game.gold = 100;
+    expect(game.buySeeds("potato_seed", 3)).toBe(true);
+    expect(game.plantProblem(3, "potato_seed")).toContain("allotment");
+    expect(game.plant(0, "potato_seed")).toBe(true);
+    expect(game.bank.count("potato_seed")).toBe(2);
+    expect(game.isPatchReady(game.patches[0])).toBe(false);
+    game.tick(10 * 60);
+    // It harvested itself and replanted.
+    expect(game.patches[0].seedId).toBe("potato_seed");
+    expect(game.bank.count("potato_seed")).toBe(1);
+    expect(game.skills.getXp(SkillId.Farming)).toBeGreaterThan(8);
+    const loaded = roundTrip(game, 8);
+    expect(loaded.patches[0].seedId).toBe("potato_seed");
+    expect(loaded.patches[0].growLeft).toBeCloseTo(game.patches[0].growLeft, 6);
+  });
+
+  test("potions: brew, drink, and their effects run out", () => {
+    const game = newGame();
+    game.bank.add("mossleaf", 5);
+    game.bank.add("vial", 5);
+    game.skills.addXp(SkillId.Herblore, XpTable.xpForLevel(40));
+    expect(game.startActivity("brew_tonic_accuracy")).toBe(true);
+    game.tick(60);
+    expect(game.bank.count("tonic_accuracy")).toBeGreaterThan(0);
+    const hit = game.toHit(CombatStyle.Melee);
+    expect(game.drinkPotion("tonic_accuracy")).toBe(true);
+    expect(game.toHit(CombatStyle.Melee)).toBe(hit + 1);
+    game.stopActivity(null);
+    game.tick(301);
+    expect(game.toHit(CombatStyle.Melee)).toBe(hit);
+  });
+
+  test("spells use sigils, and fall back to Ember Bolt without them", () => {
+    const game = newGame();
+    wield(game, "birch_staff");
+    game.skills.addXp(SkillId.Magic, XpTable.xpForLevel(10));
+    expect(game.selectSpell("arcane_darts")).toBe(true);
+    expect(game.activeSpell!.id).toBe("ember_bolt");
+    game.bank.add("arcane_sigil", 3);
+    expect(game.activeSpell!.id).toBe("arcane_darts");
+    expect(game.startCombat("field_rat")).toBe(true);
+    game.tick(60);
+    expect(game.bank.count("arcane_sigil")).toBe(0);
+  });
+
+  test("prayer: bones drop, bury for XP, and blessings drain points in combat", () => {
+    const game = newGame();
+    wield(game, "bronze_sword");
+    expect(game.startCombat("field_rat")).toBe(true);
+    game.tick(120);
+    expect(game.bank.count("bones")).toBeGreaterThan(0);
+    game.stopCombat(null);
+    expect(game.startActivity("bury_bones")).toBe(true);
+    game.tick(30);
+    expect(game.skills.getXp(SkillId.Prayer)).toBeGreaterThan(0);
+    const ac = game.armorClass;
+    expect(game.toggleBlessing("thick_skin")).toBe(true);
+    expect(game.armorClass).toBe(ac + 1);
+    expect(game.toggleBlessing("avatar_of_light")).toBe(false);
+    const points = game.prayerPoints;
+    expect(game.startCombat("field_rat")).toBe(true);
+    game.tick(20);
+    expect(game.prayerPoints).toBeLessThan(points);
+  });
+
+  test("elites spawn at random, count as their monster, and can be hunted after 50 kills", () => {
+    const game = newGame(21);
+    wield(game, "bronze_sword");
+    game.skills.addXp(SkillId.Attack, XpTable.xpForLevel(30));
+    game.skills.addXp(SkillId.Strength, XpTable.xpForLevel(30));
+    game.skills.addXp(SkillId.Vitality, XpTable.xpForLevel(30));
+    game.bank.add("cooked_perch", 100);
+    expect(game.startCombat("elite_field_rat")).toBe(false);
+    const lines = collectLog(game);
+    expect(game.startCombat("field_rat")).toBe(true);
+    game.tick(3 * 3600);
+    expect(lines.some(l => l.includes("elite field rat appears"))).toBe(true);
+    expect(game.killCount("elite_field_rat")).toBeGreaterThan(0);
+    expect(game.killCount("field_rat")).toBeGreaterThanOrEqual(50);
+    game.stopCombat(null);
+    expect(game.startCombat("elite_field_rat")).toBe(true);
+    expect(game.combatTarget!.id).toBe("elite_field_rat");
   });
 });

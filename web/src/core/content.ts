@@ -8,6 +8,7 @@ import {
 } from "./combat";
 import { FeatDatabase } from "./feats";
 import { RegionDatabase } from "./regions";
+import { BlessingDef, PotionDef, SeedDef, addExpansion } from "./expansion";
 
 /**
  * All items, recipes, spells, monsters, bosses and quests. Kept in code so it's easy to read and balance.
@@ -26,6 +27,9 @@ export class GameContent {
   readonly quests = new QuestDatabase();
   readonly feats = new FeatDatabase();
   readonly regions = new RegionDatabase();
+  readonly potions: PotionDef[] = [];
+  readonly blessings: BlessingDef[] = [];
+  readonly seeds: SeedDef[] = [];
 
   static create(): GameContent {
     const c = new GameContent();
@@ -47,6 +51,7 @@ export class GameContent {
     c.addBosses();
     c.addQuests();
     c.addRegions();
+    addExpansion(c);
 
     c.starterToolbelt.push("bronze_pickaxe", "bronze_hatchet", "small_net");
     c.starterBank.push({ itemId: "cooked_minnow", count: 10 });
@@ -65,11 +70,11 @@ export class GameContent {
 
   // ------------------------------------------------------------------ helpers
 
-  private resource(id: string, name: string, icon: string, value: number, description: string, type = ItemType.Resource, tier = 0): ItemDef {
+  resource(id: string, name: string, icon: string, value: number, description: string, type = ItemType.Resource, tier = 0): ItemDef {
     return this.items.add(new ItemDef({ id, name, icon, type, tier, value, description }));
   }
 
-  private activity(id: string, name: string, skill: SkillId, level: number, seconds: number, xp: number,
+  activity(id: string, name: string, skill: SkillId, level: number, seconds: number, xp: number,
     inputs: ItemAmount[] | null, outputs: ItemAmount[] | null, tool = ToolType.None, toolTier = 0): void {
     this.activities.add(new ActivityDef({ id, name, skill, level, seconds, xp, inputs: inputs ?? [], outputs: outputs ?? [], tool, toolTier }));
   }
@@ -172,7 +177,7 @@ export class GameContent {
     this.addFood("ember_eel", "Ember eel", "Eel", 72, 200, 100, 180);
   }
 
-  private addFood(key: string, name: string, icon: string, level: number, xp: number, heals: number, value: number): void {
+  addFood(key: string, name: string, icon: string, level: number, xp: number, heals: number, value: number): void {
     this.items.add(new ItemDef({
       id: "cooked_" + key, name, icon, type: ItemType.Food, value, heals,
       description: "Heals " + heals + " hit points. Eaten automatically in combat when your health runs low.",
@@ -218,7 +223,7 @@ export class GameContent {
     this.addForged(m, "breastplate", "breastplate", "Bp", EquipSlot.Body, 5, 12, 0, 5 * m.tier, ToolType.None);
   }
 
-  private addForged(m: Metal, key: string, name: string, icon: string, slot: EquipSlot, bars: number, levelOffset: number,
+  addForged(m: Metal, key: string, name: string, icon: string, slot: EquipSlot, bars: number, levelOffset: number,
     attack: number, defense: number, tool: ToolType): void {
     const def = new ItemDef({
       id: m.key + "_" + key,
@@ -418,7 +423,7 @@ export class GameContent {
     sp({ id: "starfall", name: "Starfall", level: 80, mana: 36, diceCount: 12, diceSides: 10, saveForHalf: true, description: "Calls down burning starmetal. Save for half." });
   }
 
-  private monster(area: string, id: string, name: string, level: number, hitpoints: number, armorClass: number, toHit: number,
+  monster(area: string, id: string, name: string, level: number, hitpoints: number, armorClass: number, toHit: number,
     diceCount: number, diceSides: number, damageBonus: number, attackSeconds: number, saveBonus: number,
     weakness: CombatStyle, resistance: CombatStyle, goldMin: number, goldMax: number, description: string, ...drops: DropDef[]): MonsterDef {
     return this.monsters.add(new MonsterDef({
@@ -892,23 +897,23 @@ export const Regions = {
   Vents: "Emberdeep Vents",
 } as const;
 
-function makeBoss(m: MonsterDef, questId: string, respawn: number): void {
+export function makeBoss(m: MonsterDef, questId: string, respawn: number): void {
   m.isBoss = true;
   m.unlockedByQuest = questId;
   m.respawnSeconds = respawn;
 }
 
-const poison = (name: string, chance: number, dc: number, diceCount: number, diceSides: number, seconds: number) =>
+export const poison = (name: string, chance: number, dc: number, diceCount: number, diceSides: number, seconds: number) =>
   new MonsterAbility({ kind: MonsterAbilityKind.Poison, name, chance, dc, save: Ability.Constitution, diceCount, diceSides, seconds });
-const regenerate = (name: string, perSecond: number, stopStyle: CombatStyle, seconds: number) =>
+export const regenerate = (name: string, perSecond: number, stopStyle: CombatStyle, seconds: number) =>
   new MonsterAbility({ kind: MonsterAbilityKind.Regenerate, name, value: perSecond, stopStyle, seconds });
-const enrage = (name: string, belowShare: number) => new MonsterAbility({ kind: MonsterAbilityKind.Enrage, name, value: belowShare });
-const breath = (name: string, seconds: number, dc: number, save: Ability, diceCount: number, diceSides: number) =>
+export const enrage = (name: string, belowShare: number) => new MonsterAbility({ kind: MonsterAbilityKind.Enrage, name, value: belowShare });
+export const breath = (name: string, seconds: number, dc: number, save: Ability, diceCount: number, diceSides: number) =>
   new MonsterAbility({ kind: MonsterAbilityKind.Breath, name, seconds, dc, save, diceCount, diceSides });
-const stun = (name: string, chance: number, dc: number, save: Ability, seconds: number) =>
+export const stun = (name: string, chance: number, dc: number, save: Ability, seconds: number) =>
   new MonsterAbility({ kind: MonsterAbilityKind.Stun, name, chance, dc, save, seconds });
-const drain = (name: string, share: number) => new MonsterAbility({ kind: MonsterAbilityKind.Drain, name, value: share });
-const multiattack = (name: string, attacks: number) => new MonsterAbility({ kind: MonsterAbilityKind.Multiattack, name, value: attacks });
+export const drain = (name: string, share: number) => new MonsterAbility({ kind: MonsterAbilityKind.Drain, name, value: share });
+export const multiattack = (name: string, attacks: number) => new MonsterAbility({ kind: MonsterAbilityKind.Multiattack, name, value: attacks });
 
 const kill = (target: string, amount: number): QuestObjective => ({ kind: QuestObjectiveKind.Kill, target, skill: SkillId.Mining, amount });
 const deliver = (target: string, amount: number): QuestObjective => ({ kind: QuestObjectiveKind.Deliver, target, skill: SkillId.Mining, amount });
@@ -971,15 +976,15 @@ const RobePieces: readonly ArmourPiece[] = [
   { key: "robe_top", name: "robe top", icon: "Rb", slot: EquipSlot.Body, count: 5, levelOffset: 7, defensePerTier: 2, powerPerTier: 2, needsGem: true },
 ];
 
-function drop(itemId: string, min: number, max: number, chance: number): DropDef {
+export function drop(itemId: string, min: number, max: number, chance: number): DropDef {
   return { itemId, min, max, chance };
 }
 
-function a(itemId: string, count: number): ItemAmount {
+export function a(itemId: string, count: number): ItemAmount {
   return { itemId, count };
 }
 
-function bonus(first: Ability, firstValue: number, second = Ability.Strength, secondValue = 0): number[] {
+export function bonus(first: Ability, firstValue: number, second = Ability.Strength, secondValue = 0): number[] {
   const b = new Array<number>(AbilityCount).fill(0);
   b[first] += firstValue;
   b[second] += secondValue;
@@ -987,7 +992,7 @@ function bonus(first: Ability, firstValue: number, second = Ability.Strength, se
 }
 
 /** Weapon damage dice per tier: 1d6, 1d8, 1d10, 2d6, 2d8, 2d10. */
-function weaponDice(tier: number): [number, number] {
+export function weaponDice(tier: number): [number, number] {
   switch (tier) {
     case 1: return [1, 6];
     case 2: return [1, 8];
@@ -998,7 +1003,7 @@ function weaponDice(tier: number): [number, number] {
   }
 }
 
-interface Metal {
+export interface Metal {
   key: string;
   name: string;
   icon: string;
@@ -1073,7 +1078,7 @@ export function legacyItemIds(): Record<string, string> {
   return { ...LegacyItemIds };
 }
 
-const Metals: readonly Metal[] = [
+export const Metals: readonly Metal[] = [
   { key: "bronze", name: "Bronze", icon: "Br", tier: 1, smithLevel: 1, toolLevel: 1, xpPerBar: 12 },
   { key: "iron", name: "Iron", icon: "Fe", tier: 2, smithLevel: 14, toolLevel: 10, xpPerBar: 24 },
   { key: "cindersteel", name: "Cindersteel", icon: "Cs", tier: 3, smithLevel: 30, toolLevel: 22, xpPerBar: 36 },

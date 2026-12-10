@@ -9,6 +9,7 @@ import { CombatTab } from "./ui/tabs/combat";
 import { BankTab, StorageTab, WorkersTab } from "./ui/tabs/economy";
 import { QuestsTab } from "./ui/tabs/quests";
 import { SkillsTab } from "./ui/tabs/skills";
+import { FarmTab } from "./ui/tabs/farm";
 import { FeatsTab } from "./ui/tabs/feats";
 import { TravelTab } from "./ui/tabs/travel";
 
@@ -90,6 +91,7 @@ app.addTab(new CharacterTab(app));
 app.addTab(new FeatsTab(app));
 app.addTab(new TravelTab(app));
 app.addTab(new SkillsTab(app));
+app.addTab(new FarmTab(app));
 app.addTab(new CombatTab(app));
 app.addTab(new QuestsTab(app));
 app.addTab(new StorageTab(app));

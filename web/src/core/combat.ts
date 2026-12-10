@@ -174,6 +174,10 @@ export class MonsterDef {
   isBoss = false;
   unlockedByQuest: string | null = null;
   respawnSeconds = 1.5;
+  /** Elites: the id of the normal monster this is a stronger version of. */
+  eliteOf: string | null = null;
+  /** Normal monsters: the id of their elite version. */
+  eliteId: string | null = null;
 
   constructor(init?: Partial<MonsterDef>) {
     if (init) Object.assign(this, init);
@@ -196,6 +200,8 @@ export class SpellDef {
   autoHit = false;
   saveForHalf = false;
   description = "";
+  /** Sigil used up per cast (null for the free cantrip). */
+  sigil: string | null = null;
 
   constructor(init?: Partial<SpellDef>) {
     if (init) Object.assign(this, init);

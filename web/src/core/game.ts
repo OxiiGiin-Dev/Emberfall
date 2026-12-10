@@ -1,7 +1,7 @@
 import {
   Ability, AbilityCount, AbilityInfo, ActivityDef, AllEquipSlots, AllSkills, ArmourWeight, CombatStyle, EquipSlot, ItemDef,
   ItemStack, Rng, SkillCategory, SkillCount, SkillId, SkillInfo, SkillSet, ToolType, XpTable, MaxLevel, isEmpty, stack,
-  toolName, EmptyStack,
+  toolName, EmptyStack, FailKind,
 } from "./basics";
 import { CharacterSheet } from "./character";
 import {
@@ -10,7 +10,8 @@ import {
 } from "./combat";
 import { Bank, Equipment, Toolbelt } from "./containers";
 import { GameContent, migrateItemId } from "./content";
-import { ActiveSkillDef, ActiveSkillTrigger, ActiveSkills, FeatDef, FeatInfo, FeatSet, PassiveStat } from "./feats";
+import { ActiveSkillDef, ActiveSkillTrigger, ActiveSkills, FeatDef, FeatInfo, FeatSet, PassiveStat, PassiveStatCount } from "./feats";
+import { BlessingDef, EliteChance, EliteUnlockKills, PatchType, PatchTypes, PotionDef, SeedDef } from "./expansion";
 import { RegionDatabase, RegionDef } from "./regions";
 import { ContainerSave, CurrentSaveVersion, QuestSave, SaveData, WorkerSave, newSave } from "./save";
 import { ContainerInfo, ContainerTierDef, GatherContainer, Worker, WorkerInfo } from "./storage";
@@ -27,6 +28,16 @@ export class GameEvent<T extends unknown[]> {
   emit(...args: T): void {
     for (const fn of [...this.listeners]) fn(...args);
   }
+}
+
+/** One farm patch and what's growing in it. */
+export interface FarmPatch {
+  type: PatchType;
+  seedId: string | null;
+  /** Seconds of growth left (at base speed). 0 or less: ready to harvest. */
+  growLeft: number;
+  /** Harvest and replant by itself when ready (needs another seed in the bank). */
+  auto: boolean;
 }
 
 interface QuestProgress {
@@ -79,6 +90,29 @@ export class EmberfallGame {
   /** What to start when you arrive. */
   private afterTravel: { kind: "activity" | "combat"; id: string } | null = null;
 
+  /** Attempts and failures since you started your current activity. */
+  sessionAttempts = 0;
+  sessionFails = 0;
+  /** Seconds you're still stunned from a failed Thieving attempt. */
+  private stunLeft = 0;
+  private outOfCombatRegen = 0;
+  /** Seconds left of a fire's warmth (+3% XP). */
+  bonfireLeft = 0;
+
+  /** Potion effects running, by potion id. */
+  private readonly potionBuffs = new Map<string, number>();
+  /** Potions you keep up automatically while they're in the bank. */
+  readonly autoPotions = new Set<string>();
+  prayerPoints = 10;
+  /** Blessings switched on. They work while you have prayer points. */
+  readonly activeBlessings = new Set<string>();
+  private readonly boostTotals = new Array<number>(PassiveStatCount).fill(0);
+
+  readonly patches: FarmPatch[] = PatchTypes.layout.map(type => ({ type, seedId: null, growLeft: 0, auto: true }));
+
+  /** The monster you chose to fight (the one on screen can be its elite). */
+  huntTarget: MonsterDef | null = null;
+
   /** A one-off message produced while loading (for example a save migration). */
   loadNotice: string | null = null;
   /** Bumped on every state change so the UI knows when to redraw. */
@@ -100,7 +134,7 @@ export class EmberfallGame {
     this.equipment = new Equipment(content.items, migrateItemId);
     this.toolbelt = new Toolbelt(content.items, migrateItemId);
     this.containers = ContainerInfo.skills.map(s => new GatherContainer(s));
-    this.workers = ContainerInfo.skills.map(s => new Worker(s));
+    this.workers = WorkerInfo.skills.map(s => new Worker(s));
     this.rng = new Rng(seed === 0 ? (Date.now() ^ Math.floor(Math.random() * 0x7fffffff)) : seed);
   }
 
@@ -123,6 +157,13 @@ export class EmberfallGame {
     this.feats.clear();
     this.region = this.content.regions.start;
     this.cancelTravel();
+    this.potionBuffs.clear();
+    this.autoPotions.clear();
+    this.activeBlessings.clear();
+    this.prayerPoints = this.maxPrayer;
+    this.bonfireLeft = 0;
+    for (const p of this.patches) Object.assign(p, { seedId: null, growLeft: 0, auto: true });
+    this.recalcBoosts();
     this.resetActiveSkills();
     this.bank.clear();
     this.equipment.clear();
@@ -158,7 +199,7 @@ export class EmberfallGame {
   }
 
   getWorker(skill: SkillId): Worker | null {
-    const i = ContainerInfo.skills.indexOf(skill);
+    const i = WorkerInfo.skills.indexOf(skill);
     return i < 0 ? null : this.workers[i];
   }
 
@@ -236,11 +277,47 @@ export class EmberfallGame {
     return null;
   }
 
+  /** A failed attempt: lost time, ruined inputs, or (Thieving and Agility) a stun and some damage. */
+  private failAttempt(a: ActivityDef): void {
+    this.sessionFails++;
+    switch (a.failKind) {
+      case FailKind.Ruin:
+        for (const input of a.inputs) this.consume(input.itemId, input.count);
+        break;
+      case FailKind.Caught:
+        this.stunLeft = 3;
+        this.hurtWhileSkilling(a, "You're caught");
+        break;
+      case FailKind.Fall:
+        this.hurtWhileSkilling(a, "You fall");
+        break;
+      default:
+        break;
+    }
+  }
+
+  /** Damage from Thieving and Agility. If it would knock you out, you lie stunned for 15 seconds instead. */
+  private hurtWhileSkilling(a: ActivityDef, what: string): void {
+    const dmg = this.rng.next(1, Math.max(1, a.failDamage) + 1);
+    this.playerHp -= dmg;
+    this.tryAutoEat();
+    if (this.playerHp <= 0) {
+      this.playerHp = Math.max(1, Math.floor(this.maxHitpoints / 4));
+      this.stunLeft = 15;
+      this.say(`${what} and take ${dmg} damage, which knocks you out for a moment. (Keep food in the bank and auto-eat on to avoid this.)`);
+    }
+  }
+
   /** Null unless this is gathering and its storage box has no room for another haul. */
   boxProblem(a: ActivityDef): string | null {
     const box = this.outputContainer(a);
     if (!box || this.containerCapacity(box) - box.total >= this.outputCount(a)) return null;
     return `Your ${ContainerInfo.name(box.skill).toLowerCase()} is full (${fmt(box.total)}/${fmt(this.containerCapacity(box))}). Bank it to keep ${ContainerInfo.verb(box.skill)}.`;
+  }
+
+  /** Seconds you're still stunned or knocked out from a Thieving or Agility failure. */
+  get stunSeconds(): number {
+    return Math.max(0, this.stunLeft);
   }
 
   /** True while your gathering is paused because its storage box is full. */
@@ -301,7 +378,11 @@ export class EmberfallGame {
       this.say(problem);
       return false;
     }
-    if (this.currentActivity !== a) this.progressSeconds = 0;
+    if (this.currentActivity !== a) {
+      this.progressSeconds = 0;
+      this.sessionAttempts = 0;
+      this.sessionFails = 0;
+    }
     this.stopCombat(null);
     this.currentActivity = a;
     this.say(`You begin: ${a.name}.`);
@@ -320,6 +401,8 @@ export class EmberfallGame {
   /** Advances the player's activity, combat and every hired worker by real seconds. */
   tick(deltaSeconds: number): void {
     if (!(deltaSeconds > 0)) return;
+    this.bonfireLeft = Math.max(0, this.bonfireLeft - deltaSeconds);
+    this.tickFarm(deltaSeconds);
     if (this.isTraveling) {
       this.tickWorkers(deltaSeconds);
       this.tickActiveSkills(deltaSeconds);
@@ -333,13 +416,14 @@ export class EmberfallGame {
 
   private tickHere(deltaSeconds: number, workers: boolean): void {
     if (!this.inCombat) {
-      if (this.currentActivity && this.hasSkillingSkill) {
-        // Small steps so skilling buffs last the right time offline too.
+      if (this.currentActivity && (this.hasSkillingSkill || this.autoPotions.size > 0 || this.potionBuffs.size > 0)) {
+        // Small steps so skilling buffs and potions last the right time offline too.
         let left = deltaSeconds;
         while (left > 0 && this.currentActivity) {
           const step = Math.min(left, 2.0);
           this.tickActiveSkills(step);
           this.useSkillingSkills();
+          this.keepPotionsUp("skilling");
           this.tickPlayer(step);
           left -= step;
         }
@@ -357,6 +441,12 @@ export class EmberfallGame {
   /** Advances your activity. Gathering waits (without losing progress) while its storage box is full. */
   private tickPlayer(deltaSeconds: number): void {
     if (!this.currentActivity || this.gatheringPaused) return;
+    if (this.stunLeft > 0) {
+      const stunned = Math.min(this.stunLeft, deltaSeconds);
+      this.stunLeft -= stunned;
+      deltaSeconds -= stunned;
+      if (deltaSeconds <= 0) return;
+    }
     this.progressSeconds += deltaSeconds * this.speedMultiplier(this.currentActivity);
     let guard = 0;
     while (this.currentActivity && this.progressSeconds >= this.currentActivity.seconds && guard++ < 200000) {
@@ -376,12 +466,25 @@ export class EmberfallGame {
       return;
     }
 
+    this.sessionAttempts++;
+    if (this.rng.nextDouble() < this.failChance(a)) {
+      this.failAttempt(a);
+      this.touch();
+      return;
+    }
+
     const conserved = !a.isGathering && a.inputs.length > 0 && this.rng.nextDouble() < this.conservationChance;
     if (!conserved) for (const input of a.inputs) this.consume(input.itemId, input.count);
 
     const batches = a.isGathering && this.rng.nextDouble() < this.bonusYieldChance ? 2 : 1;
     const container = this.outputContainer(a);
     for (const output of a.outputs) this.store(output.itemId, output.count * batches, container);
+    if (a.gold) this.gold += Math.round(this.rng.next(a.gold[0], a.gold[1] + 1) * (1 + this.passive(PassiveStat.GoldFind)));
+    for (const x of a.extras) {
+      if (this.rng.nextDouble() < x.chance * (1 + this.passive(PassiveStat.DropChance)))
+        this.store(x.itemId, this.rng.next(x.min, x.max + 1), container);
+    }
+    if (a.skill === SkillId.Firemaking) this.bonfireLeft = 600;
 
     if (container && this.boxProblem(a)) this.say(this.boxProblem(a)!);
     if (a.isGathering) this.rollRareFind(a.skill);
@@ -529,13 +632,20 @@ export class EmberfallGame {
     return this.character.baseScore(a) + this.equipmentBonus(a) + this.passiveInt(a as number as PassiveStat);
   }
 
-  /** Total of a stat from your feats. */
+  /** Total of a stat from your feats, running potions and active blessings. */
   passive(s: PassiveStat): number {
-    return this.feats.value(s);
+    return this.feats.value(s) + this.boostTotals[s];
   }
 
   passiveInt(s: PassiveStat): number {
-    return Math.round(this.feats.value(s));
+    return Math.round(this.passive(s));
+  }
+
+  /** Recomputes potion and blessing bonuses after one starts or stops. */
+  private recalcBoosts(): void {
+    this.boostTotals.fill(0);
+    for (const id of this.potionBuffs.keys()) for (const m of this.potionDef(id)?.mods ?? []) this.boostTotals[m.stat] += m.value;
+    if (this.prayerPoints > 0) for (const id of this.activeBlessings) for (const m of this.blessingDef(id)?.mods ?? []) this.boostTotals[m.stat] += m.value;
   }
 
   private static styleDamageStat(style: CombatStyle): PassiveStat {
@@ -694,7 +804,8 @@ export class EmberfallGame {
   }
 
   skillSpeed(skill: SkillId): number {
-    let speed = 1 + 0.04 * this.mod(SkillInfo.governingAbility(skill)) + 0.015 * this.mod(Ability.Agility);
+    let speed = 1 + 0.04 * this.mod(SkillInfo.governingAbility(skill)) + 0.015 * this.mod(Ability.Agility)
+      + this.agilitySpeedBonus;
     const category = SkillInfo.category(skill);
     if (category === SkillCategory.Gathering) {
       speed += this.passive(PassiveStat.GatherSpeed);
@@ -707,8 +818,21 @@ export class EmberfallGame {
     return Math.max(0.5, speed);
   }
 
+  /** Every Agility level: +0.15% speed on all skilling (about +15% at 99). */
+  get agilitySpeedBonus(): number {
+    return 0.0015 * (this.skills.level(SkillId.Agility) - 1);
+  }
+
   get xpMultiplier(): number {
-    return Math.max(0.5, 1 + 0.03 * this.mod(Ability.Wisdom) + this.passive(PassiveStat.XpPct));
+    return Math.max(0.5, 1 + 0.03 * this.mod(Ability.Wisdom) + this.passive(PassiveStat.XpPct) + (this.bonfireLeft > 0 ? 0.03 : 0));
+  }
+
+  /** Chance this attempt fails: the method's base chance at its level requirement, falling to 0 over failSpan levels. Luck helps a little. */
+  failChance(a: ActivityDef): number {
+    if (a.failBase <= 0) return 0;
+    const over = this.skills.level(a.skill) - a.level;
+    const f = a.failBase * clamp(1 - over / a.failSpan, 0, 1) * Math.max(0.5, 1 - 0.03 * this.mod(Ability.Luck));
+    return clamp(f, 0, 0.95);
   }
 
   get bonusYieldChance(): number {
@@ -1488,6 +1612,12 @@ export class EmberfallGame {
 
   /** Bosses stay locked until their quest is complete. Null if unlocked, otherwise why not. */
   lockReason(m: MonsterDef | null): string | null {
+    if (m && m.eliteOf) {
+      const kills = this.killCount(m.eliteOf);
+      if (kills >= EliteUnlockKills) return null;
+      const base = this.content.monsters.get(m.eliteOf);
+      return `Defeat ${EliteUnlockKills} of the ${base ? base.name.toLowerCase() : m.eliteOf} to hunt its elite (${kills}/${EliteUnlockKills}). Elites also turn up at random.`;
+    }
     if (!m || !m.unlockedByQuest) return null;
     if (this.questState(m.unlockedByQuest) === QuestStatus.Complete) return null;
     const q = this.content.quests.get(m.unlockedByQuest);
@@ -1528,6 +1658,7 @@ export class EmberfallGame {
     }
     this.stopActivity(null);
     this.combatTarget = m;
+    this.huntTarget = m;
     this.spawnMonster();
     this.playerTimer = this.playerAttackSeconds;
     if (this.playerHp <= 0) this.playerHp = this.maxHitpoints;
@@ -1539,6 +1670,7 @@ export class EmberfallGame {
   stopCombat(reason: string | null): void {
     if (!this.inCombat) return;
     this.combatTarget = null;
+    this.huntTarget = null;
     this.monsterAlive = false;
     this.playerHp = this.maxHitpoints;
     this.poisonLeft = 0;
@@ -1560,7 +1692,13 @@ export class EmberfallGame {
   }
 
   private spawnMonster(): void {
-    const t = this.combatTarget!;
+    const hunt = this.huntTarget ?? this.combatTarget!;
+    let t = hunt;
+    if (!hunt.eliteOf && hunt.eliteId && this.rng.nextDouble() < EliteChance) {
+      t = this.content.monsters.get(hunt.eliteId) ?? hunt;
+      if (t !== hunt) this.log(`An ${t.name.toLowerCase()} appears!`);
+    }
+    this.combatTarget = t;
     this.monsterHp = t.hitpoints;
     this.monsterAlive = true;
     this.monsterEnraged = false;
@@ -1576,7 +1714,14 @@ export class EmberfallGame {
   private tickCombat(deltaSeconds: number): void {
     this.mana = Math.min(this.maxMana, this.mana + this.manaRegen * deltaSeconds);
     if (!this.inCombat) {
-      this.playerHp = this.maxHitpoints;
+      // Out of combat you recover quickly: 3% of max HP and a prayer point every 4 seconds.
+      if (this.playerHp < this.maxHitpoints) {
+        this.outOfCombatRegen += this.maxHitpoints * 0.03 * deltaSeconds;
+        const whole = Math.floor(this.outOfCombatRegen);
+        this.outOfCombatRegen -= whole;
+        this.playerHp = Math.min(this.maxHitpoints, this.playerHp + whole);
+      }
+      this.restorePrayer(deltaSeconds / 4);
       return;
     }
 
@@ -1606,6 +1751,7 @@ export class EmberfallGame {
       remaining -= step;
       this.regenerate(step);
       this.tickPoison(step);
+      this.drainPrayer(step);
       if (!this.inCombat) break;
 
       if (this.playerTimer <= 0) {
@@ -1803,6 +1949,7 @@ export class EmberfallGame {
     let chosen = this.content.spells.get(this.selectedSpellId);
     if (!chosen || this.skills.level(SkillId.Magic) < chosen.level) chosen = this.content.spells.cantrip;
     if (chosen && this.mana < chosen.mana) chosen = this.content.spells.cantrip;
+    if (chosen && chosen.sigil && this.countAnywhere(chosen.sigil) <= 0) chosen = this.content.spells.cantrip;
     return chosen;
   }
 
@@ -1823,6 +1970,7 @@ export class EmberfallGame {
     const t = this.combatTarget!;
     if (!spell) return;
     this.mana -= spell.mana;
+    if (spell.sigil) this.consume(spell.sigil, 1);
 
     const attackBonus = this.toHit(CombatStyle.Magic) + this.buffAttackBonus();
     const flat = this.damageBonus(CombatStyle.Magic);
@@ -1906,6 +2054,8 @@ export class EmberfallGame {
     this.respawnTimer = m.respawnSeconds;
     this.monsterEnraged = false;
     this.kills.set(m.id, (this.kills.get(m.id) ?? 0) + 1);
+    // An elite also counts as its normal monster (for quests and unlocks).
+    if (m.eliteOf) this.kills.set(m.eliteOf, (this.kills.get(m.eliteOf) ?? 0) + 1);
 
     this.playerHp = Math.min(this.maxHitpoints, this.playerHp + Math.ceil(this.maxHitpoints * (EmberfallGame.HealOnKill + this.passive(PassiveStat.HealOnKill))));
     const gold = Math.round(this.rng.next(m.goldMin, m.goldMax + 1) * (1 + this.passive(PassiveStat.GoldFind)));
@@ -2192,11 +2342,21 @@ export class EmberfallGame {
         else map.set(key, left);
       }
     }
+    let expired = false;
+    for (const [id, value] of [...this.potionBuffs]) {
+      const left = value - seconds;
+      if (left <= 0) {
+        this.potionBuffs.delete(id);
+        expired = true;
+      } else this.potionBuffs.set(id, left);
+    }
+    if (expired) this.recalcBoosts();
   }
 
   /** Auto-uses combat abilities that are ready. Healing waits for low health. */
   private useCombatSkills(): void {
     if (!this.inCombat) return;
+    this.keepPotionsUp("combat");
     for (const id of ActiveSkills.ids) {
       const def = ActiveSkills.get(id)!;
       if (def.trigger !== ActiveSkillTrigger.InCombat || !this.isAutoUse(id) || !this.hasActiveSkill(id)) continue;
@@ -2242,6 +2402,256 @@ export class EmberfallGame {
     this.cooldowns.clear();
     this.buffs.clear();
     this.pendingStrikes.clear();
+  }
+
+  // ================================================================== potions
+
+  potionDef(id: string): PotionDef | null {
+    return this.content.potions.find(p => p.id === id) ?? null;
+  }
+
+  /** Seconds left on a potion's effect (0 if it isn't running). */
+  potionLeft(id: string): number {
+    return Math.max(0, this.potionBuffs.get(id) ?? 0);
+  }
+
+  get runningPotions(): { def: PotionDef; left: number }[] {
+    return [...this.potionBuffs].map(([id, left]) => ({ def: this.potionDef(id)!, left })).filter(p => p.def);
+  }
+
+  /** Drinks a potion from the bank. Healing potions heal now, prayer potions restore prayer, the rest run for 5 minutes. */
+  drinkPotion(id: string, quiet = false): boolean {
+    const p = this.potionDef(id);
+    if (!p || this.bank.count(id) <= 0) {
+      if (!quiet) this.say("You don't have that potion in your bank.");
+      return false;
+    }
+    this.bank.remove(id, 1);
+    if (p.heals > 0) {
+      this.playerHp = Math.min(this.maxHitpoints, this.playerHp + p.heals);
+      this.log(`You drink the ${p.name.toLowerCase()} (+${p.heals} HP).`);
+    } else if (p.prayer > 0) {
+      const before = this.prayerPoints;
+      this.restorePrayer(this.maxPrayer * p.prayer + 5);
+      this.log(`You drink a ${p.name.toLowerCase()} (+${Math.round(this.prayerPoints - before)} prayer).`);
+    } else {
+      this.potionBuffs.set(id, p.duration);
+      this.recalcBoosts();
+      if (!quiet) this.say(`You drink the ${p.name.toLowerCase()}.`);
+      else this.log(`You drink the ${p.name.toLowerCase()}.`);
+    }
+    this.clampVitals();
+    this.touch();
+    return true;
+  }
+
+  setAutoPotion(id: string, on: boolean): void {
+    if (on) this.autoPotions.add(id);
+    else this.autoPotions.delete(id);
+    this.touch();
+  }
+
+  /** Re-drinks kept-up potions that ran out, if they're in the bank. Prayer potions wait until prayer is low. */
+  private keepPotionsUp(context: "combat" | "skilling"): void {
+    for (const id of this.autoPotions) {
+      const p = this.potionDef(id);
+      if (!p || p.heals > 0 || this.bank.count(id) <= 0) continue;
+      if (p.prayer > 0) {
+        if (context === "combat" && this.activeBlessings.size > 0 && this.prayerPoints < this.maxPrayer * 0.25) this.drinkPotion(id, true);
+        continue;
+      }
+      if (p.context === context && !this.potionBuffs.has(id)) this.drinkPotion(id, true);
+    }
+  }
+
+  // ================================================================== prayer
+
+  get maxPrayer(): number {
+    return 10 + this.skills.level(SkillId.Prayer);
+  }
+
+  blessingDef(id: string): BlessingDef | null {
+    return this.content.blessings.find(b => b.id === id) ?? null;
+  }
+
+  /** Prayer points used per second in combat by your active blessings. */
+  get prayerDrain(): number {
+    let d = 0;
+    for (const id of this.activeBlessings) d += this.blessingDef(id)?.drain ?? 0;
+    return d;
+  }
+
+  /** Switches a blessing on or off. Null if it worked, otherwise why not. */
+  toggleBlessing(id: string): boolean {
+    const b = this.blessingDef(id);
+    if (!b) return false;
+    if (this.activeBlessings.has(id)) this.activeBlessings.delete(id);
+    else {
+      if (this.skills.level(SkillId.Prayer) < b.level) {
+        this.say(`${b.name} needs Prayer level ${b.level}.`);
+        return false;
+      }
+      this.activeBlessings.add(id);
+    }
+    this.recalcBoosts();
+    this.touch();
+    return true;
+  }
+
+  private drainPrayer(seconds: number): void {
+    if (this.activeBlessings.size === 0 || this.prayerPoints <= 0) return;
+    this.prayerPoints = Math.max(0, this.prayerPoints - this.prayerDrain * seconds);
+    if (this.prayerPoints <= 0) {
+      this.log("You've run out of prayer points. Your blessings fade until you rest or drink a prayer restore.");
+      this.recalcBoosts();
+    }
+  }
+
+  private restorePrayer(points: number): void {
+    if (this.prayerPoints >= this.maxPrayer) return;
+    const wasEmpty = this.prayerPoints <= 0;
+    this.prayerPoints = Math.min(this.maxPrayer, this.prayerPoints + points);
+    if (wasEmpty && this.prayerPoints > 0) this.recalcBoosts();
+  }
+
+  // ================================================================== farming
+
+  seedDef(id: string | null): SeedDef | null {
+    return id ? this.content.seeds.find(s => s.id === id) ?? null : null;
+  }
+
+  /** Seeds you could plant in a patch right now (the right type, your level, in the bank). */
+  seedsFor(type: PatchType): SeedDef[] {
+    return this.content.seeds.filter(s => s.type === type);
+  }
+
+  isPatchReady(p: FarmPatch): boolean {
+    return !!p.seedId && p.growLeft <= 0;
+  }
+
+  /** Real seconds until a patch is ready, at your current growth speed. */
+  patchSecondsLeft(p: FarmPatch): number {
+    return p.seedId ? Math.max(0, p.growLeft) / this.farmingSpeed : 0;
+  }
+
+  /** Luck and Agility make things grow faster. */
+  get farmingSpeed(): number {
+    return this.skillSpeed(SkillId.Farming);
+  }
+
+  /** Chance a ready crop is diseased: 30% at the seed's level, falling to 0 over 40 levels. */
+  diseaseChance(seed: SeedDef): number {
+    const over = this.skills.level(SkillId.Farming) - seed.level;
+    return clamp(0.3 * clamp(1 - over / 40, 0, 1) * Math.max(0.5, 1 - 0.03 * this.mod(Ability.Luck)), 0, 0.95);
+  }
+
+  /** Null if the seed can go in this patch now, otherwise why not. */
+  plantProblem(index: number, seedId: string): string | null {
+    const p = this.patches[index];
+    const seed = this.seedDef(seedId);
+    if (!p || !seed) return "Unknown patch or seed.";
+    if (!this.character.creationComplete) return "Finish creating your character first.";
+    if (p.seedId) return "Something is already growing there.";
+    if (seed.type !== p.type) return `${seed.name} go in ${PatchTypes.name(seed.type).toLowerCase()}s.`;
+    if (this.skills.level(SkillId.Farming) < seed.level) return `${seed.name} need Farming level ${seed.level}.`;
+    if (this.bank.count(seed.id) <= 0) return `You have no ${seed.name.toLowerCase()} in your bank.`;
+    return null;
+  }
+
+  plant(index: number, seedId: string): boolean {
+    const problem = this.plantProblem(index, seedId);
+    if (problem) {
+      this.say(problem);
+      return false;
+    }
+    const seed = this.seedDef(seedId)!;
+    this.bank.remove(seed.id, 1);
+    const p = this.patches[index];
+    p.seedId = seed.id;
+    p.growLeft = seed.growSeconds;
+    this.gainSkillXp(SkillId.Farming, seed.plantXp);
+    this.touch();
+    return true;
+  }
+
+  /** Harvests a ready patch into the bank. Returns the number of items gathered (0 if it was diseased). */
+  harvest(index: number, quiet = false): number {
+    const p = this.patches[index];
+    const seed = p ? this.seedDef(p.seedId) : null;
+    if (!p || !seed || !this.isPatchReady(p)) return 0;
+    p.seedId = null;
+    p.growLeft = 0;
+    let gathered = 0;
+    if (this.rng.nextDouble() < this.diseaseChance(seed)) {
+      if (!quiet) this.say(`Your ${seed.name.toLowerCase().replace(/ seeds$/, "")} was diseased. Nothing to harvest.`);
+    } else {
+      const bonus = Math.max(0, Math.floor((this.skills.level(SkillId.Farming) - seed.level) / 15));
+      gathered = this.rng.next(seed.yieldMin, seed.yieldMax + 1) + bonus;
+      this.store(seed.product, gathered, null);
+      this.gainSkillXp(SkillId.Farming, seed.harvestXp * gathered);
+      if (!quiet) this.say(`You harvest ${gathered} x ${this.def(seed.product)?.name ?? seed.product}.`);
+    }
+    if (p.auto && this.bank.count(seed.id) > 0 && this.skills.level(SkillId.Farming) >= seed.level) this.plant(index, seed.id);
+    this.touch();
+    return gathered;
+  }
+
+  setPatchAuto(index: number, auto: boolean): void {
+    const p = this.patches[index];
+    if (!p) return;
+    p.auto = auto;
+    this.touch();
+  }
+
+  /** Pulls up whatever is growing (the seed is lost). */
+  clearPatch(index: number): void {
+    const p = this.patches[index];
+    if (!p || !p.seedId) return;
+    p.seedId = null;
+    p.growLeft = 0;
+    this.touch();
+  }
+
+  /** Buys seeds from the seed merchant. */
+  buySeeds(seedId: string, count: number): boolean {
+    const seed = this.seedDef(seedId);
+    if (!seed || seed.price <= 0 || count <= 0) return false;
+    const cost = seed.price * count;
+    if (this.gold < cost) {
+      this.say(`${count} ${seed.name.toLowerCase()} cost ${fmt(cost)} gold.`);
+      return false;
+    }
+    if (!this.bank.add(seed.id, count)) {
+      this.say("Your bank is full.");
+      return false;
+    }
+    this.gold -= cost;
+    this.touch();
+    return true;
+  }
+
+  /** Grows every patch. Patches set to auto harvest and replant themselves. */
+  private tickFarm(seconds: number): void {
+    const speed = this.farmingSpeed;
+    for (let i = 0; i < this.patches.length; i++) {
+      const p = this.patches[i];
+      if (!p.seedId || p.growLeft <= 0) continue;
+      p.growLeft -= seconds * speed;
+      if (p.growLeft > 0) continue;
+      const seed = this.seedDef(p.seedId);
+      if (p.auto) this.harvest(i, false);
+      else if (seed) this.say(`Your ${seed.name.toLowerCase().replace(/ seeds$/, "").replace(/ sapling$/, " tree")} is ready to harvest (Farm tab).`);
+      this.touch();
+    }
+  }
+
+  /** XP outside the activity loop (farming), with the usual multipliers and level-up messages. */
+  private gainSkillXp(skill: SkillId, baseXp: number): void {
+    const xp = baseXp * this.xpMultiplier;
+    const levels = this.skills.addXp(skill, xp);
+    this.onXpGained.emit(skill, xp);
+    if (levels > 0) this.say(`Level up! ${SkillInfo.name(skill)} is now level ${this.skills.level(skill)}.`);
+    this.giveCharacterXp(xp);
   }
 
   // ================================================================== quests
@@ -2389,7 +2799,13 @@ export class EmberfallGame {
     save.magicStance = this.stances[CombatStyle.Magic];
     save.playerHp = this.playerHp;
     save.mana = this.mana;
-    save.combatMonsterId = this.combatTarget ? this.combatTarget.id : null;
+    save.combatMonsterId = this.huntTarget ? this.huntTarget.id : this.combatTarget ? this.combatTarget.id : null;
+    save.potionBuffs = [...this.potionBuffs].map(([id, left]) => ({ id, left }));
+    save.autoPotions = [...this.autoPotions];
+    save.prayerPoints = this.prayerPoints;
+    save.blessings = [...this.activeBlessings];
+    save.bonfireLeft = this.bonfireLeft;
+    save.patches = this.patches.map(p => ({ seedId: p.seedId, growLeft: p.growLeft, auto: p.auto }));
     save.selectedSpellId = this.selectedSpellId;
     save.autoEatThreshold = this.autoEatThreshold;
     save.kills = [...this.kills].map(([monster, count]) => ({ monster, count }));
@@ -2463,7 +2879,24 @@ export class EmberfallGame {
       if ((save.playerHp ?? 0) > 0) this.playerHp = Math.min(this.maxHitpoints, save.playerHp!);
       this.mana = clamp(save.mana ?? 0, 0, this.maxMana);
     }
+    this.potionBuffs.clear();
+    for (const b of save.potionBuffs ?? []) if (this.potionDef(b.id) && b.left > 0) this.potionBuffs.set(b.id, b.left);
+    this.autoPotions.clear();
+    for (const id of save.autoPotions ?? []) if (this.potionDef(id)) this.autoPotions.add(id);
+    this.activeBlessings.clear();
+    for (const id of save.blessings ?? []) if (this.blessingDef(id)) this.activeBlessings.add(id);
+    this.prayerPoints = clamp(save.prayerPoints ?? this.maxPrayer, 0, this.maxPrayer);
+    this.bonfireLeft = Math.max(0, save.bonfireLeft ?? 0);
+    this.patches.forEach((p, i) => {
+      const ps = save.patches?.[i];
+      const seed = ps ? this.seedDef(ps.seedId) : null;
+      p.seedId = seed && seed.type === p.type ? seed.id : null;
+      p.growLeft = p.seedId ? Math.max(0, ps!.growLeft ?? 0) : 0;
+      p.auto = ps ? ps.auto !== false : true;
+    });
+    this.recalcBoosts();
     this.combatTarget = this.content.monsters.get(save.combatMonsterId);
+    this.huntTarget = this.combatTarget;
     if (this.combatTarget && !this.isUnlocked(this.combatTarget)) this.combatTarget = null;
 
     // Travel. Saves from before regions start wherever their current activity or fight is.
