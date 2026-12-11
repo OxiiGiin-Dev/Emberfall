@@ -37,6 +37,9 @@ export function setup(classId: string, L: number, seed = 9): EmberfallGame {
   const skills = p.style === "melee" ? [SkillId.Attack, SkillId.Strength] : p.style === "ranged" ? [SkillId.Archery] : [SkillId.Magic];
   for (const s of [...skills, SkillId.Defense, SkillId.Vitality, SkillId.Prayer]) g.skills.addXp(s, XpTable.xpForLevel(L));
   g.character.addXp(XpTable.xpForLevel(L)); g.skills.addXp(SkillId.Slayer, XpTable.xpForLevel(99));
+  // Spend level-up points on the class's three abilities in turn, as a player would.
+  for (let i = 0; g.character.availablePoints > 0 && i < 300; i++) g.increaseAbility(p.abilities[i % 3]);
+  g.confirmAbilities();
   g.chooseClass(classId); g.chooseAncestry(p.ancestry);
   const t = T(L);
   const eq = (id: string) => c.items.contains(id) && (g.bank.add(id, 1), g.equipItem(id));
@@ -65,13 +68,14 @@ export function setup(classId: string, L: number, seed = 9): EmberfallGame {
 
 export function fight(g: EmberfallGame, mid: string, seconds = SECONDS) {
   const m = c.monsters.get(mid)!; g.region = g.monsterRegion(m) ?? g.region;
-  let deaths = 0; g.onMessage.on(x => { if (x.startsWith("You were defeated")) deaths++; });
+  let deaths = 0, eats = 0; g.onMessage.on(x => { if (x.startsWith("You were defeated")) deaths++; });
+  g.onCombatLog.on(x => { if (x.startsWith("You eat")) eats++; });
   const foodCount = () => { let n = 0; for (let i = 0; i < g.bank.usedSlots; i++) { const s = g.bank.get(i); if (s.itemId.startsWith("cooked_")) n += s.count; } return n; };
   const f = foodCount();
   g.startCombat(mid);
   for (let t = 0; t < seconds; t += 10) { g.tick(10); if (!g.inCombat) g.startCombat(mid); }
   const f2 = foodCount();
-  return { kills: Math.round(g.killCount(mid) * 3600 / seconds), deaths, food: f - f2 };
+  return { kills: Math.round(g.killCount(mid) * 3600 / seconds), deaths, food: f - f2, eats };
 }
 
 if ((import.meta as { main?: boolean }).main) {

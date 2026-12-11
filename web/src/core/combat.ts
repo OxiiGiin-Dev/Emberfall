@@ -1,4 +1,5 @@
 import { Ability, AbilityInfo, CombatStyle, ItemAmount, Rng, SkillId, SkillInfo } from "./basics";
+import { DamageType, DamageTypeNames } from "./dnd";
 import { DotInfo, DotKind } from "./dots";
 
 export { CombatStyle };
@@ -133,9 +134,10 @@ export class MonsterAbility {
   chance = 1;
   /** Regenerate: HP per second. Enrage: HP share it triggers at. Drain: share healed. Multiattack: attacks. */
   value = 0;
-  stopStyle = CombatStyle.None;
-  /** Poison-kind abilities: which damage over time they cause (poison, bleeding or burning). */
-  dot = DotKind.Poison;
+  /** Regenerate: damage of this type stops it for a while (null: nothing does). */
+  stopType: DamageType | null = null;
+  /** Poison-kind abilities: which lingering effect they cause (its damage type). */
+  dot: DotKind = DotKind.Poison;
 
   constructor(init?: Partial<MonsterAbility>) {
     if (init) Object.assign(this, init);
@@ -146,10 +148,10 @@ export class MonsterAbility {
     const save = AbilityInfo.shortName(this.save);
     switch (this.kind) {
       case MonsterAbilityKind.Poison:
-        return `${this.name}: ${pct(this.chance)} of hits leave you ${DotInfo.state(this.dot)} (${Dice.text(this.diceCount, this.diceSides)} every 2s for ${this.seconds}s${this.dot === DotKind.Bleed ? ", stacks" : ""}). ${save} save DC ${this.dc} resists.`;
+        return `${this.name}: ${pct(this.chance)} of hits leave you ${DotInfo.state(this.dot)} (${Dice.text(this.diceCount, this.diceSides)} every 2s for ${this.seconds}s${DotInfo.maxStacks(this.dot) > 1 ? ", stacks" : ""}). ${save} save DC ${this.dc} resists.`;
       case MonsterAbilityKind.Regenerate:
         return `${this.name}: heals ${this.value} HP a second` +
-          (this.stopStyle !== CombatStyle.None ? `. ${CombatStyles.name(this.stopStyle)} damage stops it for ${this.seconds}s.` : ".");
+          (this.stopType !== null ? `. ${DamageTypeNames[this.stopType]} damage stops it for ${this.seconds}s.` : ".");
       case MonsterAbilityKind.Enrage:
         return `${this.name}: below ${pct(this.value)} HP it hits 50% harder and 30% faster.`;
       case MonsterAbilityKind.Breath:
@@ -177,8 +179,14 @@ export class MonsterDef {
   damageBonus = 0;
   attackSeconds = 2.4;
   saveBonus = 0;
-  weakness = CombatStyle.None;
-  resistance = CombatStyle.None;
+  /** Its role (brute, skirmisher, tank, caster, swarm): sets its stats from its level. See bestiary.ts. */
+  role: import("./bestiary").Role = "brute";
+  /** The damage type of its attacks. */
+  attackType: DamageType = DamageType.Bludgeoning;
+  /** Damage types it takes 50% more from, half from, or nothing from. */
+  vulnerable: DamageType[] = [];
+  resistant: DamageType[] = [];
+  immune: DamageType[] = [];
   goldMin = 0;
   goldMax = 0;
   drops: DropDef[] = [];

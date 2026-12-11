@@ -14,6 +14,8 @@ export interface SpellExtra {
   area?: boolean;
   /** Attack spells: a condition the target gets on a failed save (or on a hit for attack-roll spells). */
   inflicts?: { condition: Condition; seconds: number; save?: Ability };
+  /** Attack spells: chance to leave the type's lingering effect (default 15% cantrips, 30% others, 40% area). */
+  dotChance?: number;
   /** Attack spells: heal this share of the damage dealt. */
   drain?: number;
   /** Support spells: what it does and when it's cast. */
@@ -31,11 +33,11 @@ export interface SpellExtra {
 /** Extra rules for every spell, the original seven included. */
 export const SpellExtras: Record<string, SpellExtra> = {
   ember_bolt: { type: DamageType.Fire },
-  arcane_darts: { type: DamageType.Physical },
+  arcane_darts: { type: DamageType.Force },
   frost_lance: { type: DamageType.Cold },
-  searing_rays: { type: DamageType.Fire },
+  searing_rays: { type: DamageType.Fire, dotChance: 0.4 },
   thunderburst: { type: DamageType.Lightning, area: true, inflicts: { condition: Condition.Prone, seconds: 4 } },
-  firestorm: { type: DamageType.Fire, area: true },
+  firestorm: { type: DamageType.Fire, area: true, dotChance: 1 },
   starfall: { type: DamageType.Radiant, area: true },
   // cantrips
   poison_spray: { type: DamageType.Poison },
@@ -50,24 +52,32 @@ export const SpellExtras: Record<string, SpellExtra> = {
   ice_storm: { type: DamageType.Cold, sigil: "frost_sigil", area: true, inflicts: { condition: Condition.Prone, seconds: 3 } },
   cone_of_cold: { type: DamageType.Cold, sigil: "frost_sigil", area: true },
   chain_lightning: { type: DamageType.Lightning, sigil: "storm_sigil", area: true },
-  disintegrate: { type: DamageType.Physical, sigil: "star_sigil" },
+  disintegrate: { type: DamageType.Force, sigil: "star_sigil" },
   sunburst: { type: DamageType.Radiant, sigil: "star_sigil", area: true, inflicts: { condition: Condition.Blinded, seconds: 6 } },
   meteor_swarm: { type: DamageType.Fire, sigil: "star_sigil", area: true },
   // support: healing
-  cure_wounds: { type: DamageType.Physical, sigil: "arcane_sigil", use: "heal", healDicePer10: 2, below: 0.5 },
-  mass_heal: { type: DamageType.Physical, sigil: "star_sigil", use: "heal", healShare: 0.4, below: 0.4 },
+  cure_wounds: { type: DamageType.Force, sigil: "arcane_sigil", use: "heal", healDicePer10: 2, below: 0.5 },
+  mass_heal: { type: DamageType.Force, sigil: "star_sigil", use: "heal", healShare: 0.4, below: 0.4 },
   // support: buffs
-  shield_of_faith: { type: DamageType.Physical, sigil: "arcane_sigil", use: "buff", seconds: 30 },
-  mirror_image: { type: DamageType.Physical, sigil: "arcane_sigil", use: "buff", seconds: 60 },
-  haste: { type: DamageType.Physical, sigil: "storm_sigil", use: "buff", seconds: 20 },
-  stoneskin: { type: DamageType.Physical, sigil: "storm_sigil", use: "buff", seconds: 30 },
+  shield_of_faith: { type: DamageType.Force, sigil: "arcane_sigil", use: "buff", seconds: 30 },
+  mirror_image: { type: DamageType.Force, sigil: "arcane_sigil", use: "buff", seconds: 60 },
+  haste: { type: DamageType.Force, sigil: "storm_sigil", use: "buff", seconds: 20 },
+  stoneskin: { type: DamageType.Force, sigil: "storm_sigil", use: "buff", seconds: 30 },
   // support: control
-  sleep: { type: DamageType.Physical, sigil: "arcane_sigil", use: "control", control: { stun: 2, save: Ability.Wisdom, maxLevel: 50 } },
-  web: { type: DamageType.Physical, sigil: "arcane_sigil", use: "control", control: { condition: Condition.Restrained, seconds: 8, save: Ability.Dexterity } },
-  blindness: { type: DamageType.Physical, sigil: "arcane_sigil", use: "control", control: { condition: Condition.Blinded, seconds: 10, save: Ability.Constitution } },
-  fear: { type: DamageType.Physical, sigil: "storm_sigil", use: "control", control: { condition: Condition.Frightened, seconds: 10, save: Ability.Wisdom } },
-  hold_monster: { type: DamageType.Physical, sigil: "star_sigil", use: "control", control: { stun: 3, save: Ability.Wisdom } },
+  sleep: { type: DamageType.Force, sigil: "arcane_sigil", use: "control", control: { stun: 2, save: Ability.Wisdom, maxLevel: 50 } },
+  web: { type: DamageType.Force, sigil: "arcane_sigil", use: "control", control: { condition: Condition.Restrained, seconds: 8, save: Ability.Dexterity } },
+  blindness: { type: DamageType.Force, sigil: "arcane_sigil", use: "control", control: { condition: Condition.Blinded, seconds: 10, save: Ability.Constitution } },
+  fear: { type: DamageType.Force, sigil: "storm_sigil", use: "control", control: { condition: Condition.Frightened, seconds: 10, save: Ability.Wisdom } },
+  hold_monster: { type: DamageType.Force, sigil: "star_sigil", use: "control", control: { stun: 3, save: Ability.Wisdom } },
 };
+
+/** Chance an attack spell leaves its lingering effect (burning, frostbite, shock...) on the target. */
+export function spellDotChance(s: SpellDef): number {
+  if (s.support) return 0;
+  const x = SpellExtras[s.id];
+  if (x?.dotChance !== undefined) return x.dotChance;
+  return s.isCantrip ? 0.15 : x?.area ? 0.4 : 0.3;
+}
 
 /** Seconds before a control spell is tried again on the same fight after it's cast. */
 export const ControlRetrySeconds = 8;

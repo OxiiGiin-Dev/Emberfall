@@ -16,6 +16,7 @@ import { applyBalance } from "./balance";
 import { addDungeons } from "./dungeons";
 import { addLateGame } from "./endgame";
 import { addSpellbook } from "./spellbook";
+import { DamageType } from "./dnd";
 import { addWeapons } from "./weapons";
 import { Charms, Familiars, pouchId } from "./summoning";
 import { SlayerTrinkets } from "./slayer";
@@ -740,13 +741,13 @@ function addMonsters(c: GameContent): void {
   m(Regions.Cinderwood, "bandit_archer", "Bandit archer", 20, 70, 14, 6, 1, 10, 1, 2.2, 2, melee, ranged, 15, 40,
     "Keeps to the treeline. Close the gap.", [], drop("iron_arrows", 10, 25, 0.25), drop("ash_shortbow", 1, 1, 0.03), drop("wolf_pelt", 1, 1, 0.1));
   m(Regions.Cinderwood, "charred_treant", "Charred treant", 31, 150, 14, 7, 2, 8, 2, 3.2, 3, magic, ranged, 10, 30,
-    "A burnt old tree that walks. Still flammable.", [regenerate("Sap", 2, CombatStyle.Magic, 5)],
+    "A burnt old tree that walks. Still flammable.", [regenerate("Sap", 2, DamageType.Fire, 5)],
     drop("cedar_logs", 2, 5, 0.4), drop("pine_logs", 2, 4, 0.3));
 
   m(Regions.Duskmire, "drowned_sailor", "Drowned sailor", 36, 160, 14, 7, 2, 6, 3, 2.6, 3, magic, ranged, 30, 70,
     "Still wet. Still angry.", [drain("Cold grasp", 0.3)], drop("raw_carp", 1, 3, 0.25), drop("uncut_garnet", 1, 1, 0.03));
   m(Regions.Duskmire, "swamp_hydra", "Swamp hydra", 50, 280, 15, 9, 2, 8, 3, 2.6, 5, magic, melee, 60, 150,
-    "Cut off a head and two more grow. Burn the stumps.", [multiattack("Many heads", 3), regenerate("Regrowth", 3, CombatStyle.Magic, 5)],
+    "Cut off a head and two more grow. Burn the stumps.", [multiattack("Many heads", 3), regenerate("Regrowth", 3, DamageType.Fire, 5)],
     drop("troll_hide", 1, 1, 0.2), drop("raw_glowfin", 1, 2, 0.2));
 
   m(Regions.Greyspire, "frost_wolf", "Frost wolf", 51, 240, 15, 10, 2, 6, 3, 2.0, 5, magic, ranged, 50, 120,
@@ -780,7 +781,6 @@ function addMonsters(c: GameContent): void {
     drop("emberheart_ingot", 1, 1, 0.08), drop("drake_scale", 1, 3, 0.4), drop("drake_heart", 1, 1, 0.1));
 
   // Every monster has something it's weak to.
-  c.monsters.get("field_rat")!.weakness = melee;
 }
 
 function addBosses(c: GameContent): void {

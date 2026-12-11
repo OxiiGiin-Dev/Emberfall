@@ -4,7 +4,6 @@ import { CombatStyle } from "./combat";
 import type { GameContent } from "./content";
 import { Metals, bonus, weaponDice } from "./content";
 import { DamageType, ElementalGear } from "./dnd";
-import { CreatureFamily } from "./slayer";
 
 // ------------------------------------------------------------------ properties
 
@@ -18,14 +17,6 @@ export const PropText: Record<WeaponProp, string> = {
   versatile: "Versatile: one die size bigger with your off-hand free (no shield).",
   reach: "Reach: you strike first. Each new foe's first attack comes 1.5 seconds later.",
 };
-
-/** Each damage kind does 15% more to these kinds of creature. */
-export const KindStrongVs: Record<DamageKind, CreatureFamily[]> = {
-  slashing: ["Plant", "Humanoid", "Goblinoid"],
-  piercing: ["Beast", "Vermin", "Dragon"],
-  bludgeoning: ["Undead", "Construct", "Elemental", "Giant"],
-};
-export const KindBonus = 0.15;
 
 interface Kind { props: WeaponProp[]; kind: DamageKind }
 /** Weapon properties by item id suffix (the metal or wood prefix doesn't matter). */

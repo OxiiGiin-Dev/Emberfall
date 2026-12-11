@@ -47,7 +47,7 @@ export const TutorialSteps: readonly TutorialStep[] = [
     hint: "Fishing gives raw fish; Cooking turns them into food. Food in your bank is eaten automatically in fights.",
     done: g => g.actionCounts[SkillId.Cooking] >= 5 },
   { id: "fight", title: "Win a fight", tab: "combat", gold: 100, items: [],
-    hint: "Combat tab: fight a field rat. Pick a training stance to choose which skill gets the XP.",
+    hint: "Combat tab: fight a field rat. The chips on each card show what it's vulnerable to (▲), resists (▼) and is immune to (✕): rats take extra bludgeoning and fire. Pick a training stance to choose which skill gets the XP.",
     done: g => g.combatKills > 0 },
   { id: "quest", title: "Take a quest", tab: "quests", gold: 50, items: [],
     hint: "The Quests tab has tasks for gold, XP and bonus feats. Start with Rats in the Grain.",

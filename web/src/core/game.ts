@@ -21,17 +21,16 @@ import {
   EncounterChance, Encounters, ExtraAttunementLevel, Factions, FactionRanks, IdentifyBaseDC, IdentifyCooldownSeconds, InspireUse, LegendaryActionChance,
   MaxInspiration, MinEncounterTrip, RemoveCursePrayer, RepGoldPerRank, RepPerAction, RepPerDungeon, RepPerEncounter, RepPerQuest, RepPerSlayerTask,
   RepXpPerRank, SageFeeShare, StabiliseShare, UnidentifiedPrefix,
-  conditionAttackOf, factionRank, isUniqueText, legendaryCount, typeMultiplier, BossMinions, CleaveShare, PackChance, PackFamilies,
-} from "./dnd";
+  conditionAttackOf, factionRank, isUniqueText, legendaryCount, typeMultiplier, BossMinions, CleaveShare, PackChance, PackFamilies, affinityTag } from "./dnd";
 import { FactionReward, FactionRewards } from "./endgame";
-import { ControlRetrySeconds, MirrorImageChance, MirrorImages, SpellExtras } from "./spellbook";
-import { DisarmedDamage, DisarmedSeconds, KindBonus, KindStrongVs, Maneuvers, ReactionSeconds, Reactions, SuperiorityRecharge, hasProp, weaponKind } from "./weapons";
+import { ControlRetrySeconds, MirrorImageChance, MirrorImages, SpellExtras, spellDotChance } from "./spellbook";
+import { DisarmedDamage, DisarmedSeconds, Maneuvers, ReactionSeconds, Reactions, SuperiorityRecharge, hasProp, weaponKind } from "./weapons";
 import { AncestryChangeFactor, Ancestries, AncestryDef, ClassChangeCostPerLevel, ClassChangeMinimum, ClassDef, Classes } from "./classes";
 import { CharismaDiscount, DemandBonus, MarkUp, Markets, MaxDiscount, RankDiscount, demandOf, marketFor } from "./market";
 import { DangerBonusPerLevel, MaxDangerBonus, MaxStreakBonus, StreakBonusPerKill } from "./dnd";
 import { FamiliarDef, FamiliarReviveShare, FamiliarTargetChance, Familiars, LegacyCompanionRefund, familiarMaxHp, pouchId } from "./summoning";
 import { BossTaskKills, SlayerHelmParts, slayerTokens, MaxSlayerBlocks, SlayerMaster, SlayerMasters, SlayerRewards, SlayerTrinket, SlayerTrinkets, familyOf, slayerLock, slayerRequirement, streakMultiplier, trinketFor } from "./slayer";
-import { Dot, DotInfo, DotKind, SpellBurns, addDot, describeDots, makeDot, nextDotTick, tickDots } from "./dots";
+import { Dot, DotEffects, DotInfo, DotKind, addDot, describeDots, hasDot, lingeringDice, makeDot, nextDotTick, tickDots } from "./dots";
 import { Altar, BuildCost, HouseBonus, HouseRegion, HouseTierDef, HouseTiers, RoomDef, Rooms, BuildTierDef, HotspotDef } from "./house";
 import { ImbueCost, ImbueEffects, imbueCost, imbuePower, imbuedId, isImbuable } from "./jewellery";
 import { BlessingDef, BonePrayer, BoneXp, EliteChance, EliteUnlockKills, GatherLimits, GatherWindowSeconds, PatchType, PatchTypes, PotionDef, SeedDef } from "./expansion";
@@ -972,7 +971,8 @@ export class EmberfallGame {
       * (this.feats.has(PassiveStat.KsGlassCannon) ? 1.4 : 1)
       * (this.isActive(ActiveSkills.HuntersMark) ? 1.2 : 1)
       * (this.maskActive ? 1.1 : 1)
-      * (1 + (this.combatTarget ? this.monsterLore(this.combatTarget) : 0));
+      * (1 + (this.combatTarget ? this.monsterLore(this.combatTarget) : 0))
+      * (hasDot(this.playerDots, DotKind.Poison) ? 1 - DotEffects.poisonWeaken : 1);
   }
 
   /** Monster lore: +1% damage against a monster per 100 of it you've killed (elites count), up to +10%. */
@@ -1042,6 +1042,7 @@ export class EmberfallGame {
     return 10 + Math.min(this.dexCapForAC, this.mod(Ability.Dexterity)) + Math.floor(this.gearDefense() / 6)
       + Math.floor(this.skills.level(SkillId.Defense) / 10) + this.passiveInt(PassiveStat.ArmorClass)
       + (this.isActive(ActiveSkills.Shield) ? 5 : 0) + (this.unarmedStance === 2 ? 2 : 0) - this.curseStacks
+      - (hasDot(this.playerDots, DotKind.Puncture)?.stacks ?? 0) * DotEffects.punctureAc
       // Mage Armour: casting without heavy armour on.
       + (this.style === CombatStyle.Magic && this.heaviestArmour !== ArmourWeight.Heavy ? 3 : 0)
       + (this.spellBuffUp("shield_of_faith") ? 2 : 0);
@@ -1152,7 +1153,7 @@ export class EmberfallGame {
   }
 
   get evasion(): number {
-    if (this.feats.has(PassiveStat.KsUnwavering)) return 0;
+    if (this.feats.has(PassiveStat.KsUnwavering) || hasDot(this.playerDots, DotKind.Sear)) return 0;
     return clamp(0.02 * this.mod(Ability.Agility) + this.passive(PassiveStat.Evasion) + (this.isActive(ActiveSkills.PatientDefense) ? 0.3 : 0), 0, 0.6);
   }
 
@@ -1990,10 +1991,14 @@ export class EmberfallGame {
     addDot(this.playerDots, dot);
   }
 
-  /** Your DoT lands on the target. Poison allows a save against your DC. */
+  /** Your DoT lands on the target. Poison allows a save against your DC; an immune target ignores it. */
   inflictDot(kind: DotKind, name: string, count: number, sides: number, bonus: number, seconds: number, stacks: number, style: CombatStyle): boolean {
     const t = this.combatTarget;
     if (!t || !this.monsterAlive) return false;
+    if (typeMultiplier(t, kind) === 0) {
+      this.log(`${name}: the ${t.name} is immune to ${DamageTypeNames[kind].toLowerCase()}.`);
+      return false;
+    }
     if (kind === DotKind.Poison) {
       const dc = 8 + EmberfallGame.proficiency(this.styleLevel(style === CombatStyle.None ? CombatStyle.Melee : style)) + Math.max(this.mod(Ability.Dexterity), this.mod(Ability.Intelligence));
       const save = this.rng.next(1, 21) + t.saveBonus;
@@ -2011,14 +2016,26 @@ export class EmberfallGame {
     if (this.playerDots.length && !this.dying) tickDots(this.playerDots, seconds, this.rng, (d, dmg) => {
       if (!this.inCombat || this.dying) return;
       const amount = Math.max(1, Math.round(dmg * (d.kind === DotKind.Burn ? this.fireProtection : d.kind === DotKind.Poison && this.ancestryId === "dwarf" ? 0.5 : 1)));
-      this.takeDamage(amount, `${DotInfo.name(d.kind)} (${d.name}): you take ${amount}.`, d.name.toLowerCase());
+      if (d.kind === DotKind.Shock) this.playerTimer += DotEffects.shockDelay;
+      this.takeDamage(amount, `${DotInfo.name(d.kind)} (${d.name}): you take ${amount}${d.kind === DotKind.Shock ? " and flinch" : ""}.`, d.name.toLowerCase());
     });
     if (this.monsterAlive && this.monsterDots.length) tickDots(this.monsterDots, seconds, this.rng, (d, dmg) => {
       if (!this.inCombat || !this.monsterAlive) return;
-      const type = d.kind === DotKind.Burn ? DamageType.Fire : d.kind === DotKind.Poison ? DamageType.Poison : DamageType.Physical;
-      dmg = Math.max(1, Math.round(dmg * typeMultiplier(this.combatTarget!, type)));
-      this.log(`${DotInfo.name(d.kind)} (${d.name}): the ${this.combatTarget!.name} takes ${dmg}.`);
-      this.dealDamage(d.style === CombatStyle.None ? CombatStyle.Melee : d.style, dmg, false);
+      const t = this.combatTarget!;
+      dmg = Math.round(dmg * typeMultiplier(t, d.kind));
+      if (dmg <= 0) return;
+      if (d.kind === DotKind.Shock) this.monsterTimer += DotEffects.shockDelay;
+      this.log(`${DotInfo.name(d.kind)} (${d.name}): the ${t.name} takes ${dmg}${affinityTag(t, d.kind)}${d.kind === DotKind.Shock ? " and flinches" : ""}.`);
+      // Burning spreads to others in the fight.
+      if (d.kind === DotKind.Burn && this.rng.nextDouble() < DotEffects.burnSpread) {
+        const a = this.adds.find(x => x.hp > 0 && typeMultiplier(x.def, DamageType.Fire) > 0);
+        if (a) {
+          const spread = Math.max(1, Math.round(dmg * typeMultiplier(a.def, DamageType.Fire) / Math.max(0.5, typeMultiplier(t, DamageType.Fire))));
+          a.hp = Math.max(0, a.hp - spread);
+          this.log(`The flames spread to the ${a.def.name.toLowerCase()} for ${spread}${a.hp <= 0 ? " (falls)" : ""}.`);
+        }
+      }
+      this.dealDamage(d.style === CombatStyle.None ? CombatStyle.Melee : d.style, dmg, false, false, d.kind);
     });
   }
 
@@ -2056,7 +2073,12 @@ export class EmberfallGame {
 
   private get monsterAttackSeconds(): number {
     const t = this.combatTarget!;
-    return this.monsterEnraged ? t.attackSeconds / 1.3 : t.attackSeconds;
+    return (this.monsterEnraged ? t.attackSeconds / 1.3 : t.attackSeconds) * this.dotSlow(this.monsterDots);
+  }
+
+  /** Concussion and frostbite slow attacks. */
+  private dotSlow(list: Dot[]): number {
+    return (hasDot(list, DotKind.Concussion) ? 1 + DotEffects.concussionSlow : 1) * (hasDot(list, DotKind.Frostbite) ? 1 + DotEffects.frostbiteSlow : 1);
   }
 
   get inCombat(): boolean {
@@ -2070,7 +2092,7 @@ export class EmberfallGame {
   get playerAttackSeconds(): number {
     const w = this.weapon;
     const base = w && w.style !== CombatStyle.None ? w.attackSeconds : this.unarmedStance === 1 ? 2.4 * 1.15 : 2.4;
-    return base / this.attackSpeed;
+    return (base / this.attackSpeed) * this.dotSlow(this.playerDots);
   }
 
   get playerSwingProgress(): number {
@@ -2205,7 +2227,10 @@ export class EmberfallGame {
     const hunt = this.huntTarget ?? this.combatTarget!;
     let t = hunt;
     const eliteChance = EliteChance * (this.slayerUnlocks.has("elite_hunter") && this.isOnTask(hunt) ? 3 : 1);
-    if (!this.dungeonRun && !hunt.eliteOf && hunt.eliteId && this.rng.nextDouble() < eliteChance) {
+    // Elites only turn up once you're within a few levels of them, so a new character isn't ambushed.
+    const elite = hunt.eliteId ? this.content.monsters.get(hunt.eliteId) : null;
+    const ready = !!elite && this.combatLevel >= elite.level - 4;
+    if (!this.dungeonRun && !hunt.eliteOf && ready && this.rng.nextDouble() < eliteChance) {
       t = this.content.monsters.get(hunt.eliteId) ?? hunt;
       if (t !== hunt) this.log(`An ${t.name.toLowerCase()} appears!`);
     }
@@ -2299,7 +2324,8 @@ export class EmberfallGame {
     const hit: string[] = [];
     for (const a of this.adds) {
       if (a.hp <= 0) continue;
-      const d = Math.max(1, Math.round(amount * typeMultiplier(a.def, type)));
+      const d = Math.round(amount * typeMultiplier(a.def, type));
+      if (d <= 0) continue;
       a.hp = Math.max(0, a.hp - d);
       hit.push(`${a.def.name.toLowerCase()} ${d}${a.hp <= 0 ? " (falls)" : ""}`);
     }
@@ -2401,7 +2427,7 @@ export class EmberfallGame {
   private regenerate(seconds: number): void {
     this.tickActiveSkills(seconds);
     this.tickConditions(seconds);
-    this.regen += seconds * this.hpRegenPerSecond;
+    this.regen += seconds * this.hpRegenPerSecond * (hasDot(this.playerDots, DotKind.Rot) ? 1 - DotEffects.rotHealing : 1);
     if (this.regen >= 1) {
       const whole = Math.floor(this.regen);
       this.regen -= whole;
@@ -2411,7 +2437,7 @@ export class EmberfallGame {
     const t = this.combatTarget;
     if (!this.monsterAlive || !t) return;
     const regen = t.findAbility(MonsterAbilityKind.Regenerate);
-    if (!regen) return;
+    if (!regen || hasDot(this.monsterDots, DotKind.Rot)) return;
     if (this.regenBlocked > 0) {
       this.regenBlocked -= seconds;
       return;
@@ -2434,13 +2460,6 @@ export class EmberfallGame {
       return this.playerSave(ability, dc, false);
     }
     return { saved, total };
-  }
-
-  private styleMultiplier(style: CombatStyle): number {
-    const t = this.combatTarget!;
-    if (t.weakness === style) return 1.25;
-    if (t.resistance === style) return 0.75;
-    return 1;
   }
 
   /** True while your attacks roll with advantage (Reckless Attack, Faerie Fire). */
@@ -2551,31 +2570,28 @@ export class EmberfallGame {
       extra += maneuver.die;
       extras.push(`${maneuver.name} +${maneuver.die}`);
     }
-    if (strikes && melee && this.pendingStrikes.delete(ActiveSkills.DivineSmite)) {
-      const d = Dice.roll(this.rng, 2 + Math.floor(this.skills.level(SkillId.Attack) / 30), 8);
-      extra += d;
-      extras.push(`smite +${d}`);
-    }
     if (strikes && this.pendingStrikes.delete(ActiveSkills.SneakAttack)) {
       const d = Dice.roll(this.rng, 1 + Math.floor(this.styleLevel(style) / 15), 6);
       extra += d;
       extras.push(`sneak attack +${d}`);
     }
-    if (melee && this.classId === "paladin" && this.character.level >= 10) {
-      const d = Math.round(Dice.roll(this.rng, 1, 8) * typeMultiplier(t, DamageType.Radiant));
-      extra += d;
-      extras.push(`radiant +${d}`);
-    }
-    if (this.isActive(ActiveSkills.Hex)) {
-      const d = Dice.roll(this.rng, 1, 6);
-      extra += d;
-      extras.push(`hex +${d}`);
-    }
+    // The weapon's own damage, by its type (slashing, piercing or bludgeoning).
+    const physType = this.weaponDamageType(style);
+    const physMult = typeMultiplier(t, physType);
     let damage = Math.max(1, dice + extra + this.damageBonus(style));
     if (r.crit) damage = Math.round(damage * this.critDamage);
-    const kind = this.kindBonus(style);
-    if (kind.mult > 1) extras.push(kind.text);
-    damage = Math.max(1, Math.round(damage * this.styleMultiplier(style) * this.damageMultiplier * kind.mult));
+    damage = physMult === 0 ? 0 : Math.max(1, Math.round(damage * this.damageMultiplier * physMult));
+    extras.push(`${DamageTypeNames[physType].toLowerCase()}${affinityTag(t, physType)}`);
+    // Typed extras on top, each by its own type.
+    const typed = (type: DamageType, raw: number, label: string) => {
+      const d = Math.round(raw * typeMultiplier(t, type) * this.damageMultiplier);
+      damage += d;
+      extras.push(`${label} +${d}${affinityTag(t, type)}`);
+    };
+    if (strikes && melee && this.pendingStrikes.delete(ActiveSkills.DivineSmite))
+      typed(DamageType.Radiant, Dice.roll(this.rng, 2 + Math.floor(this.skills.level(SkillId.Attack) / 30), 8), "smite (radiant)");
+    if (melee && this.classId === "paladin" && this.character.level >= 10) typed(DamageType.Radiant, Dice.roll(this.rng, 1, 8), "radiant");
+    if (this.isActive(ActiveSkills.Hex)) typed(DamageType.Necrotic, Dice.roll(this.rng, 1, 6), "hex (necrotic)");
     const elemental = this.elementalHit(style, r.crit);
     if (elemental) {
       damage += elemental.amount;
@@ -2596,10 +2612,13 @@ export class EmberfallGame {
       target.hp = Math.max(0, target.hp - d);
       this.log(`Cleave: you also hit the ${target.def.name} for ${d}${target.hp <= 0 ? " and it falls" : ""}.`);
     }
-    this.dealDamage(style, damage);
+    this.dealDamage(style, damage, this.multiHit, false, physType);
     if (maneuver && this.monsterAlive && this.combatTarget === t) this.maneuverEffect(maneuver.id, t, maneuver.die);
     if (stunning && this.monsterAlive) this.tryStun(t);
     this.weaponDots(style, brutal, rend);
+    // Critical hits leave a lingering wound of the weapon's type; elemental gear sometimes leaves its own.
+    if (r.crit && this.monsterAlive && this.combatTarget === t) this.lingering(physType, style, "Critical wound");
+    if (elemental && this.monsterAlive && this.combatTarget === t && this.rng.nextDouble() < 0.2) this.lingering(elemental.type, style, elemental.name);
     // Monk martial arts: a bonus strike (a third of the time; half from Flurry of Blows at level 10).
     if (strikes && style === CombatStyle.Melee && this.classId === "monk" && this.finesseActive && this.monsterAlive
       && this.rng.nextDouble() < (this.character.level >= 10 ? 0.5 : 1 / 3)) {
@@ -2607,9 +2626,10 @@ export class EmberfallGame {
       const r2 = this.rollAttack(bonus, this.targetAC);
       if (r2.hit) {
         const die = Math.min(12, 6 + 2 * Math.floor(this.character.level / 20));
-        const d = Math.max(1, Math.round((Dice.roll(this.rng, 1, die) + this.styleMod(style)) * this.styleMultiplier(style) * this.damageMultiplier * kind.mult));
-        this.log(`Martial arts: a bonus strike hits the ${t2.name} for ${d}.`);
-        this.dealDamage(style, d);
+        const m2 = typeMultiplier(t2, DamageType.Bludgeoning);
+        const d = Math.round((Dice.roll(this.rng, 1, die) + this.styleMod(style)) * this.damageMultiplier * m2);
+        this.log(`Martial arts: a bonus strike hits the ${t2.name} for ${d}${affinityTag(t2, DamageType.Bludgeoning)}.`);
+        this.dealDamage(style, d, this.multiHit, false, DamageType.Bludgeoning);
       }
     }
     // Light weapons: a quick off-hand jab when your other hand is free.
@@ -2617,21 +2637,30 @@ export class EmberfallGame {
       const t2 = this.combatTarget!;
       const r2 = this.rollAttack(bonus, this.targetAC);
       if (r2.hit) {
-        const d = Math.max(1, Math.round(Dice.roll(this.rng, 1, sides) * this.styleMultiplier(style) * this.damageMultiplier * kind.mult));
-        this.log(`Off-hand jab: you hit the ${t2.name} for ${d}.`);
-        this.dealDamage(style, d);
+        const d = Math.round(Dice.roll(this.rng, 1, sides) * this.damageMultiplier * typeMultiplier(t2, physType));
+        this.log(`Off-hand jab: you hit the ${t2.name} for ${d}${affinityTag(t2, physType)}.`);
+        this.dealDamage(style, d, this.multiHit, false, physType);
       }
     }
   }
 
   // ------------------------------------------------------------------ damage kinds, maneuvers and reactions
 
-  /** Slashing, piercing or bludgeoning: 15% more against the creatures it's good against. */
-  private kindBonus(style: CombatStyle): { mult: number; text: string } {
-    if (style === CombatStyle.Magic) return { mult: 1, text: "" };
-    const kind = weaponKind(this.weapon)?.kind ?? (style === CombatStyle.Ranged ? "piercing" : "bludgeoning");
-    const fam = familyOf(this.combatTarget!);
-    return fam && KindStrongVs[kind].includes(fam) ? { mult: 1 + KindBonus, text: `${kind} +${Math.round(KindBonus * 100)}%` } : { mult: 1, text: "" };
+  /** The damage type of your weapon attacks: the weapon's own (slashing, piercing or bludgeoning); arrows pierce; fists bludgeon. */
+  weaponDamageType(style: CombatStyle = this.style): DamageType {
+    if (style === CombatStyle.Magic) return SpellExtras[this.activeSpell?.id ?? ""]?.type ?? DamageType.Force;
+    const w = this.weapon;
+    if (style === CombatStyle.Ranged) return DamageType.Piercing;
+    const k = w && w.style === style ? weaponKind(w)?.kind : null;
+    return k === "slashing" ? DamageType.Slashing : k === "piercing" ? DamageType.Piercing : DamageType.Bludgeoning;
+  }
+
+  /** Leaves a lingering effect of a damage type on your target (critical wounds, elemental gear, spells). */
+  lingering(type: DamageType, style: CombatStyle, name: string): boolean {
+    if (type === DamageType.Force) return false;
+    const lvl = style === CombatStyle.Magic ? this.skills.level(SkillId.Magic) : this.styleLevel(style === CombatStyle.None ? CombatStyle.Melee : style);
+    const d = lingeringDice(lvl);
+    return this.inflictDot(type, name, d.count, d.sides, d.bonus, 6, 1, style);
   }
 
   /** Battle Master maneuvers you've set (one slot; a second at Attack or Archery 40). */
@@ -2975,19 +3004,18 @@ export class EmberfallGame {
       if (crit) dmg = Math.round(dmg * this.critDamage);
       total += Math.max(0, dmg);
     }
+    const type = extra?.type ?? DamageType.Force;
+    const typeMult = typeMultiplier(t, type);
+    parts.push(`${DamageTypeNames[type].toLowerCase()}${affinityTag(t, type)}`);
+    total = Math.round(total * this.damageMultiplier * typeMult);
     if (total > 0 && this.isActive(ActiveSkills.Hex)) {
-      const d = Dice.roll(this.rng, 1, 6);
+      const d = Math.round(Dice.roll(this.rng, 1, 6) * typeMultiplier(t, DamageType.Necrotic));
       total += d;
       parts.push(`hex +${d}`);
     }
-
-    const type = extra?.type ?? DamageType.Physical;
-    const typeMult = typeMultiplier(t, type);
-    if (typeMult !== 1 && total > 0) parts.push(`${DamageTypeNames[type].toLowerCase()}: ${typeMult > 1 ? "weak" : "resisted"}`);
-    total = Math.round(total * this.styleMultiplier(CombatStyle.Magic) * this.damageMultiplier * typeMult);
     const detail = parts.length > 0 ? ` [${parts.join(", ")}]` : "";
     if (total <= 0) {
-      this.log(`Your ${spell.name} fizzles against the ${t.name}${detail}.`);
+      this.log(`Your ${spell.name} ${typeMult === 0 ? "does nothing: the " + t.name + " is immune" : "fizzles against the " + t.name}${detail}.`);
       return;
     }
     this.log(`Your ${spell.name} hits the ${t.name} for ${total}${detail}.`);
@@ -2997,13 +3025,11 @@ export class EmberfallGame {
       this.playerHp = Math.min(this.maxHitpoints, this.playerHp + heal);
       this.log(`${spell.name}: you drain ${heal} HP.`);
     }
-    this.dealDamage(CombatStyle.Magic, total, spell.hits > 1);
-    const burn = SpellBurns[spell.id];
-    if (burn && this.monsterAlive && this.rng.nextDouble() < burn.chance)
-      this.inflictDot(DotKind.Burn, spell.name, burn.count, burn.sides, Math.floor(this.skills.level(SkillId.Magic) / 20), burn.seconds, 1, CombatStyle.Magic);
+    this.dealDamage(CombatStyle.Magic, total, spell.hits > 1, false, type);
+    if (this.monsterAlive && this.combatTarget === t && this.rng.nextDouble() < spellDotChance(spell)) this.lingering(type, CombatStyle.Magic, spell.name);
   }
 
-  private dealDamage(style: CombatStyle, damage: number, multi = this.multiHit, companion = false): void {
+  private dealDamage(style: CombatStyle, damage: number, multi = this.multiHit, companion = false, type: DamageType | null = null): void {
     const t = this.combatTarget!;
     const soaked = this.soakWithGuard(damage, multi);
     damage -= soaked;
@@ -3020,7 +3046,7 @@ export class EmberfallGame {
       this.playerHp = Math.min(this.maxHitpoints, this.playerHp + Math.max(1, Math.round(dealt * EmberfallGame.VampiricShare)));
 
     const regen = t.findAbility(MonsterAbilityKind.Regenerate);
-    if (regen && regen.stopStyle === style && style !== CombatStyle.None && dealt > 0) {
+    if (regen && regen.stopType !== null && regen.stopType === type && dealt > 0) {
       if (this.regenBlocked <= 0) this.log(`The ${t.name} stops regenerating!`);
       this.regenBlocked = regen.seconds;
     }
@@ -3158,7 +3184,8 @@ export class EmberfallGame {
       this.log(`You dodge the ${m.name}'s attack.`);
       return;
     }
-    const toHit = m.toHit - (this.isActive(ActiveSkills.BardicInspiration) ? 2 : 0) + (this.isActive(ActiveSkills.RecklessAttack) ? 3 : 0);
+    const toHit = m.toHit - (this.isActive(ActiveSkills.BardicInspiration) ? 2 : 0) + (this.isActive(ActiveSkills.RecklessAttack) ? 3 : 0)
+      + (hasDot(this.playerDots, DotKind.Sear) ? DotEffects.searToHit : 0);
     const roll = this.monsterD20();
     const crit = roll === 20;
     const ac = this.armorClass;
@@ -3172,14 +3199,14 @@ export class EmberfallGame {
     if (crit) damage += Dice.roll(this.rng, m.diceCount, m.diceSides);
     if (this.monsterEnraged) damage = Math.round(damage * 1.5);
     damage = Math.max(1, Math.round(damage * this.bossDamageMultiplier * (1 - this.damageReduction) * this.attackDamageTakenMultiplier
-      * (this.monsterDisarmed > 0 ? DisarmedDamage : 1)));
+      * (this.monsterDisarmed > 0 ? DisarmedDamage : 1) * (hasDot(this.monsterDots, DotKind.Poison) ? 1 - DotEffects.poisonWeaken : 1)));
     const taken = this.takeDamage(damage, `${crit ? "CRITICAL! " : ""}The ${m.name} hits you for ${damage}.`, `the ${m.name}`, crit);
     if (!this.inCombat || this.dying) return;
     this.tryInflictCondition(m, conditionAttackOf(m), false);
     if (!this.inCombat) return;
 
     const drain = m.findAbility(MonsterAbilityKind.Drain);
-    if (drain && taken > 0) {
+    if (drain && taken > 0 && !hasDot(this.monsterDots, DotKind.Rot)) {
       const heal = Math.max(1, Math.round(taken * drain.value));
       this.monsterHp = Math.min(m.hitpoints, this.monsterHp + heal);
       this.log(`${drain.name}: the ${m.name} heals ${heal}.`);
@@ -3248,7 +3275,9 @@ export class EmberfallGame {
   /** The target's Armor Class right now (phases can change it). */
   get targetAC(): number {
     const phase = this.mech("phase");
-    return this.combatTarget!.armorClass + (phase && this.bossPhase ? phase.ac : 0);
+    return this.combatTarget!.armorClass + (phase && this.bossPhase ? phase.ac : 0)
+      - (hasDot(this.monsterDots, DotKind.Puncture)?.stacks ?? 0) * DotEffects.punctureAc
+      - (hasDot(this.monsterDots, DotKind.Sear) ? DotEffects.searToHit : 0);
   }
 
   /** Enrage timers and phases make a boss hit harder. */
@@ -3474,9 +3503,10 @@ export class EmberfallGame {
       }
       if (!best) return eaten;
       this.bank.remove(best.id, 1);
-      this.playerHp = Math.min(this.maxHitpoints, this.playerHp + best.heals);
+      const healed = hasDot(this.playerDots, DotKind.Rot) ? Math.round(best.heals * (1 - DotEffects.rotHealing)) : best.heals;
+      this.playerHp = Math.min(this.maxHitpoints, this.playerHp + healed);
       eaten++;
-      this.log(`You eat the ${best.name.toLowerCase()} (+${best.heals} HP)${this.inCombat ? ", and that's your turn" : ""}.`);
+      this.log(`You eat the ${best.name.toLowerCase()} (+${healed} HP${healed < best.heals ? ", rotting" : ""})${this.inCombat ? ", and that's your turn" : ""}.`);
     }
     return eaten;
   }
@@ -4406,22 +4436,20 @@ export class EmberfallGame {
   // ------------------------------------------------------------------ damage types
 
   /** Extra elemental dice from your weapon (melee) or arrows (archery), after the target's weakness or resistance. */
-  private elementalHit(style: CombatStyle, crit: boolean): { amount: number; text: string } | null {
+  private elementalHit(style: CombatStyle, crit: boolean): { amount: number; text: string; type: DamageType; name: string } | null {
     const id = style === CombatStyle.Ranged ? this.equipment.get(EquipSlot.Ammo) : style === CombatStyle.Melee ? this.equipment.get(EquipSlot.MainHand) : null;
     const gear = id ? ElementalGear[id] : undefined;
     if (!gear) return null;
     const [type, count, sides] = gear;
     let d = Dice.roll(this.rng, count * (crit ? 2 : 1), sides);
-    const mult = typeMultiplier(this.combatTarget!, type);
-    d = Math.max(1, Math.round(d * mult * this.damageMultiplier));
-    return { amount: d, text: `${DamageTypeNames[type].toLowerCase()} +${d}${mult > 1 ? " (weak)" : mult < 1 ? " (resisted)" : ""}` };
+    const t = this.combatTarget!;
+    d = Math.round(d * typeMultiplier(t, type) * this.damageMultiplier);
+    return { amount: d, type, name: this.content.items.get(id!)?.name ?? "Elemental", text: `${DamageTypeNames[type].toLowerCase()} +${d}${affinityTag(t, type)}` };
   }
 
   /** The damage type your current attacks add (for display). */
   get attackDamageType(): DamageType {
-    if (this.style === CombatStyle.Magic) return SpellExtras[this.activeSpell?.id ?? ""]?.type ?? DamageType.Physical;
-    const id = this.style === CombatStyle.Ranged ? this.equipment.get(EquipSlot.Ammo) : this.equipment.get(EquipSlot.MainHand);
-    return id && ElementalGear[id] ? ElementalGear[id][0] : DamageType.Physical;
+    return this.weaponDamageType(this.style);
   }
 
   // ------------------------------------------------------------------ conditions
@@ -5085,11 +5113,11 @@ export class EmberfallGame {
     }
     let dmg = Dice.roll(this.rng, d.dice![0], d.dice![1]) + Math.floor(this.skills.level(SkillId.Summoning) / 12);
     if (roll === 20) dmg *= 2;
-    const type = d.fire ? DamageType.Fire : DamageType.Physical;
+    const type = d.fire ? DamageType.Fire : DamageType.Force;
     const mult = typeMultiplier(t, type);
-    dmg = Math.max(1, Math.round(dmg * mult));
-    this.log(`Your ${d.name.toLowerCase()} hits the ${t.name} for ${dmg}${d.fire ? ` fire${mult > 1 ? " (weak)" : mult < 1 ? " (resisted)" : ""}` : ""}.`);
-    this.dealDamage(CombatStyle.Melee, dmg, false, true);
+    dmg = Math.round(dmg * mult);
+    this.log(`Your ${d.name.toLowerCase()} hits the ${t.name} for ${dmg}${d.fire ? ` fire${affinityTag(t, type)}` : ""}.`);
+    this.dealDamage(CombatStyle.Melee, dmg, false, true, type);
   }
 
   /** A phoenix gets you back up when you go down. */

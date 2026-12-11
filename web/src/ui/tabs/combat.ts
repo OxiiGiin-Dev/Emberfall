@@ -1,5 +1,7 @@
 import { CombatStyle, SkillId } from "../../core/basics";
-import { DamageTypeNames, describeAffinity } from "../../core/dnd";
+import { DamageTypeNames } from "../../core/dnd";
+import { Roles } from "../../core/bestiary";
+import { affinityChips, matchupText } from "../affinity";
 import { familyOf } from "../../core/slayer";
 import { CombatStyles, MonsterDef, TrainingStances } from "../../core/combat";
 import { ActiveSkills } from "../../core/feats";
@@ -46,6 +48,7 @@ interface MonsterRow {
   lock: HTMLElement;
   fight: HTMLButtonElement;
   elite: HTMLButtonElement | null;
+  matchup: HTMLElement;
 }
 
 const MaxFeed = 14;
@@ -61,6 +64,9 @@ export class CombatTab implements Tab {
   private readonly fightTitle = el("div", "panel-title");
   private readonly fightInfo = el("div", "muted");
   private readonly monsterInfo = el("div", "monster-info");
+  private readonly monsterChips = el("div");
+  private readonly monsterMatchup = el("div", "matchup");
+  private shownMonster: MonsterDef | null = null;
   private readonly playerHp = new Bar("bar-hp");
   private readonly playerMana = new Bar("bar-mana");
   private readonly playerSwing = new Bar("bar-thin");
@@ -121,16 +127,14 @@ export class CombatTab implements Tab {
           lock: el("div", "note bad"),
           fight: button("Fight", () => g.goAndFight(m.id), "btn-primary"),
           elite: elite ? button("Elite", () => g.goAndFight(elite.id), "btn-small btn-elite") : null,
+          matchup: el("div", "matchup"),
         };
         if (row.elite && elite) row.elite.title = `${elite.name}, level ${elite.level}: ${elite.hitpoints} HP, AC ${elite.armorClass}, much better loot.`;
-        const traits: string[] = [];
-        if (m.weakness !== CombatStyle.None) traits.push("Weak to " + CombatStyles.name(m.weakness));
-        if (m.resistance !== CombatStyle.None) traits.push("Resists " + CombatStyles.name(m.resistance));
         row.root.append(el("div", "card-main",
           m.isBoss ? el("div", "boss-tag", "BOSS") : null,
           el("div", "card-title", `${m.name}  Lv ${m.level}`),
           el("div", "muted", `HP ${m.hitpoints} · AC ${m.armorClass} · hits +${m.toHit} for ${m.diceCount}d${m.diceSides}${m.damageBonus ? "+" + m.damageBonus : ""}`),
-          traits.length ? el("div", "muted", traits.join(" · ")) : null,
+          affinityChips(m), row.matchup,
           m.abilities.length ? el("div", "muted", "Abilities: " + m.abilities.map(a => a.name).join(", ")) : null,
           m.mechanics.length ? el("div", "note bad", "Mechanics: " + m.mechanics.map(x => describeMechanic(x)).join(" ")) : null,
           row.kills, row.lock), el("div", "card-buttons", row.fight, row.elite));
@@ -202,7 +206,7 @@ export class CombatTab implements Tab {
       el("div", "fighters",
         el("div", "fighter", el("div", "fighter-name", "You"), this.playerHp.root, this.playerMana.root, this.playerSwing.root),
         el("div", "versus", "vs"),
-        el("div", "fighter", this.monsterName, this.monsterHp.root, this.monsterSwing.root, this.monsterInfo)),
+        el("div", "fighter", this.monsterName, this.monsterHp.root, this.monsterSwing.root, this.monsterChips, this.monsterMatchup, this.monsterInfo)),
       eat, this.lootRow, this.status,
       add(new Section("stance", "Training stance", this.stanceRow, this.stanceInfo)),
       add(new Section("abilities", "Abilities: class actions and feats", this.skillRow)),
@@ -227,9 +231,18 @@ export class CombatTab implements Tab {
     const m = g.combatTarget;
     setText(this.fightTitle, m ? `Fighting: ${m.name}${g.inCombat && g.adds.length ? ` (+${g.adds.filter(a => a.hp > 0).length} more)` : ""}` : "Not fighting");
     const style = g.style;
-    setText(this.fightInfo, `Combat level ${g.combatLevel}. Style: ${g.isUnarmed ? "Unarmed (strike, kick or block)" : CombatStyles.name(style) + " (from your weapon)"}. ${g.toHit(style) >= 0 ? "+" : ""}${g.toHit(style)} to hit, ${g.damageBonus(style) >= 0 ? "+" : ""}${g.damageBonus(style)} damage${g.attackDamageType ? ` (${DamageTypeNames[g.attackDamageType].toLowerCase()})` : ""}, AC ${g.armorClass}.`);
+    setText(this.fightInfo, `Combat level ${g.combatLevel}. Style: ${g.isUnarmed ? "Unarmed (strike, kick or block)" : CombatStyles.name(style) + " (from your weapon)"}. ${g.toHit(style) >= 0 ? "+" : ""}${g.toHit(style)} to hit, ${g.damageBonus(style) >= 0 ? "+" : ""}${g.damageBonus(style)} damage (${DamageTypeNames[g.attackDamageType].toLowerCase()}), AC ${g.armorClass}.`);
     setText(this.monsterName, m ? `${m.name} (Lv ${m.level})` : "-");
-    setText(this.monsterInfo, m ? [m.description + (familyOf(m) ? ` (${familyOf(m)})` : ""), ...(describeAffinity(m) ? [describeAffinity(m)] : []), ...m.abilities.map(a => a.describe()), ...m.mechanics.map(x => "Mechanic: " + describeMechanic(x))].join("\n") : "Pick a monster. Swords and tools are Melee, bows are Archery, staffs are Magic.");
+    if (m !== this.shownMonster) {
+      this.shownMonster = m;
+      this.monsterChips.replaceChildren(...(m ? [affinityChips(m)] : []));
+    }
+    if (m) {
+      const mu = matchupText(m, g.attackDamageType);
+      setText(this.monsterMatchup, mu.text);
+      this.monsterMatchup.className = "matchup " + mu.cls;
+    } else setText(this.monsterMatchup, "");
+    setText(this.monsterInfo, m ? [m.description + (familyOf(m) ? ` (${familyOf(m)}, ${Roles[m.role].name.toLowerCase()})` : ""), ...m.abilities.map(a => a.describe()), ...m.mechanics.map(x => "Mechanic: " + describeMechanic(x))].join("\n") : "Pick a monster. Weapons deal slashing, piercing or bludgeoning damage; spells and elemental gear deal the rest.");
     this.retreat.disabled = !g.inCombat;
     const m2 = g.combatTarget;
     const danger = g.inCombat ? g.dangerBonus(m2) : 0;
@@ -251,6 +264,9 @@ export class CombatTab implements Tab {
       const kills = g.killCount(row.def.id);
       const eliteKills = row.def.eliteId ? g.killCount(row.def.eliteId) : 0;
       const lore = g.monsterLore(row.def);
+      const mu = matchupText(row.def, g.attackDamageType);
+      setText(row.matchup, mu.text);
+      row.matchup.className = "matchup " + mu.cls;
       setText(row.kills, (kills > 0 ? `Defeated ${fmt(kills)} times` : "Not yet defeated") + (eliteKills > 0 ? ` (${fmt(eliteKills)} elites)` : "")
         + (lore > 0 ? ` · lore +${Math.round(lore * 100)}% damage` : ""));
       if (row.elite && row.def.eliteId) {

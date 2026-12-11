@@ -647,7 +647,7 @@ describe("feats and abilities", () => {
     game.bank.add("cooked_perch", 20);
     expect(game.startCombat("bandit_cutthroat")).toBe(true);
     game.tick(400);
-    expect(lines.some(l => l.includes("smite +"))).toBe(true);
+    expect(lines.some(l => l.includes("smite (radiant) +"))).toBe(true);
     expect(lines.some(l => l.includes("Stunning Strike"))).toBe(true);
     expect(lines.some(l => l.startsWith("Rage!"))).toBe(true);
     expect(lines.some(l => l.startsWith("Action Surge"))).toBe(true);
@@ -947,8 +947,9 @@ describe("expansion: skills, failures, elites", () => {
     for (const sd of content.seeds) expect(content.items.contains(sd.product)).toBe(true);
   });
 
-  test("every monster has a weakness, and every normal monster has an elite", () => {
-    for (const m of content.monsters.all) expect(m.weakness).not.toBe(CombatStyle.None);
+  test("every monster is in the bestiary, and every normal monster has an elite", async () => {
+    const { Bestiary } = await import("../src/core/bestiary");
+    for (const m of content.monsters.all) expect(Bestiary[m.eliteOf ?? m.id]).toBeTruthy();
     const normal = content.monsters.all.filter(m => !m.isBoss && !m.eliteOf);
     expect(normal.length).toBeGreaterThanOrEqual(40);
     for (const m of normal) {
@@ -1581,6 +1582,16 @@ describe("drop tables and boss mechanics", () => {
     for (const s of [SkillId.Attack, SkillId.Strength, SkillId.Defense, SkillId.Vitality, SkillId.Archery, SkillId.Magic, SkillId.Prayer, SkillId.Herblore])
       game.skills.addXp(s, XpTable.xpForLevel(Math.min(99, m.level + 5)));
     game.character.addXp(XpTable.xpForLevel(m.level));
+    // A prepared character: level-up points spent and a full set of armour.
+    for (let i = 0; game.character.availablePoints > 0 && i < 300; i++) game.increaseAbility([Ability.Strength, Ability.Constitution, Ability.Dexterity][i % 3]);
+    game.confirmAbilities();
+    for (const part of ["helm", "breastplate", "greaves", "boots", "gauntlets"]) {
+      const id = ["emberheart", "starmetal", "moonsilver", "cindersteel"].map(x => `${x}_${part}`).find(x => {
+        game.bank.add(x, 1);
+        return game.equipItem(x);
+      });
+      expect(id).toBeTruthy();
+    }
     wield(game, weapon);
     game.bank.add("cooked_ember_eel", 3000);
     game.setAutoEat(0.5);
@@ -1658,8 +1669,9 @@ describe("damage over time", () => {
   test("creatures make you bleed and burn, and antifire cuts burning", () => {
     const wyrm = content.monsters.get("cinder_wyrm")!;
     expect(wyrm.abilities.some(a => a.dot === DotKind.Burn)).toBe(true);
-    const wolf = content.monsters.get("frost_wolf")!;
-    expect(wolf.abilities.some(a => a.dot === DotKind.Bleed)).toBe(true);
+    expect(content.monsters.get("frost_wolf")!.abilities.some(a => a.dot === DotKind.Frostbite)).toBe(true);
+    expect(content.monsters.get("cinder_bear")!.abilities.some(a => a.dot === DotKind.Bleed)).toBe(true);
+
     const game = newGame(13);
     for (const s of [SkillId.Attack, SkillId.Strength, SkillId.Defense, SkillId.Vitality]) game.skills.addXp(s, XpTable.xpForLevel(60));
     wield(game, "moonsilver_sword");
@@ -1958,9 +1970,11 @@ describe("tabletop rules", () => {
   test("damage types: weaknesses, resistances and elemental weapons", async () => {
     const { typeMultiplier, DamageType, describeAffinity } = await import("../src/core/dnd");
     expect(typeMultiplier(m("barrow_skeleton"), DamageType.Radiant)).toBe(1.5);
-    expect(typeMultiplier(m("barrow_skeleton"), DamageType.Necrotic)).toBe(0.5);
-    expect(typeMultiplier(m("magma_drake"), DamageType.Fire)).toBe(0.5);
-    expect(typeMultiplier(m("field_rat"), DamageType.Physical)).toBe(1);
+    expect(typeMultiplier(m("barrow_skeleton"), DamageType.Bludgeoning)).toBe(1.5);
+    expect(typeMultiplier(m("barrow_skeleton"), DamageType.Piercing)).toBe(0.5);
+    expect(typeMultiplier(m("barrow_skeleton"), DamageType.Poison)).toBe(0);
+    expect(typeMultiplier(m("magma_drake"), DamageType.Fire)).toBe(0);
+    expect(typeMultiplier(m("field_rat"), DamageType.Force)).toBe(1);
     expect(describeAffinity(m("frost_wolf"))).toContain("fire");
     const game = fighter(4, 50);
     wield(game, "moonsilver_sword");
@@ -1968,7 +1982,44 @@ describe("tabletop rules", () => {
     placeAt(game, "barrow_skeleton");
     game.startCombat("barrow_skeleton");
     game.tick(60);
-    expect(lines.some(l => l.includes("radiant +") && l.includes("(weak)"))).toBe(true);
+    expect(lines.some(l => l.includes("radiant +") && l.includes("(vulnerable)"))).toBe(true);
+    expect(lines.some(l => l.includes("slashing"))).toBe(true);
+  });
+
+  test("bestiary: stats follow level and role; bosses and elites scale up", async () => {
+    const { statsFor } = await import("../src/core/bestiary");
+    const brute = statsFor(50, "brute", false, false), tank = statsFor(50, "tank", false, false), caster = statsFor(50, "caster", false, false);
+    expect(brute.hitpoints).toBeGreaterThan(caster.hitpoints);
+    expect(tank.armorClass).toBeGreaterThan(brute.armorClass + 2);
+    expect(caster.toHit).toBeGreaterThan(brute.toHit);
+    expect(statsFor(50, "brute", true, false).hitpoints).toBeGreaterThan(brute.hitpoints * 6.9);
+    for (let l = 5; l < 99; l += 10) expect(statsFor(l + 5, "skirmisher", false, false).hitpoints).toBeGreaterThan(statsFor(l, "skirmisher", false, false).hitpoints);
+    const ogre = m("hill_ogre"), elite = content.monsters.get(ogre.eliteId!)!;
+    expect(elite.level).toBe(ogre.level + 6);
+    expect(elite.hitpoints).toBeGreaterThan(ogre.hitpoints * 2);
+  });
+
+  test("immunity means no damage; lingering effects slow, weaken and expose", async () => {
+    const { DotKind, makeDot } = await import("../src/core/dots");
+    const game = fighter(6, 60);
+    wield(game, "starmetal_sword");
+    placeAt(game, "molten_hound");
+    game.startCombat("molten_hound");
+    const g = game as unknown as { monsterDots: ReturnType<typeof makeDot>[]; playerDots: ReturnType<typeof makeDot>[] };
+    // Immune: no burning on a molten hound.
+    expect(game.inflictDot(DotKind.Burn, "Test", 1, 6, 0, 10, 1, CombatStyle.Melee)).toBe(false);
+    const ac = game.targetAC;
+    game.inflictDot(DotKind.Puncture, "Test", 1, 4, 0, 10, 3, CombatStyle.Melee);
+    expect(game.targetAC).toBe(ac - 3);
+    const speed = game.playerAttackSeconds;
+    g.playerDots.push(makeDot(DotKind.Frostbite, "Test", 1, 4, 0, 10));
+    expect(game.playerAttackSeconds).toBeCloseTo(speed * 1.25, 5);
+    const dmg = game.damageMultiplier;
+    g.playerDots.push(makeDot(DotKind.Poison, "Test", 1, 4, 0, 10));
+    expect(game.damageMultiplier).toBeCloseTo(dmg * 0.85, 5);
+    const armour = game.armorClass;
+    g.playerDots.push(makeDot(DotKind.Puncture, "Test", 1, 4, 0, 10, 2));
+    expect(game.armorClass).toBe(armour - 2);
   });
 
   test("conditions: monsters inflict them, and they change who has advantage", () => {

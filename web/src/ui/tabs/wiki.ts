@@ -6,7 +6,9 @@ import { formatDuration } from "../../core/game";
 import { ImbueEffects, imbueCost } from "../../core/jewellery";
 import { Altar, HouseTiers, Rooms } from "../../core/house";
 import { describeMechanic } from "../../core/bosses";
-import { DotInfo, DotKind, SpellBurns } from "../../core/dots";
+import { DotInfo } from "../../core/dots";
+import { Role, Roles } from "../../core/bestiary";
+import type { DamageType } from "../../core/dnd";
 import { MonsterAbilityKind } from "../../core/combat";
 import { RareDropTable } from "../../core/balance";
 import { PassiveStats } from "../../core/feats";
@@ -25,7 +27,7 @@ import { describeHouseBonus } from "./house";
 import { Bank } from "../../core/containers";
 import { ContainerInfo, WorkerInfo } from "../../core/storage";
 import { SpellExtras } from "../../core/spellbook";
-import { DamageKind, KindBonus, KindStrongVs, Maneuvers, PropText, Reactions, WeaponProp, weaponPropsText } from "../../core/weapons";
+import { Maneuvers, PropText, Reactions, WeaponProp, weaponPropsText } from "../../core/weapons";
 import type { App, Tab } from "../app";
 import { button, el, fmt, toggle } from "../dom";
 
@@ -39,6 +41,7 @@ interface Page {
 
 const p = (text: string) => el("p", null, text);
 const h = (text: string) => el("h3", "wiki-h", text);
+const typeNames = (ts: DamageType[]) => ts.length ? ts.map(t => DamageTypeNames[t].toLowerCase()).join(", ") : "-";
 const list = (items: string[]) => el("ul", "wiki-list", ...items.map(i => el("li", null, i)));
 
 function table(headers: string[], rows: (string | number)[][]): HTMLElement {
@@ -231,7 +234,7 @@ export class WikiTab implements Tab {
         "Attack bonus: proficiency (2 + 1 per 10 levels in Attack, Archery or Magic) + the governing ability modifier + weapon tier + feats, potions and blessings.",
         "Damage: weapon dice + ability modifier + 1 per 10 levels (Strength for melee) + gear power / 4 + bonuses.",
         "Armor Class: 10 + DEX (capped by armour: +3 robes, +2 leather, 0 heavy) + gear defense / 6 + 1 per 10 Defense levels.",
-        "Monsters are weak to one style (+25% damage) and some resist another (-25%).",
+        "Every hit has a damage type. A creature can be vulnerable to a type (+50%), resistant (half) or immune (nothing). See Damage types.",
         "Combat XP is 2.67 per damage: a quarter goes to Vitality, the rest is split by your training stance.",
         "Monster abilities: poison, regeneration, enrage, breath attacks (a saving throw halves them), stuns, life drain and multiattack. Saving throws use the ability modifier plus Defense proficiency.",
         "Auto-eat eats food (and healing draughts) from your bank below the threshold you set.",
@@ -242,20 +245,20 @@ export class WikiTab implements Tab {
       const out: HTMLElement[] = [];
       for (const r of c.regions.all) {
         out.push(h(r.name));
-        out.push(table(["Monster", "Level", "HP", "AC", "Hits", "Weak to", "Resists", "Abilities"], c.monsters.all.filter(m => m.area === r.name && !m.eliteOf && !m.isBoss).map(m => [
-          m.name, m.level, m.hitpoints, m.armorClass, `+${m.toHit}, ${Dice.text(m.diceCount, m.diceSides, m.damageBonus)}`,
-          CombatStyles.name(m.weakness), m.resistance ? CombatStyles.name(m.resistance) : "-", m.abilities.map(x => x.name).join(", ") || "-",
+        out.push(table(["Monster", "Level", "Role", "HP", "AC", "Hits", "Vulnerable", "Resists", "Immune", "Abilities"], c.monsters.all.filter(m => m.area === r.name && !m.eliteOf && !m.isBoss).map(m => [
+          m.name, m.level, Roles[m.role].name, m.hitpoints, m.armorClass, `+${m.toHit}, ${Dice.text(m.diceCount, m.diceSides, m.damageBonus)} ${DamageTypeNames[m.attackType].toLowerCase()}`,
+          typeNames(m.vulnerable), typeNames(m.resistant), typeNames(m.immune), m.abilities.map(x => x.name).join(", ") || "-",
         ])));
       }
       return out;
     });
     this.add("Combat", "elites", "Elites", () => [
-      p(`Every normal monster has an elite version: 6 levels higher, 2.5x the HP, +2 AC and to-hit, harder hits, one extra ability, four times the gold and much better drop chances. While you fight a monster there's a ${Math.round(EliteChance * 100)}% chance its elite turns up instead. After ${EliteUnlockKills} kills of a monster you can hunt its elite directly with the Elite button. Elite kills also count for their monster's quests.`),
+      p(`Every normal monster has an elite version: 6 levels higher, twice the HP of its level, +1 AC and to-hit, 15% harder hits, one extra ability, four times the gold and much better drop chances. While you fight a monster there's a ${Math.round(EliteChance * 100)}% chance its elite turns up instead. After ${EliteUnlockKills} kills of a monster you can hunt its elite directly with the Elite button. Elite kills also count for their monster's quests.`),
     ]);
     this.add("Combat", "bosses", "Bosses", () => [
       p("Each region has two bosses. The first unlocks through the region's quest line; the second unlocks once you've finished the first boss's quest. Bosses drop several bones, big piles of materials and rare uniques."),
-      table(["Boss", "Region", "Level", "HP", "Weak to", "Unlocked by", "Unique drops"], c.monsters.all.filter(m => m.isBoss).map(m => [
-        m.name, m.area, m.level, m.hitpoints, CombatStyles.name(m.weakness), c.quests.get(m.unlockedByQuest)?.name ?? "-",
+      table(["Boss", "Region", "Level", "HP", "Vulnerable", "Resists", "Immune", "Unlocked by", "Unique drops"], c.monsters.all.filter(m => m.isBoss).map(m => [
+        m.name, m.area, m.level, m.hitpoints, typeNames(m.vulnerable), typeNames(m.resistant), typeNames(m.immune), c.quests.get(m.unlockedByQuest)?.name ?? "-",
         m.drops.filter(d => d.chance < 0.2 && c.items.get(d.itemId)?.description.startsWith("Boss unique")).map(d => name(d.itemId)).join(", ") || "-",
       ])),
       h("Boss mechanics"),
@@ -296,9 +299,16 @@ export class WikiTab implements Tab {
     ]);
     this.add("Combat", "tabletop", "Tabletop rules", () => [
       h("Damage types"),
-      p("Besides Melee, Archery and Magic, damage can be fire, cold, lightning, necrotic, radiant or poison. A creature weak to a type takes 1.5x from it; one that resists takes half. Every spell has a type (see Spells and sigils). Some weapons and arrows add elemental dice on every hit: moonsilver radiant, starmetal lightning, emberheart fire, plus several boss uniques. Burning and poison damage over time count as fire and poison."),
+      p("Every hit has one of nine damage types: slashing, piercing and bludgeoning from weapons; fire, cold, lightning, poison, necrotic and radiant from spells, elemental gear and lingering effects. Force (Arcane Darts, Disintegrate, familiars) is pure magic that nothing resists. Each creature is vulnerable (takes 50% more), resistant (half) or immune (nothing) to some of them, shown as chips on its card, and the card tells you how your current attack fares against it."),
+      p("Melee and Archery no longer have a built-in edge or weakness against a creature: what matters is the damage type. Pick the weapon, arrows or spell that suits the creature: a warhammer against skeletons and golems, fire against plants and trolls, cold against fire creatures, radiant against the undead."),
       table(["Gear", "Adds"], Object.entries(ElementalGear).map(([id, [t, n, d]]) => [c.items.get(id)?.name ?? id, `${n}d${d} ${DamageTypeNames[t].toLowerCase()}`])),
-      p("Undead are weak to radiant and resist necrotic and poison; constructs are weak to lightning; plants and spiders burn; dragons and fire creatures resist fire and fear cold. The monster's info box says what it's weak to."),
+      h("Creature roles"),
+      p("Every creature's stats come from its level and its role, so creatures of the same level and role are about as tough. Bosses have 7x the HP, +2 AC and to-hit and hit 50% harder; elites are 6 levels up with twice the HP."),
+      table(["Role", "HP", "AC", "To hit", "Damage", "Attacks every", "What it means"], (Object.keys(Roles) as Role[]).map(k => {
+        const r = Roles[k];
+        const pct = (x: number) => `${x >= 1 ? "+" : ""}${Math.round((x - 1) * 100)}%`;
+        return [r.name, pct(r.hp), (r.ac >= 0 ? "+" : "") + r.ac, (r.toHit >= 0 ? "+" : "") + r.toHit, pct(r.dps), `${r.seconds}s`, r.text];
+      })),
       h("Conditions"),
       p("Some creatures can leave you frightened, poisoned, blinded, prone, restrained or charmed for a few seconds (you get a saving throw). You can do it back: a melee critical hit knocks the target prone, Thunderburst knocks it prone on a failed save, and Frost Lance can freeze it in place."),
       list(ConditionRules),
@@ -340,17 +350,15 @@ export class WikiTab implements Tab {
         m.stock.map(x => c.items.get(x.itemId)?.name ?? x.itemId).join(", ")])),
     ]);
     this.add("Combat", "dots", "Damage over time", () => [
-      p("Some attacks keep hurting after they land. Damage over time ticks every 2 seconds, on you and on monsters."),
-      list([DotKind.Poison, DotKind.Bleed, DotKind.Burn].map(k => DotInfo.describe(k))),
+      p("Every damage type except force has a lingering effect. It deals damage every 2 seconds and has a side effect while it lasts, on you and on monsters. A creature immune to the type can't get it; resistance halves its damage and vulnerability raises it."),
+      list(DotInfo.all.map(k => DotInfo.describe(k))),
       h("Yours"),
       list([
-        "Rend (feat): your next melee hit gives 2 stacks of bleeding.",
-        "Brutal Strike: also opens a bleeding wound.",
-        "Envenom (feat): for 20 seconds half your weapon hits poison the target.",
-        "Weapon poison (Herblore 38): for 5 minutes a quarter of your weapon hits poison the target.",
-        "Immolate (feat): sets the target ablaze.",
-        ...Object.entries(SpellBurns).map(([id, b]) => `${c.spells.get(id)?.name ?? id}: ${Math.round(b.chance * 100)}% chance to set the target burning (${b.count}d${b.sides} for ${b.seconds}s).`),
-        "Monsters get a saving throw against your poison (your DC is 8 + proficiency + your better of DEX and INT). Bleeding and burning always land.",
+        "Critical hits leave a lingering wound of your weapon's type: bleeding from blades, punctures from spears and arrows, concussion from hammers and fists.",
+        "Elemental weapons and arrows leave their element's effect on 20% of hits.",
+        "Attack spells leave their type's effect: 15% for cantrips, 30% for others, 40% for area spells (Searing Rays 40%, Firestorm always).",
+        "Rend and Brutal Strike open bleeding wounds; Envenom and weapon poison poison the target; Immolate sets it ablaze.",
+        "Monsters get a saving throw against your poison (your DC is 8 + proficiency + your better of DEX and INT). The others always land unless the target is immune.",
       ]),
       h("Theirs"),
       table(["Creature", "Attack", "Effect"], c.monsters.all.filter(m => !m.eliteOf).flatMap(m => m.abilities.filter(a => a.kind === MonsterAbilityKind.Poison).map(a => [m.name, a.name, a.describe()]))),
@@ -377,7 +385,7 @@ export class WikiTab implements Tab {
       return [
         p("Every metal comes as seven melee weapons (forged with Smithing) and every wood as two bows (Fletching). What changes between them is their D&D properties and damage kind, not just their numbers."),
         list((Object.keys(PropText) as WeaponProp[]).map(k => PropText[k])),
-        p(`Damage kinds: each does ${Math.round(KindBonus * 100)}% more to some kinds of creature. ${(Object.keys(KindStrongVs) as DamageKind[]).map(k => `${k[0].toUpperCase() + k.slice(1)}: ${KindStrongVs[k].join(", ").toLowerCase()}`).join(". ")}. Unarmed strikes are bludgeoning, arrows piercing. A creature's kind is shown on its card.`),
+        p("Each weapon deals slashing, piercing or bludgeoning damage (unarmed strikes bludgeon, arrows pierce). Creatures are vulnerable, resistant or immune to damage types (see Damage types), so carrying a second weapon of another type pays off."),
         table(["Weapon (iron/ash shown)", "Dice", "Speed", "Hands", "Properties"], smithed.map(d => [d.name, `${d.diceCount}d${d.diceSides}`, `${d.attackSeconds}s`, d.twoHanded ? "Two" : "One", weaponPropsText(d)])),
         p("Monks treat their unarmed strikes and any weapon that isn't heavy as finesse, and add a bonus martial-arts strike to a third of their attacks (half from level 10). Paladins add 1d8 radiant to every melee hit from level 10."),
       ];

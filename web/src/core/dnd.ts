@@ -2,12 +2,19 @@
 // unidentified and cursed items, legendary bosses, road encounters, factions and inspiration.
 import { Ability } from "./basics";
 import type { MonsterDef } from "./combat";
-import { familyOf } from "./slayer";
 
 // ------------------------------------------------------------------ damage types
 
-export enum DamageType { Physical, Fire, Cold, Lightning, Necrotic, Radiant, Poison }
-export const DamageTypeNames = ["Physical", "Fire", "Cold", "Lightning", "Necrotic", "Radiant", "Poison"];
+/**
+ * Every hit has one of nine D&D damage types (Force is the tenth: pure magic that nothing resists). A creature can be
+ * vulnerable to a type (takes 50% more), resistant (half) or immune (none). Weapons deal slashing, piercing or
+ * bludgeoning; spells, elemental gear and lingering effects deal the rest.
+ */
+export enum DamageType { Slashing, Piercing, Bludgeoning, Fire, Cold, Lightning, Poison, Necrotic, Radiant, Force }
+export const DamageTypeNames = ["Slashing", "Piercing", "Bludgeoning", "Fire", "Cold", "Lightning", "Poison", "Necrotic", "Radiant", "Force"];
+export const PhysicalTypes = [DamageType.Slashing, DamageType.Piercing, DamageType.Bludgeoning];
+/** The nine types creatures can be vulnerable, resistant or immune to (Force never is). */
+export const AffinityTypes = [0, 1, 2, 3, 4, 5, 6, 7, 8] as DamageType[];
 export const VulnerableMultiplier = 1.5;
 export const ResistantMultiplier = 0.5;
 
@@ -20,51 +27,43 @@ export const ElementalGear: Record<string, [DamageType, number, number]> = {
   thornweave_longbow: [DamageType.Poison, 1, 6], grimtooth_cleaver: [DamageType.Poison, 1, 4], skarnhammer: [DamageType.Lightning, 1, 6],
 };
 
-interface Affinity { weak: DamageType[]; resist: DamageType[] }
-const D = DamageType;
-const FamilyAffinity: Record<string, Affinity> = {
-  Undead: { weak: [D.Radiant], resist: [D.Necrotic, D.Poison] },
-  Construct: { weak: [D.Lightning], resist: [D.Poison, D.Necrotic] },
-  Plant: { weak: [D.Fire], resist: [D.Lightning] },
-  Dragon: { weak: [D.Cold], resist: [D.Fire] },
-  Vermin: { weak: [D.Fire], resist: [] },
-};
-const MonsterAffinity: Record<string, Affinity> = {
-  ember_sprite: { weak: [D.Cold], resist: [D.Fire] }, lava_imp: { weak: [D.Cold], resist: [D.Fire, D.Poison] },
-  will_o_wisp: { weak: [D.Radiant], resist: [D.Lightning] }, sand_djinn: { weak: [D.Cold], resist: [D.Lightning] },
-  cinder_giant: { weak: [D.Cold], resist: [D.Fire] }, bog_troll: { weak: [D.Fire], resist: [D.Poison] },
-  thane_frostmaw: { weak: [D.Fire], resist: [D.Cold] }, stone_giant: { weak: [D.Lightning], resist: [D.Poison] }, skarn: { weak: [D.Lightning], resist: [D.Poison] },
-  frost_wolf: { weak: [D.Fire], resist: [D.Cold] }, mountain_yeti: { weak: [D.Fire], resist: [D.Cold] },
-  molten_hound: { weak: [D.Cold], resist: [D.Fire] }, ash_serpent: { weak: [D.Cold], resist: [D.Fire] }, swamp_hydra: { weak: [D.Fire], resist: [D.Poison] },
-  vyrnax: { weak: [D.Cold], resist: [D.Lightning] }, mossjaw: { weak: [D.Lightning], resist: [D.Poison] },
-  flamebound_archmage: { weak: [D.Cold], resist: [D.Fire] }, wyrm_cultist: { weak: [D.Radiant], resist: [D.Fire] }, ember_matron: { weak: [D.Cold], resist: [D.Fire] },
-  duskmire_witch: { weak: [D.Radiant], resist: [D.Necrotic] }, old_mother_gloam: { weak: [D.Radiant], resist: [D.Necrotic, D.Poison] },
-  hedge_spider: { weak: [D.Fire], resist: [D.Poison] }, mother_webweaver: { weak: [D.Fire], resist: [D.Poison] },
-  glass_colossus: { weak: [D.Lightning], resist: [D.Fire, D.Poison, D.Necrotic] },
-  ember_wraith: { weak: [D.Radiant, D.Cold], resist: [D.Fire, D.Necrotic, D.Poison] }, obsidian_titan: { weak: [D.Lightning], resist: [D.Fire, D.Poison] },
-  flame_seraph: { weak: [D.Cold], resist: [D.Fire, D.Radiant] }, ashbound_champion: { weak: [D.Cold], resist: [D.Fire] },
-};
 
-export function affinityOf(m: MonsterDef): Affinity {
-  const id = m.eliteOf ?? m.id;
-  return MonsterAffinity[id] ?? FamilyAffinity[familyOf(m) ?? ""] ?? { weak: [], resist: [] };
+export type AffinityKind = "vulnerable" | "resistant" | "immune" | "normal";
+
+/** How a creature takes a damage type. */
+export function affinityFor(m: MonsterDef, t: DamageType): AffinityKind {
+  if (t === DamageType.Force) return "normal";
+  if (m.immune.includes(t)) return "immune";
+  if (m.vulnerable.includes(t)) return "vulnerable";
+  if (m.resistant.includes(t)) return "resistant";
+  return "normal";
 }
 
-/** How much of a damage type a monster takes (1.5 weak, 0.5 resistant, 1 otherwise). Physical is always 1. */
+/** How much of a damage type a creature takes: 1.5 vulnerable, 0.5 resistant, 0 immune, 1 otherwise. */
 export function typeMultiplier(m: MonsterDef, t: DamageType): number {
-  if (t === DamageType.Physical) return 1;
-  const a = affinityOf(m);
-  if (a.weak.includes(t)) return VulnerableMultiplier;
-  if (a.resist.includes(t)) return ResistantMultiplier;
+  switch (affinityFor(m, t)) {
+    case "immune": return 0;
+    case "vulnerable": return VulnerableMultiplier;
+    case "resistant": return ResistantMultiplier;
+  }
   return 1;
 }
 
+const typeList = (ts: DamageType[]) => ts.map(t => DamageTypeNames[t].toLowerCase()).join(", ");
+
+/** "Vulnerable to fire, bludgeoning. Resists slashing. Immune to poison." */
 export function describeAffinity(m: MonsterDef): string {
-  const a = affinityOf(m);
   const parts: string[] = [];
-  if (a.weak.length) parts.push("Weak to " + a.weak.map(t => DamageTypeNames[t].toLowerCase()).join(", "));
-  if (a.resist.length) parts.push("resists " + a.resist.map(t => DamageTypeNames[t].toLowerCase()).join(", "));
-  return parts.length ? parts.join("; ") + "." : "";
+  if (m.vulnerable.length) parts.push("Vulnerable to " + typeList(m.vulnerable));
+  if (m.resistant.length) parts.push("Resists " + typeList(m.resistant));
+  if (m.immune.length) parts.push("Immune to " + typeList(m.immune));
+  return parts.length ? parts.join(". ") + "." : "No vulnerabilities or resistances.";
+}
+
+/** A short tag for a multiplier in the battle log ("vulnerable", "resisted", "immune"). */
+export function affinityTag(m: MonsterDef, t: DamageType): string {
+  const a = affinityFor(m, t);
+  return a === "vulnerable" ? " (vulnerable)" : a === "resistant" ? " (resisted)" : a === "immune" ? " (immune)" : "";
 }
 
 // ------------------------------------------------------------------ conditions

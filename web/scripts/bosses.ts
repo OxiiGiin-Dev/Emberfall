@@ -3,7 +3,10 @@ import { GameContent } from "../src/core/content";
 import { SlayerTrinkets } from "../src/core/slayer";
 import { EmberfallGame } from "../src/core/game";
 import { Ability, AllSkills, SkillCategory, SkillId, SkillInfo, XpTable } from "../src/core/basics";
+import { DamageType, typeMultiplier } from "../src/core/dnd";
+import { weaponKind } from "../src/core/weapons";
 const c = GameContent.create();
+const dmgType = (id: string) => ({ slashing: DamageType.Slashing, piercing: DamageType.Piercing, bludgeoning: DamageType.Bludgeoning })[weaponKind(c.items.get(id)!)!.kind];
 const metal = (L: number) => ["bronze","iron","cindersteel","moonsilver","starmetal","emberheart"][L >= 65 ? 5 : L >= 50 ? 4 : L >= 35 ? 3 : L >= 20 ? 2 : L >= 10 ? 1 : 0];
 /** The best fish a player of this level could cook. */
 const foodFor = (L: number) => "cooked_" + (L >= 72 ? "ember_eel" : L >= 50 ? "sailfish" : L >= 38 ? "glowfin" : L >= 24 ? "pike" : L >= 12 ? "perch" : "minnow");
@@ -13,9 +16,17 @@ function run(mId: string, L: number, food = foodFor(L)) {
   g.confirmAbilities();
   for (const s of AllSkills) if (SkillInfo.category(s) === SkillCategory.Combat) g.skills.addXp(s, XpTable.xpForLevel(L));
   g.character.addXp(XpTable.xpForLevel(L));
+  // Spend level-up points like a player would: Strength, Constitution, Dexterity in turn.
+  for (let i = 0; g.character.availablePoints > 0 && i < 300; i++) g.increaseAbility([Ability.Strength, Ability.Constitution, Ability.Dexterity][i % 3]);
+  g.confirmAbilities();
   for (const p of ["sword","helm","breastplate","greaves","boots","gauntlets","shield"]) { const id = `${metal(L)}_${p}`; if (c.items.contains(id)) { g.bank.add(id,1); g.equipItem(id); } }
   g.bank.add(food, 1000); g.setAutoEat(0.5);
   if (process.argv[3] === "prepared") {
+    // Bring the weapon whose damage type the boss takes best (one-handed, so the shield stays).
+    const boss = c.monsters.get(mId)!;
+    const pick = ["sword", "warhammer", "spear", "rapier"].map(k => `${metal(L)}_${k}`).filter(id => c.items.contains(id))
+      .sort((a, b) => typeMultiplier(boss, dmgType(b)) - typeMultiplier(boss, dmgType(a)))[0];
+    if (pick) { g.bank.add(pick, 1); g.equipItem(pick); }
     // Plan for the mechanic: antifire and Ward against Flame for fire, a bow for flyers, a blessing for curses.
     for (const s of [SkillId.Prayer, SkillId.Herblore]) g.skills.addXp(s, XpTable.xpForLevel(Math.min(99, L)));
     g.bank.add("antifire_draught", 100); g.setAutoPotion("antifire_draught", true);

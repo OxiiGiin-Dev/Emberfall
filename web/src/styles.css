@@ -581,3 +581,16 @@ input[type="checkbox"] { accent-color: var(--seal); vertical-align: middle; }
   /* On a phone the fight comes first; the monster list follows. */
   .split > .panel.fight { order: -1; }
 }
+
+/* Damage-type chips on monster cards. */
+.dmg-chips { display: flex; flex-wrap: wrap; gap: 4px; margin: 4px 0 2px; }
+.dmg-chip { font-size: 0.78em; padding: 1px 7px; border-radius: 999px; border: 1px solid rgba(60, 30, 10, 0.25); background: rgba(255, 250, 235, 0.6); white-space: nowrap; }
+.dmg-chip.role { font-weight: 700; background: rgba(90, 60, 30, 0.12); }
+.dmg-chip.atk { font-style: italic; }
+.dmg-chip.vuln { background: #dcefd2; border-color: #7aa860; color: #2f5a1c; }
+.dmg-chip.res { background: #f6e6c4; border-color: #c49a4a; color: #6b4a12; }
+.dmg-chip.imm { background: #f0d2cc; border-color: #b0574a; color: #7a2216; }
+.matchup { font-size: 0.85em; color: var(--muted); }
+.matchup.good { color: #2f6a1c; font-weight: 600; }
+.matchup.warn { color: #8a5a10; font-weight: 600; }
+.matchup.bad { color: #9a2a1a; font-weight: 700; }

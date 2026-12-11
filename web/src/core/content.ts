@@ -2,6 +2,7 @@ import {
   Ability, AbilityCount, AbilityInfo, ActivityDatabase, ActivityDef, AllSkills, ArmourWeight, CombatStyle, EquipSlot,
   ItemAmount, ItemDatabase, ItemDef, ItemType, MaxLevel, SkillId, SkillInfo, ToolType, toolName,
 } from "./basics";
+import { DamageType } from "./dnd";
 import {
   Dice, DropDef, MonsterAbility, MonsterAbilityKind, MonsterDatabase, MonsterDef, QuestDatabase, QuestDef,
   QuestObjective, QuestObjectiveKind, SpellBook, SpellDef,
@@ -431,10 +432,11 @@ export class GameContent {
 
   monster(area: string, id: string, name: string, level: number, hitpoints: number, armorClass: number, toHit: number,
     diceCount: number, diceSides: number, damageBonus: number, attackSeconds: number, saveBonus: number,
-    weakness: CombatStyle, resistance: CombatStyle, goldMin: number, goldMax: number, description: string, ...drops: DropDef[]): MonsterDef {
+    _weakness: CombatStyle, _resistance: CombatStyle, goldMin: number, goldMax: number, description: string, ...drops: DropDef[]): MonsterDef {
+    // The two style arguments are from before the bestiary (bestiary.ts sets damage-type affinities now); ignored.
     return this.monsters.add(new MonsterDef({
       id, name, area, level, hitpoints, armorClass, toHit, diceCount, diceSides, damageBonus, attackSeconds, saveBonus,
-      weakness, resistance, goldMin, goldMax, description, drops,
+      goldMin, goldMax, description, drops,
     }));
   }
 
@@ -673,7 +675,7 @@ export class GameContent {
     this.give("bandit_cutthroat", poison("Poisoned blade", 0.3, 12, 1, 4, 8), drop("wolf_pelt", 1, 2, 0.2), drop("linen", 2, 4, 0.2));
     this.give("thornback_boar", enrage("Gore", 0.3), drop("boar_hide", 1, 2, 0.4));
     this.give("ember_sprite", breath("Flare", 10, 13, Ability.Dexterity, 2, 6));
-    this.give("bog_troll", regenerate("Troll blood", 2, CombatStyle.Magic, 6), drop("troll_hide", 1, 2, 0.35));
+    this.give("bog_troll", regenerate("Troll blood", 2, DamageType.Fire, 6), drop("troll_hide", 1, 2, 0.35));
     this.give("duskmire_witch", stun("Hex", 0.25, 15, Ability.Wisdom, 2), drop("linen", 3, 6, 0.25));
     this.give("ironhide_golem", enrage("Overheat", 0.3));
     this.give("magma_drake", breath("Lava spit", 12, 16, Ability.Dexterity, 4, 8), drop("drake_scale", 1, 2, 0.35));
@@ -715,7 +717,7 @@ export class GameContent {
       magic, ranged, 120, 260, "BOSS. The heart of the Cinderwood brambles. Fire stops her healing.",
       drop("thornweave_longbow", 1, 1, 0.12), drop("bramble_cloak", 1, 1, 0.1), drop("boar_hide", 3, 6, 1.0),
       drop("cedar_logs", 10, 20, 0.5), drop("uncut_jade", 1, 1, 0.25));
-    thornmother.abilities.push(regenerate("Rootmend", 3, CombatStyle.Magic, 5), poison("Barbed thorns", 0.4, 13, 1, 6, 8));
+    thornmother.abilities.push(regenerate("Rootmend", 3, DamageType.Fire, 5), poison("Barbed thorns", 0.4, 13, 1, 6, 8));
     makeBoss(thornmother, "embers_in_the_wood", 25);
 
     const gloam = this.monster(Regions.Duskmire, "old_mother_gloam", "Old Mother Gloam", 58, 650, 16, 10, 3, 6, 4, 2.6, 7,
@@ -911,8 +913,8 @@ export function makeBoss(m: MonsterDef, questId: string, respawn: number): void 
 
 export const poison = (name: string, chance: number, dc: number, diceCount: number, diceSides: number, seconds: number) =>
   new MonsterAbility({ kind: MonsterAbilityKind.Poison, name, chance, dc, save: Ability.Constitution, diceCount, diceSides, seconds });
-export const regenerate = (name: string, perSecond: number, stopStyle: CombatStyle, seconds: number) =>
-  new MonsterAbility({ kind: MonsterAbilityKind.Regenerate, name, value: perSecond, stopStyle, seconds });
+export const regenerate = (name: string, perSecond: number, stopType: DamageType | null, seconds: number) =>
+  new MonsterAbility({ kind: MonsterAbilityKind.Regenerate, name, value: perSecond, stopType, seconds });
 export const enrage = (name: string, belowShare: number) => new MonsterAbility({ kind: MonsterAbilityKind.Enrage, name, value: belowShare });
 export const breath = (name: string, seconds: number, dc: number, save: Ability, diceCount: number, diceSides: number) =>
   new MonsterAbility({ kind: MonsterAbilityKind.Breath, name, seconds, dc, save, diceCount, diceSides });

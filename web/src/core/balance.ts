@@ -3,8 +3,7 @@
 import { CombatStyle } from "./basics";
 import { Ability, EquipSlot, ItemDef, ItemType, SkillId } from "./basics";
 import { bonus } from "./content";
-import { MonsterAbility, MonsterAbilityKind } from "./combat";
-import { DotKind } from "./dots";
+import { applyBestiary } from "./bestiary";
 import { BossMechanics } from "./bosses";
 import type { DropDef } from "./combat";
 import type { GameContent } from "./content";
@@ -37,29 +36,6 @@ const AlwaysDrops: Record<string, [string, number, number][]> = {
   glass_colossus: [["infernal_ashes", 3, 3], ["uncut_opal", 1, 2]],
 };
 
-/** Damage over time on creatures' hits: [name, kind, chance, dice, sides, seconds, save]. Elites get the same, harder to resist. */
-const CreatureDots: Record<string, [string, DotKind, number, number, number, number, Ability][]> = {
-  briar_stalker: [["Raking claws", DotKind.Bleed, 0.25, 1, 4, 8, Ability.Dexterity]],
-  cinder_bear: [["Mauling", DotKind.Bleed, 0.25, 1, 6, 8, Ability.Dexterity]],
-  frost_wolf: [["Savage bite", DotKind.Bleed, 0.25, 1, 8, 8, Ability.Dexterity]],
-  bone_knight: [["Rusted blade", DotKind.Bleed, 0.2, 1, 8, 10, Ability.Constitution]],
-  ember_sprite: [["Cinders", DotKind.Burn, 0.3, 1, 4, 6, Ability.Dexterity]],
-  lava_imp: [["Splash of magma", DotKind.Burn, 0.3, 2, 4, 6, Ability.Dexterity]],
-  magma_drake: [["Clinging lava", DotKind.Burn, 0.3, 2, 6, 6, Ability.Dexterity]],
-  molten_hound: [["Searing bite", DotKind.Burn, 0.3, 2, 6, 6, Ability.Constitution]],
-  cinder_giant: [["Smouldering fists", DotKind.Burn, 0.25, 2, 8, 6, Ability.Constitution]],
-  flamebound_archmage: [["Lingering flame", DotKind.Burn, 0.35, 3, 6, 8, Ability.Dexterity]],
-  elder_magma_drake: [["Molten spittle", DotKind.Burn, 0.3, 3, 8, 8, Ability.Dexterity]],
-  grimtooth: [["Jagged cleaver", DotKind.Bleed, 0.3, 1, 4, 8, Ability.Dexterity]],
-  redcap: [["Serrated blades", DotKind.Bleed, 0.2, 1, 4, 6, Ability.Dexterity]],
-  mossjaw: [["Clamping jaws", DotKind.Bleed, 0.3, 2, 4, 10, Ability.Strength]],
-  malgrith: [["Ash burns", DotKind.Burn, 0.3, 3, 6, 8, Ability.Constitution]],
-  ignaros: [["Soulfire", DotKind.Burn, 0.35, 3, 8, 8, Ability.Constitution]],
-  cinder_wyrm: [["Wyrmflame", DotKind.Burn, 0.4, 4, 6, 10, Ability.Constitution]],
-  ember_matron: [["Matron's cinders", DotKind.Burn, 0.35, 3, 8, 8, Ability.Constitution]],
-  thane_frostmaw: [["Frostbite", DotKind.Bleed, 0.25, 2, 6, 8, Ability.Constitution]],
-};
-
 /** Sorts every drop into the 100%, main or tertiary table. */
 function classifyDrops(c: GameContent): void {
   for (const m of c.monsters.all) {
@@ -76,12 +52,6 @@ function classifyDrops(c: GameContent): void {
       d.table = d.chance >= 1 ? "always" : seed || unique || d.chance < 0.05 ? "tertiary" : "main";
     }
     m.mechanics = BossMechanics[m.id] ?? [];
-    for (const [name, dot, chance, count, sides, seconds, save] of CreatureDots[base] ?? []) {
-      m.abilities.push(new MonsterAbility({
-        kind: MonsterAbilityKind.Poison, dot, name, chance, diceCount: count, diceSides: sides, seconds, save,
-        dc: 10 + Math.floor(m.level / 6) + (m.eliteOf ? 2 : 0),
-      }));
-    }
   }
 }
 
@@ -152,20 +122,6 @@ export function applyBalance(c: GameContent): void {
   // Staffs cast a little quicker: a mage's turn comes round as often as an archer's, give or take.
   for (const d of c.items.all) if (d.style === CombatStyle.Magic && d.slot === EquipSlot.MainHand) d.attackSeconds = Math.min(d.attackSeconds, 2.6);
 
-  // Combat: bosses are real fights, and monsters hit harder the higher they are.
-  for (const m of c.monsters.all) {
-    m.toHit += Math.floor(m.level / 20);
-    m.damageBonus += Math.floor(m.level / 12);
-    // Normal monsters hit a little harder still from the mid game on: fights should be a risk.
-    if (!m.isBoss) {
-      m.damageBonus += Math.floor(m.level / 10);
-      m.toHit += Math.floor(m.level / 30);
-    }
-    if (m.isBoss) {
-      m.hitpoints = Math.round(m.hitpoints * 5);
-      m.toHit += 1 + Math.floor(m.level / 25);
-      if (m.level >= 40) m.diceCount += 1;
-      m.damageBonus += Math.round(m.level / 14);
-    }
-  }
+  // Combat: every creature's stats, damage types and lingering wounds come from the bestiary.
+  applyBestiary(c);
 }
