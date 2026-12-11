@@ -539,3 +539,10 @@ input[type="checkbox"] { accent-color: var(--seal); vertical-align: middle; }
   .wiki-side { position: static; }
   .house-tab .room .panel-head .muted { flex-basis: 100%; order: 3; }
 }
+
+/* Market */
+.market-sell { display: flex; flex-direction: column; gap: 2px; max-height: 520px; overflow-y: auto; margin-top: 6px; }
+.market-row { display: flex; align-items: center; gap: 10px; padding: 4px 6px; border-bottom: 1px solid rgba(90, 60, 30, 0.15); flex-wrap: wrap; }
+.market-row.wanted { background: rgba(200, 150, 40, 0.12); }
+.market-name { font-weight: 600; min-width: 180px; }
+.market-row .button-row { margin-left: auto; }

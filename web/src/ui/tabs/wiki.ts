@@ -9,6 +9,7 @@ import { describeMechanic } from "../../core/bosses";
 import { DotInfo, DotKind, SpellBurns } from "../../core/dots";
 import { MonsterAbilityKind } from "../../core/combat";
 import { RareDropTable } from "../../core/balance";
+import { DemandBonus, DemandNames, MarkUp, Markets } from "../../core/market";
 import {
   Companions, ConditionRules, DamageTypeNames, ElementalGear, EncounterChance, Encounters, FactionRanks, Factions, MaxInspiration, MinEncounterTrip,
   RepGoldPerRank, RepPerDungeon, RepPerQuest, RepPerSlayerTask, RepXpPerRank,
@@ -304,6 +305,7 @@ export class WikiTab implements Tab {
       h("Companions"),
       table(["Companion", "Role", "Cost", "What they do"], Companions.map(x => [x.name, x.role, `${fmt(x.cost)} gold`, x.description])),
       p("Hire them in the Tavern: 1 at a time, 2 from combat level 30, 3 from 60. They level up from your kills (up to your combat level). Monsters attack them sometimes (the sellsword a quarter of the time); a knocked-out companion is back for the next fight."),
+      p("Companions draw wages every hour (20 + 5 per level, less with Charisma), fighting or not; if you can't pay, they stand aside. Each carries a pack: food they eat below half HP, plus arrows for the archer (better arrows hit harder), arcane sigils for the wizard and bandages for the cleric (one per heal). Packs top themselves up from your bank unless you turn that off on the Tavern tab."),
       h("Road encounters"),
       p(`Trips of ${MinEncounterTrip}s or more have a ${Math.round(EncounterChance * 100)}% chance of an encounter on the way, settled by an ability check (d20 + ability modifier + 2 + your character level / 20, vs 12 + the destination's level / 3). Successes also earn the destination faction's favour.`),
       table(["Encounter", "Check", "Success", "Failure"], Encounters.map(e => [e.name, AbilityInfo.name(e.ability), e.success, e.failure])),
@@ -312,6 +314,11 @@ export class WikiTab implements Tab {
       p(`Reputation comes from kills (more for higher levels, elites and bosses), work, quests (+${RepPerQuest}), slayer tasks (+${RepPerSlayerTask}), dungeon clears (+${RepPerDungeon}) and road encounters in the region. Each rank gives +${RepGoldPerRank * 100}% gold and +${RepXpPerRank * 100}% XP while you're there.`),
       h("Inspiration"),
       p(`You hold up to ${MaxInspiration}. Earn it from quests, challenges, dungeon clears and the wounded pilgrim. It's spent by itself to reroll a failed death save, saving throw, road check or identify check: choose which on the Tavern tab.`),
+    ]);
+    this.add("Economy", "markets", "Markets", () => [
+      p(`Every region's town has a market (Market tab). It sells a stock of everyday goods at ${MarkUp}x their value, which sells out and comes back over an hour. The local faction's favour (5% a rank) and your Charisma (2% per point of modifier) knock up to 30% off. You can sell anything there; each market pays +${Math.round(DemandBonus * 100)}% for the goods its region wants.`),
+      table(["Market", "Region", "Wants", "Sells"], Markets.map(m => [m.name, c.regions.get(m.regionId)?.name ?? m.regionId, DemandNames[m.demand],
+        m.stock.map(x => c.items.get(x.itemId)?.name ?? x.itemId).join(", ")])),
     ]);
     this.add("Combat", "dots", "Damage over time", () => [
       p("Some attacks keep hurting after they land. Damage over time ticks every 2 seconds, on you and on monsters."),

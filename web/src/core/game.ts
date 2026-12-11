@@ -1,5 +1,5 @@
 import {
-  Ability, AbilityCount, AbilityInfo, ActivityDef, AllEquipSlots, AllSkills, ArmourWeight, CombatStyle, EquipSlot, ItemDef,
+  Ability, AbilityCount, AbilityInfo, ActivityDef, AllEquipSlots, AllSkills, ArmourWeight, CombatStyle, EquipSlot, ItemDef, ItemType,
   ItemStack, Rng, SkillCategory, SkillCount, SkillId, SkillInfo, SkillSet, ToolType, XpTable, MaxLevel, isEmpty, stack,
   toolName, EmptyStack, FailKind,
 } from "./basics";
@@ -23,6 +23,10 @@ import {
   RepXpPerRank, SageFeeShare, SellswordGuardChance, CompanionTargetChance, SpellTypes, StabiliseShare, UnidentifiedPrefix, companionMaxHp,
   conditionAttackOf, factionRank, isUniqueText, legendaryCount, partySize, typeMultiplier,
 } from "./dnd";
+import {
+  CharismaDiscount, CompanionDownSeconds, CompanionEatAt, CompanionSupply, DemandBonus, MarkUp, Markets, MaxDiscount, PackTarget, RankDiscount,
+  companionWage, demandOf, marketFor,
+} from "./market";
 import { BossTaskKills, SlayerHelmParts, slayerTokens, MaxSlayerBlocks, SlayerMaster, SlayerMasters, SlayerRewards, SlayerTrinket, SlayerTrinkets, familyOf, slayerLock, slayerRequirement, streakMultiplier, trinketFor } from "./slayer";
 import { Dot, DotInfo, DotKind, SpellBurns, addDot, describeDots, makeDot, nextDotTick, tickDots } from "./dots";
 import { Altar, BuildCost, HouseBonus, HouseRegion, HouseTierDef, HouseTiers, RoomDef, Rooms, BuildTierDef, HotspotDef } from "./house";
@@ -71,6 +75,9 @@ const fmt = (n: number) => Math.round(n).toLocaleString("en-US");
  * The whole game simulation: character, feats, skills, storage, the idle activity loop, travel, combat, quests,
  * containers and workers. DOM-free so it can be unit tested and simulated offline.
  */
+/** A hired companion: level, HP, attack timer, knocked-out timer and their pack of supplies. */
+export interface Companion { id: string; level: number; xp: number; hp: number; timer: number; down: boolean; downTimer: number; pack: Record<string, number> }
+
 export class EmberfallGame {
   /** You get a feat when you create your character, then one every this many character levels. */
   static readonly FeatEveryLevels = 5;
@@ -564,6 +571,8 @@ export class EmberfallGame {
     if (!(deltaSeconds > 0)) return;
     this.bonfireLeft = Math.max(0, this.bonfireLeft - deltaSeconds);
     this.identifyCooldown = Math.max(0, this.identifyCooldown - deltaSeconds);
+    this.payCompanions(deltaSeconds);
+    this.restockMarkets(deltaSeconds);
     this.tickAltar(deltaSeconds);
     this.tickFarm(deltaSeconds);
     this.tickPools(deltaSeconds);
@@ -2104,7 +2113,7 @@ export class EmberfallGame {
     this.dying = false;
     this.deathSuccesses = 0;
     this.deathFailures = 0;
-    for (const c of this.companions) { c.down = false; c.hp = this.companionMaxHp(c); }
+    for (const c of this.companions) { c.down = false; c.downTimer = 0; c.hp = this.companionMaxHp(c); }
     this.endCombatBuffs();
     if (reason) this.say(reason);
     this.touch();
@@ -2144,12 +2153,7 @@ export class EmberfallGame {
     this.monsterConditions.clear();
     this.legendaryLeft = legendaryCount(t);
     this.legendaryActions = this.legendaryLeft;
-    for (const c of this.companions) {
-      c.timer = this.companionDef(c.id)!.every;
-      if (c.down) this.log(`${this.companionDef(c.id)!.name} gets back up.`);
-      c.down = false;
-      c.hp = this.companionMaxHp(c);
-    }
+    for (const c of this.companions) c.timer = Math.max(c.timer, 0.5);
     const breath = t.findAbility(MonsterAbilityKind.Breath);
     this.breathTimer = breath ? breath.seconds : Number.MAX_VALUE;
     if (t.isBoss) this.log(`${t.name} appears!`);
@@ -2194,7 +2198,14 @@ export class EmberfallGame {
       this.playerTimer -= step;
       this.monsterTimer -= step;
       this.breathTimer -= step;
-      for (const c of this.companions) if (!c.down) c.timer -= step;
+      for (const c of this.companions) {
+        if (!c.down) c.timer -= step;
+        else if ((c.downTimer -= step) <= 0) {
+          c.down = false;
+          c.hp = Math.ceil(this.companionMaxHp(c) / 2);
+          this.log(`${this.companionDef(c.id)!.name} gets back into the fight.`);
+        }
+      }
       remaining -= step;
       this.regenerate(step);
       this.tickDotsOn(step);
@@ -3847,7 +3858,13 @@ export class EmberfallGame {
   identifyCooldown = 0;
   inspiration = 0;
   readonly inspireOn = new Set<InspireUse>(["death", "checks"]);
-  readonly companions: { id: string; level: number; xp: number; hp: number; timer: number; down: boolean }[] = [];
+  readonly companions: Companion[] = [];
+  /** Companions top their packs up from your bank by themselves. */
+  autoSupply = true;
+  /** True while you can't pay your companions: they won't fight until you can. */
+  companionsUnpaid = false;
+  /** Market stock left, by "region:item". Missing means fully stocked. */
+  readonly marketStock = new Map<string, number>();
   readonly reputation = new Map<string, number>();
   private encounterAt = -1;
   /** The last road encounter, for the travel panel. */
@@ -3867,6 +3884,9 @@ export class EmberfallGame {
     this.inspireOn.add("death");
     this.inspireOn.add("checks");
     this.companions.length = 0;
+    this.autoSupply = true;
+    this.companionsUnpaid = false;
+    this.marketStock.clear();
     this.reputation.clear();
     this.encounterAt = -1;
     this.lastEncounter = "";
@@ -4188,7 +4208,7 @@ export class EmberfallGame {
     if (!d) return "Unknown companion.";
     if (this.companions.some(c => c.id === id)) return "Already in your party.";
     if (this.companions.length >= this.partySize) return `Your party is full (${this.partySize}; more at combat level 30 and 60).`;
-    if (this.gold < d.cost) return `Needs ${fmt(d.cost)} gold.`;
+    if (this.gold < d.cost + companionWage(1)) return `Needs ${fmt(d.cost)} gold, plus an hour's wages.`;
     return null;
   }
 
@@ -4200,7 +4220,7 @@ export class EmberfallGame {
     }
     const d = this.companionDef(id)!;
     this.gold -= d.cost;
-    const c = { id, level: 1, xp: 0, hp: 0, timer: d.every, down: false };
+    const c: Companion = { id, level: 1, xp: 0, hp: 0, timer: d.every, down: false, downTimer: 0, pack: {} };
     c.hp = this.companionMaxHp(c);
     this.companions.push(c);
     this.say(`${d.name} joins your party.`);
@@ -4211,6 +4231,7 @@ export class EmberfallGame {
   dismissCompanion(id: string): void {
     const i = this.companions.findIndex(c => c.id === id);
     if (i >= 0) {
+      this.takeBackSupplies(id);
       this.say(`${this.companionDef(id)!.name} leaves your party.`);
       this.companions.splice(i, 1);
     }
@@ -4228,15 +4249,27 @@ export class EmberfallGame {
       if (c.down || c.timer > 0 || !this.inCombat || !this.monsterAlive) continue;
       const d = this.companionDef(c.id)!;
       c.timer += d.every;
+      if (this.companionsUnpaid) continue;
+      if (this.autoSupply) this.resupply(c);
+      this.companionEat(c);
       const t = this.combatTarget!;
       if (c.id === "acolyte") {
         if (this.dying) this.reviveWithCompanion();
-        else if (this.playerHp < this.maxHitpoints * 0.75) {
+        else if (this.playerHp < this.maxHitpoints * 0.75 && this.usePack(c, "bandage")) {
           const heal = Dice.roll(this.rng, 1, 8) + Math.floor(c.level / 5);
           this.playerHp = Math.min(this.maxHitpoints, this.playerHp + heal);
           this.log(`${d.name} heals you for ${heal}.`);
         }
         continue;
+      }
+      const supply = CompanionSupply[c.id];
+      let arrowTier = 0;
+      if (supply) {
+        const used = supply.itemIds.find(x => (c.pack[x] ?? 0) > 0);
+        if (!used) continue; // out of arrows or sigils: they wait
+        c.pack[used]--;
+        if (c.pack[used] <= 0) delete c.pack[used];
+        arrowTier = this.def(used)?.tier ?? 0;
       }
       let dmg: number;
       let type = DamageType.Physical;
@@ -4250,7 +4283,7 @@ export class EmberfallGame {
           this.log(`${d.name} misses the ${t.name}.`);
           continue;
         }
-        dmg = Dice.roll(this.rng, 1, c.id === "sellsword" ? 8 : 6) + Math.floor(c.level / 15);
+        dmg = Dice.roll(this.rng, 1, c.id === "sellsword" ? 8 : 6) + Math.floor(c.level / 15) + arrowTier;
         if (roll === 20) dmg *= 2;
       }
       const mult = typeMultiplier(t, type);
@@ -4263,7 +4296,9 @@ export class EmberfallGame {
   /** The cleric gets you back on your feet when you go down. */
   private reviveWithCompanion(): void {
     const c = this.companions.find(x => x.id === "acolyte" && !x.down);
-    if (!c || !this.dying) return;
+    if (!c || !this.dying || this.companionsUnpaid) return;
+    if (this.autoSupply) this.resupply(c);
+    if (!this.usePack(c, "bandage")) return;
     const heal = Dice.roll(this.rng, 2, 8) + Math.floor(c.level / 3);
     this.standUp(heal, `${this.companionDef(c.id)!.name} casts Healing Word!`);
   }
@@ -4287,8 +4322,13 @@ export class EmberfallGame {
     if (target.hp <= 0) {
       target.hp = 0;
       target.down = true;
-      this.log(`The ${m.name} hits ${d.name} for ${dmg}. ${d.name} is knocked out until the next fight!`);
-    } else this.log(`The ${m.name} hits ${d.name} for ${dmg}.`);
+      target.downTimer = CompanionDownSeconds;
+      this.log(`The ${m.name} hits ${d.name} for ${dmg}. ${d.name} is knocked out for a minute!`);
+    } else {
+      this.log(`The ${m.name} hits ${d.name} for ${dmg}.`);
+      if (this.autoSupply) this.resupply(target);
+      this.companionEat(target);
+    }
     return true;
   }
 
@@ -4304,6 +4344,211 @@ export class EmberfallGame {
         this.say(`${this.companionDef(c.id)!.name} is now level ${level}.`);
       }
     }
+  }
+
+  // ------------------------------------------------------------------ companion wages and supplies
+
+  companionWagePerHour(c: Companion): number {
+    return companionWage(c.level) * this.wageMultiplier;
+  }
+
+  get companionWagesPerHour(): number {
+    return this.companions.reduce((t, c) => t + this.companionWagePerHour(c), 0);
+  }
+
+  /** Wages are paid all the time. If the gold runs out, companions stop fighting until you can pay again. */
+  private payCompanions(seconds: number): void {
+    if (!this.companions.length) {
+      this.companionsUnpaid = false;
+      return;
+    }
+    const owed = this.companionWagesPerHour * seconds / 3600;
+    if (this.gold >= owed) {
+      this.gold -= owed;
+      if (this.companionsUnpaid) this.say("Your companions are paid again and back at your side.");
+      this.companionsUnpaid = false;
+    } else {
+      this.gold = 0;
+      if (!this.companionsUnpaid) this.say("You can't pay your companions! They won't fight until you have gold for their wages.");
+      this.companionsUnpaid = true;
+    }
+  }
+
+  /** Food a companion would eat: the biggest heal that doesn't waste much, from what's in their pack. */
+  private packFood(c: Companion): ItemDef | null {
+    let best: ItemDef | null = null;
+    for (const id of Object.keys(c.pack)) {
+      const d = this.def(id);
+      if (d && d.heals > 0 && c.pack[id] > 0 && (!best || d.heals > best.heals)) best = d;
+    }
+    return best;
+  }
+
+  private companionEat(c: Companion): void {
+    const max = this.companionMaxHp(c);
+    while (!c.down && c.hp < max * CompanionEatAt) {
+      const food = this.packFood(c);
+      if (!food) return;
+      this.usePack(c, food.id);
+      c.hp = Math.min(max, c.hp + food.heals);
+      this.log(`${this.companionDef(c.id)!.name} eats ${food.name.toLowerCase()} (+${food.heals} HP).`);
+    }
+  }
+
+  private usePack(c: Companion, itemId: string): boolean {
+    if ((c.pack[itemId] ?? 0) <= 0) return false;
+    if (--c.pack[itemId] <= 0) delete c.pack[itemId];
+    return true;
+  }
+
+  private packCount(c: Companion, ids: (id: string) => boolean): number {
+    return Object.entries(c.pack).reduce((t, [id, n]) => t + (ids(id) ? n : 0), 0);
+  }
+
+  /** Tops a companion's pack up from the bank: food (the cheapest that heals at least a fifth of their HP) and their supply. */
+  resupply(c: Companion): void {
+    const max = this.companionMaxHp(c);
+    const foodHave = this.packCount(c, id => (this.def(id)?.heals ?? 0) > 0);
+    if (foodHave < 5) {
+      let pick: ItemDef | null = null;
+      for (let i = 0; i < this.bank.usedSlots; i++) {
+        const d = this.def(this.bank.get(i).itemId);
+        if (!d || d.heals <= 0 || d.type !== ItemType.Food) continue;
+        const good = d.heals >= max * 0.2;
+        const pickGood = !!pick && pick.heals >= max * 0.2;
+        if (!pick || (good && !pickGood) || (good === pickGood && (good ? d.value < pick.value : d.heals > pick.heals))) pick = d;
+      }
+      if (pick) this.giveToCompanion(c, pick.id, PackTarget.food - foodHave);
+    }
+    const supply = CompanionSupply[c.id];
+    if (supply && this.packCount(c, id => supply.itemIds.includes(id)) < 10) {
+      const id = [...supply.itemIds].reverse().find(x => this.bank.count(x) > 0)
+        ?? supply.itemIds.find(x => this.bank.count(x) > 0);
+      if (id) this.giveToCompanion(c, id, PackTarget.supply - this.packCount(c, x => supply.itemIds.includes(x)));
+    }
+  }
+
+  /** Moves items from your bank into a companion's pack. */
+  giveToCompanion(c: Companion, itemId: string, count: number): number {
+    const n = Math.min(count, this.bank.count(itemId));
+    if (n <= 0) return 0;
+    this.bank.remove(itemId, n);
+    c.pack[itemId] = (c.pack[itemId] ?? 0) + n;
+    this.touch();
+    return n;
+  }
+
+  /** Puts everything in a companion's pack back in your bank. */
+  takeBackSupplies(id: string): void {
+    const c = this.companions.find(x => x.id === id);
+    if (!c) return;
+    for (const [itemId, n] of Object.entries(c.pack)) {
+      const put = this.bank.addUpTo(itemId, n);
+      if (put >= n) delete c.pack[itemId];
+      else c.pack[itemId] = n - put;
+    }
+    this.touch();
+  }
+
+  setAutoSupply(on: boolean): void {
+    this.autoSupply = on;
+    this.touch();
+  }
+
+  /** What's stopping a companion from fighting right now, or null. */
+  companionProblem(c: Companion): string | null {
+    if (this.companionsUnpaid) return "Unpaid";
+    if (c.down) return "Knocked out";
+    const supply = CompanionSupply[c.id];
+    if (supply && !supply.itemIds.some(id => (c.pack[id] ?? 0) > 0)) return `Out of ${supply.name}`;
+    if (!this.packFood(c)) return "No food (can't heal)";
+    return null;
+  }
+
+  // ------------------------------------------------------------------ markets
+
+  /** The market where you are, if any (none while travelling). */
+  get market() {
+    return this.isTraveling ? null : marketFor(this.region.id);
+  }
+
+  marketStockLeft(regionId: string, itemId: string): number {
+    const m = marketFor(regionId);
+    const max = m?.stock.find(x => x.itemId === itemId)?.max ?? 0;
+    return Math.floor(this.marketStock.get(`${regionId}:${itemId}`) ?? max);
+  }
+
+  /** Stock comes back to full over an hour. */
+  private restockMarkets(seconds: number): void {
+    for (const [key, left] of this.marketStock) {
+      const [regionId, itemId] = key.split(":");
+      const max = marketFor(regionId)?.stock.find(x => x.itemId === itemId)?.max ?? 0;
+      const next = left + max * seconds / 3600;
+      if (next >= max) this.marketStock.delete(key);
+      else this.marketStock.set(key, next);
+    }
+  }
+
+  /** Discount from the local faction's favour and your Charisma, up to 30%. */
+  marketDiscount(regionId: string): number {
+    return clamp(this.rankFor(regionId) * RankDiscount + Math.max(0, this.mod(Ability.Charisma)) * CharismaDiscount, 0, MaxDiscount);
+  }
+
+  marketBuyPrice(regionId: string, itemId: string): number {
+    const def = this.def(itemId);
+    if (!def) return 0;
+    const price = Math.ceil(def.value * MarkUp * (1 - this.marketDiscount(regionId)));
+    // Never less than you could sell it back for.
+    return Math.max(price, Math.ceil(this.marketSellPrice(regionId, def) * 1.25) + 1);
+  }
+
+  marketSellPrice(regionId: string, def: ItemDef): number {
+    const m = marketFor(regionId);
+    const wanted = !!m && demandOf(def) === m.demand;
+    return Math.max(1, Math.floor(this.sellPrice(def) * (wanted ? 1 + DemandBonus : 1)));
+  }
+
+  marketBuyProblem(itemId: string, count: number): string | null {
+    const m = this.market;
+    if (!m) return this.isTraveling ? "You're on the road." : "There's no market here.";
+    if (!m.stock.some(x => x.itemId === itemId)) return "They don't sell that here.";
+    if (this.marketStockLeft(m.regionId, itemId) < count) return "Not enough in stock.";
+    if (this.gold < this.marketBuyPrice(m.regionId, itemId) * count) return "Not enough gold.";
+    if (!this.bank.canAdd(itemId)) return "Your bank is full.";
+    return null;
+  }
+
+  /** Buys from the market where you are. Returns how many you got. */
+  buyFromMarket(itemId: string, count: number): number {
+    const problem = this.marketBuyProblem(itemId, 1);
+    if (problem) {
+      this.say(problem);
+      return 0;
+    }
+    const m = this.market!;
+    const price = this.marketBuyPrice(m.regionId, itemId);
+    const n = Math.min(count, this.marketStockLeft(m.regionId, itemId), Math.floor(this.gold / price));
+    const got = this.bank.addUpTo(itemId, n);
+    if (got <= 0) return 0;
+    this.gold -= got * price;
+    this.marketStock.set(`${m.regionId}:${itemId}`, this.marketStockLeft(m.regionId, itemId) - got);
+    this.say(`Bought ${fmt(got)} x ${this.def(itemId)!.name} for ${fmt(got * price)} gold.`);
+    this.touch();
+    return got;
+  }
+
+  /** Sells from your bank at the market where you are (it pays extra for what the region wants). */
+  sellAtMarket(itemId: string, count: number): number {
+    const m = this.market;
+    const def = this.def(itemId);
+    if (!m || !def || count <= 0) return 0;
+    if (this.isCursedId(itemId)) return 0;
+    const sold = this.bank.remove(itemId, Math.min(count, this.bank.count(itemId)));
+    const earned = sold * this.marketSellPrice(m.regionId, def);
+    this.gold += earned;
+    if (sold > 0) this.say(`Sold ${fmt(sold)} x ${def.name} to ${m.name} for ${fmt(earned)} gold.`);
+    this.touch();
+    return earned;
   }
 
   // ------------------------------------------------------------------ road encounters
@@ -5131,7 +5376,9 @@ export class EmberfallGame {
     };
     save.tabletop = {
       attuned: [...this.attuned], inspiration: this.inspiration, inspireOn: [...this.inspireOn], identifyCooldown: this.identifyCooldown,
-      companions: this.companions.map(c => ({ id: c.id, level: c.level, xp: c.xp })),
+      companions: this.companions.map(c => ({ id: c.id, level: c.level, xp: c.xp, pack: { ...c.pack } })),
+      autoSupply: this.autoSupply,
+      market: [...this.marketStock].map(([k, v]) => ({ k, v })),
       reputation: [...this.reputation].map(([id, v]) => ({ id, v })),
     };
     save.house = {
@@ -5261,10 +5508,14 @@ export class EmberfallGame {
       this.inspireOn.clear();
       for (const u of tt.inspireOn ?? []) if (["death", "saves", "checks", "identify"].includes(u)) this.inspireOn.add(u as InspireUse);
       this.identifyCooldown = Math.max(0, tt.identifyCooldown ?? 0);
+      this.autoSupply = tt.autoSupply ?? true;
+      for (const x of tt.market ?? []) if (Markets.some(m => x.k.startsWith(m.regionId + ":"))) this.marketStock.set(x.k, Math.max(0, x.v));
       for (const c of tt.companions ?? []) {
         const d = this.companionDef(c.id);
         if (!d || this.companions.some(x => x.id === c.id)) continue;
-        const x = { id: c.id, level: clamp(Math.floor(c.level), 1, 99), xp: Math.max(0, c.xp), hp: 0, timer: d.every, down: false };
+        const pack: Record<string, number> = {};
+        for (const [id, n] of Object.entries(c.pack ?? {})) if (this.def(id) && n > 0) pack[id] = Math.floor(n);
+        const x: Companion = { id: c.id, level: clamp(Math.floor(c.level), 1, 99), xp: Math.max(0, c.xp), hp: 0, timer: d.every, down: false, downTimer: 0, pack };
         x.hp = this.companionMaxHp(x);
         this.companions.push(x);
       }

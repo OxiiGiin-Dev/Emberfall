@@ -112,7 +112,8 @@ export interface SaveData {
     blocks: string[]; unlocks: string[]; auto: boolean };
   tabletop?: {
     attuned: string[]; inspiration: number; inspireOn: string[]; identifyCooldown: number;
-    companions: { id: string; level: number; xp: number }[]; reputation: { id: string; v: number }[];
+    companions: { id: string; level: number; xp: number; pack?: Record<string, number> }[]; reputation: { id: string; v: number }[];
+    autoSupply?: boolean; market?: { k: string; v: number }[];
   };
   house?: { tier: number; rooms: { room: string; builds: Record<string, number> }[]; graceLeft: number; graceTier: number; autoAltar: boolean };
   bonfireLeft?: number;

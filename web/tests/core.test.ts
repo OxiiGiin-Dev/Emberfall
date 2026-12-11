@@ -1988,6 +1988,7 @@ describe("tabletop rules", () => {
     wield(healed, "bronze_sword");
     healed.bank.remove("cooked_pike", 2000);
     healed.gold = 10000;
+    healed.bank.add("bandage", 100);
     expect(healed.hireCompanion("acolyte")).toBe(true);
     const log2 = collectLog(healed);
     placeAt(healed, "hill_ogre");
@@ -2048,6 +2049,7 @@ describe("tabletop rules", () => {
     const game = fighter(10, 30);
     wield(game, "iron_sword");
     game.gold = 20000;
+    game.bank.add("bronze_arrows", 500);
     expect(game.hireCompanion("archer")).toBe(true);
     expect(game.hireCompanion("sellsword")).toBe(true);
     expect(game.hireCompanion("apprentice")).toBe(false); // party of 2 at combat 30-59
@@ -2080,10 +2082,65 @@ describe("tabletop rules", () => {
     expect(game.inspiration).toBe(3);
   });
 
+  test("companions draw wages, use up supplies, and stop when unpaid", () => {
+    const game = fighter(13, 30);
+    wield(game, "iron_sword");
+    game.gold = 3100;
+    game.bank.add("bronze_arrows", 300);
+    game.bank.add("cooked_trout", 50);
+    expect(game.hireCompanion("archer")).toBe(true);
+    const archer = game.companions[0];
+    const wage = game.companionWagePerHour(archer);
+    expect(wage).toBeGreaterThan(0);
+    game.gold = 1000;
+    game.tick(3600);
+    expect(1000 - game.gold).toBeCloseTo(wage, 0);
+    game.gold = 1000;
+    placeAt(game, "goblin_skulker");
+    game.startCombat("goblin_skulker");
+    game.tick(120);
+    expect(game.bank.count("bronze_arrows")).toBeLessThan(300); // the auto-supply pulled arrows into the pack
+    const arrowsLeft = archer.pack.bronze_arrows ?? 0;
+    game.gold = 0;
+    game.tick(60);
+    expect(game.companionsUnpaid).toBe(true);
+    expect(archer.pack.bronze_arrows ?? 0).toBe(arrowsLeft);
+    expect(game.companionProblem(archer)).toBe("Unpaid");
+    game.stopCombat(null);
+    game.dismissCompanion("archer");
+    expect(game.bank.count("bronze_arrows")).toBeGreaterThan(0);
+  });
+
+  test("markets sell limited stock, restock, and pay extra for their region's goods", () => {
+    const game = fighter(14, 30);
+    placeAt(game, "field_rat");
+    expect(game.market!.name).toBe("Hale's Provisions");
+    const price = game.marketBuyPrice("ashfield", "bread");
+    expect(price).toBeGreaterThan(game.sellPrice(content.items.get("bread")!));
+    game.gold = 1_000_000;
+    expect(game.buyFromMarket("bread", 1000)).toBe(300); // only 300 in stock
+    expect(game.marketBuyProblem("bread", 1)).toBe("Not enough in stock.");
+    game.tick(1800);
+    expect(game.marketStockLeft("ashfield", "bread")).toBe(150);
+    expect(game.buyFromMarket("coal", 1)).toBe(0); // not sold here
+    const pike = content.items.get("cooked_pike")!;
+    expect(game.marketSellPrice("ashfield", pike)).toBeGreaterThan(game.sellPrice(pike)); // Ashfield wants food
+    expect(game.marketSellPrice("greyspire", pike)).toBe(game.sellPrice(pike));
+    const before = game.gold;
+    game.bank.add("cooked_pike", 10);
+    expect(game.sellAtMarket("cooked_pike", 10)).toBe(10 * game.marketSellPrice("ashfield", pike));
+    expect(game.gold).toBe(before + 10 * game.marketSellPrice("ashfield", pike));
+  });
+
   test("tabletop state survives a save", () => {
     const game = fighter(12, 30);
     game.gold = 10000;
     game.hireCompanion("archer");
+    game.bank.add("bronze_arrows", 50);
+    game.giveToCompanion(game.companions[0], "bronze_arrows", 50);
+    game.gold = 1_000_000;
+    placeAt(game, "field_rat");
+    game.buyFromMarket("bread", 10);
     game.gainInspiration(2, null);
     game.reputation.set("mire_wardens", 777);
     game.setInspireUse("identify", true);
@@ -2092,5 +2149,7 @@ describe("tabletop rules", () => {
     expect(copy.inspiration).toBe(2);
     expect(copy.repFor("duskmire")).toBe(777);
     expect(copy.inspireOn.has("identify")).toBe(true);
+    expect(copy.companions[0].pack.bronze_arrows).toBe(50);
+    expect(copy.marketStockLeft("ashfield", "bread")).toBe(game.marketStockLeft("ashfield", "bread"));
   });
 });

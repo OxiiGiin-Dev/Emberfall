@@ -203,6 +203,13 @@ function rest(t: number): void {
   }
   for (const r of SlayerRewards) if (!r.repeatable && !g.slayerRewardProblem(r.id)) { g.buySlayerReward(r.id); note(t0, `slayer reward: ${r.name}`); }
   if (!g.slayerHelmProblem() && !g.ownsSlayerPiece("slayer_helm")) { g.assembleSlayerHelm(); note(t0, "Slayer helm"); }
+  // Markets: keep the companions supplied.
+  if (g.market && g.companions.length) {
+    for (const id of ["bandage", "bronze_arrows", "iron_arrows", "arcane_sigil"]) {
+      const needed = (id === "bandage" && g.companions.some(c => c.id === "acolyte")) || (id.endsWith("arrows") && g.companions.some(c => c.id === "archer")) || (id === "arcane_sigil" && g.companions.some(c => c.id === "apprentice"));
+      if (needed && g.bank.count(id) < 100 && g.market.stock.some(x => x.itemId === id)) track("market", () => g.buyFromMarket(id, 200));
+    }
+  }
   // Companions: hire the cleric first, then the sellsword, archer, wizard, when gold is 5x the cost.
   for (const id of ["acolyte", "sellsword", "archer", "apprentice"]) {
     const d = Companions.find(c => c.id === id)!;
@@ -330,6 +337,7 @@ function startSomething(kind: string): string {
 
 // ---------------------------------------------------------------- main loop
 let t0 = 0;
+let wagesPaid = 0;
 let current = "";
 const total = HOURS * 3600;
 let nextDecision = 0, nextBlock = 0, nextSnapshot = 0;
@@ -356,13 +364,14 @@ while (t0 < total) {
     pausedBy[k] = (pausedBy[k] ?? 0) + STEP;
   } else if (!g.currentActivity && !g.inCombat) idleSeconds += STEP;
   else timeBy[kind] = (timeBy[kind] ?? 0) + STEP;
+  wagesPaid += g.companionsUnpaid ? 0 : g.companionWagesPerHour * STEP / 3600;
   g.tick(STEP);
   goldBy[kind] = (goldBy[kind] ?? 0) + (g.gold - goldBefore);
   t0 += STEP;
   if (t0 >= nextSnapshot) {
     nextSnapshot += 3600;
     snapshots.push({
-      hour: Math.round(t0 / 3600), char: g.character.level, combat: g.combatLevel, total: g.skills.totalLevel, gold: g.gold,
+      hour: Math.round(t0 / 3600), char: g.character.level, combat: g.combatLevel, total: g.skills.totalLevel, gold: Math.round(g.gold),
       bank: `${g.bank.usedSlots}/${g.bank.capacity}`, house: g.houseTierDef?.name ?? "-", rooms: g.houseRooms.length, region: g.region.name,
       quests: content.quests.all.filter(q => g.questState(q.id) === QuestStatus.Complete).length, deaths,
     });
@@ -371,6 +380,7 @@ while (t0 < total) {
 
 // ---------------------------------------------------------------- report
 const out: string[] = [];
+const fmt0 = (n: number) => Math.round(n).toLocaleString("en-US");
 const h = (s: string) => out.push("", "## " + s, "");
 out.push(`# Balance run: ${HOURS} hours, seed ${SEED}`);
 h("Hourly snapshots");
@@ -387,7 +397,7 @@ out.push(`- travelling: ${pctOf(travelSeconds)}`, `- idle: ${pctOf(idleSeconds)}
 h("Gold");
 for (const [k, v] of Object.entries(goldBy)) out.push(`- ${k}: ${v >= 0 ? "+" : ""}${Math.round(v)}`);
 out.push(`- spent: ${JSON.stringify(spent)}`);
-out.push(`- start ${startGold}, end ${g.gold}; sold stacks worth ${Math.round(soldValue)}; bank-short events ${bankFullEvents}`);
+out.push(`- start ${startGold}, end ${Math.round(g.gold)}; sold stacks worth ${Math.round(soldValue)}; bank-short events ${bankFullEvents}`);
 h("Pressure points");
 out.push(`- deaths ${deaths}, retreats ${retreats}`, `- gathering limit blocked a pick ${gatherLimitHits} times: ${JSON.stringify(limitHitsBySkill)}`);
 const stallCounts: Record<string, number> = {};
@@ -397,6 +407,7 @@ h("New systems");
 out.push(`- Slayer ${g.skills.level(SkillId.Slayer)}: ${tt.slayerTasks} tasks, ${g.slayerPoints} points and ${g.slayerTokens} tokens left, unlocks ${[...g.slayerUnlocks].join(", ") || "none"}`);
 out.push(`- Slayer gear bought: ${tt.trinkets.join(", ") || "none"}`);
 out.push(`- Companions: ${g.companions.map(c => `${Companions.find(d => d.id === c.id)!.name} lvl ${c.level}`).join(", ") || "none"} (hired: ${tt.hires.join(", ") || "-"}); ${combatLog.companionHits} companion hits`);
+out.push(`- Companion wages paid: ${fmt0(wagesPaid)} gold (${fmt0(g.companionWagesPerHour)}/hour at the end); unpaid at the end: ${g.companionsUnpaid}; packs: ${g.companions.map(c => JSON.stringify(c.pack)).join(" ")}`);
 out.push(`- Death saves: went down ${combatLog.down} times, ${combatLog.saves} saves rolled, got back up ${combatLog.stood} times (${combatLog.healingWord} by Healing Word), defeated ${deaths}`);
 out.push(`- Conditions inflicted on you: ${combatLog.conditions}; legendary resistances: ${combatLog.legendaryRes}; elemental hits weak ${combatLog.weak} / resisted ${combatLog.resisted}`);
 out.push(`- Road encounters: ${tt.encounters} (${tt.encounterWins} won); inspiration now ${g.inspiration}`);

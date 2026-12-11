@@ -146,6 +146,8 @@ export function addExpansion(c: GameContent): void {
   addElites(c);
   addSlayerTrinkets(c);
   addMagicItemVariants(c);
+  c.items.add(new ItemDef({ id: "bandage", name: "Bandage", icon: "Bnd", type: ItemType.Material, stackable: true, value: 4,
+    description: "Clean linen strips. Sister Ilsa uses one each time she heals. Sold at most markets." }));
   applyFailRates(c);
   addGuilds(c);
   assignGroups(c);
