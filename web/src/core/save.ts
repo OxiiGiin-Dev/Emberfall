@@ -110,6 +110,10 @@ export interface SaveData {
   dungeons?: { clears: { id: string; n: number }[]; auto: boolean; run: { id: string; room: number } | null };
   slayer?: { task: { masterId: string; monsterId: string; left: number; total: number } | null; points: number; tokens?: number; streak: number; done: number;
     blocks: string[]; unlocks: string[]; auto: boolean };
+  tabletop?: {
+    attuned: string[]; inspiration: number; inspireOn: string[]; identifyCooldown: number;
+    companions: { id: string; level: number; xp: number }[]; reputation: { id: string; v: number }[];
+  };
   house?: { tier: number; rooms: { room: string; builds: Record<string, number> }[]; graceLeft: number; graceTier: number; autoAltar: boolean };
   bonfireLeft?: number;
   patches?: { seedId: string | null; growLeft: number; auto: boolean }[];

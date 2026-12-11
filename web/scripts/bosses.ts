@@ -32,6 +32,7 @@ function run(mId: string, L: number, food = foodFor(L)) {
   for (const q of c.quests.all) (g as any).quests.set(q.id, { status: 3, progress: [] });
   const m = c.monsters.get(mId)!; g.region = g.monsterRegion(m) ?? g.region;
   let deaths = 0; g.onMessage.on(x => { if (x.startsWith("You were defeated")) deaths++; });
+  g.skills.addXp(SkillId.Slayer, XpTable.xpForLevel(99)); // Slayer gear needs Slayer levels
   for (const t of SlayerTrinkets) g.bank.add(t.id, t.consumed ? 1000 : 1); // the slayer store's trinkets
   const ok = g.startCombat(mId);
   for (let t = 0; t < 3600; t += 10) { g.tick(10); if (!g.inCombat) g.startCombat(mId); }

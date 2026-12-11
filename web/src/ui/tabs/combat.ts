@@ -1,4 +1,5 @@
 import { CombatStyle, SkillId } from "../../core/basics";
+import { DamageTypeNames, describeAffinity } from "../../core/dnd";
 import { familyOf } from "../../core/slayer";
 import { CombatStyles, MonsterDef, TrainingStances } from "../../core/combat";
 import { ActiveSkills } from "../../core/feats";
@@ -137,9 +138,9 @@ export class CombatTab implements Tab {
     const m = g.combatTarget;
     setText(this.fightTitle, m ? `Fighting: ${m.name}` : "Not fighting");
     const style = g.style;
-    setText(this.fightInfo, `Combat level ${g.combatLevel}. Style: ${g.isUnarmed ? "Unarmed (strike, kick or block)" : CombatStyles.name(style) + " (from your weapon)"}. ${g.toHit(style) >= 0 ? "+" : ""}${g.toHit(style)} to hit, ${g.damageBonus(style) >= 0 ? "+" : ""}${g.damageBonus(style)} damage, AC ${g.armorClass}.`);
+    setText(this.fightInfo, `Combat level ${g.combatLevel}. Style: ${g.isUnarmed ? "Unarmed (strike, kick or block)" : CombatStyles.name(style) + " (from your weapon)"}. ${g.toHit(style) >= 0 ? "+" : ""}${g.toHit(style)} to hit, ${g.damageBonus(style) >= 0 ? "+" : ""}${g.damageBonus(style)} damage${g.attackDamageType ? ` (${DamageTypeNames[g.attackDamageType].toLowerCase()})` : ""}, AC ${g.armorClass}.`);
     setText(this.monsterName, m ? `${m.name} (Lv ${m.level})` : "-");
-    setText(this.monsterInfo, m ? [m.description + (familyOf(m) ? ` (${familyOf(m)})` : ""), ...m.abilities.map(a => a.describe()), ...m.mechanics.map(x => "Mechanic: " + describeMechanic(x))].join("\n") : "Pick a monster. Swords and tools are Melee, bows are Archery, staffs are Magic.");
+    setText(this.monsterInfo, m ? [m.description + (familyOf(m) ? ` (${familyOf(m)})` : ""), ...(describeAffinity(m) ? [describeAffinity(m)] : []), ...m.abilities.map(a => a.describe()), ...m.mechanics.map(x => "Mechanic: " + describeMechanic(x))].join("\n") : "Pick a monster. Swords and tools are Melee, bows are Archery, staffs are Magic.");
     this.retreat.disabled = !g.inCombat;
 
     for (const h of this.regionHeads) {
@@ -276,6 +277,11 @@ export class CombatTab implements Tab {
     this.blessings.frame();
     const parts: string[] = [];
     if (m && m.eliteOf) parts.push("ELITE");
+    if (g.dying) parts.push(`DOWN: death saves ${g.deathSuccesses} up, ${Math.min(3, g.deathFailures)} down`);
+    if (g.playerConditions.size) parts.push("You: " + g.playerConditionText);
+    if (g.monsterConditions.size) parts.push("Target: " + g.monsterConditionText);
+    if (m && m.isBoss && g.inCombat) parts.push(`Legendary resistance ${g.legendaryLeft}`);
+    for (const c of g.companions) if (g.inCombat) parts.push(`${g.companionDef(c.id)!.name.split(" ")[0]} ${c.down ? "knocked out" : `${c.hp}/${g.companionMaxHp(c)} HP`}`);
     for (const d of g.playerDotStatus) parts.push("You: " + d);
     for (const d of g.monsterDotStatus) parts.push("Target: " + d);
     for (const p of g.runningPotions) parts.push(`${p.def.name} ${formatDuration(p.left)}`);

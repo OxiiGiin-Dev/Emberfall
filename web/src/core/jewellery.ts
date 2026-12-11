@@ -62,6 +62,7 @@ export function imbuedId(baseId: string, effectId: string): string {
 
 /** Whether a piece can go on the altar: worn rings, amulets and charms. */
 export function isImbuable(def: ItemDef): boolean {
+  if (def.id.startsWith("cursed_")) return false;
   return def.slot === EquipSlot.Ring || def.slot === EquipSlot.Neck || def.id.endsWith("_charm");
 }
 

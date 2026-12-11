@@ -94,6 +94,7 @@ export function bankClick(ctx: UiContext, index: number): void {
   else if (def.isEquippable) g.equipFromBank(index);
   else if (def.type === ItemType.Potion) g.drinkPotion(def.id);
   else if (def.id === "birds_nest") g.searchNests(1);
+  else if (def.id.startsWith("unid_")) g.identify(def.id, false);
   else g.examine(def.id);
 }
 
@@ -111,6 +112,10 @@ export function bankMenu(ctx: UiContext, index: number, x: number, y: number): v
     items.push({ label: "Search", action: () => g.searchNests(1) });
     if (s.count > 1) items.push({ label: `Search all ${fmt(s.count)}`, action: () => g.searchNests(s.count) });
   }
+  if (def.id.startsWith("unid_")) {
+    items.push({ label: `Study (INT check, DC ${g.identifyDC(def.id)}, +${g.identifyBonus()})`, action: () => g.identify(def.id, false) });
+    items.push({ label: `Pay a sage (${fmt(g.sageFee(def.id))} gold)`, action: () => g.identify(def.id, true) });
+  }
   if (g.imbueBase(def.id)) items.push({ label: def.imbueOf ? "Re-roll at the altar" : "Imbue at the altar", action: () => ctx.openAltar() });
   items.push({ label: `Sell 1 (${fmt(g.sellPrice(def))} gold)`, action: () => g.sell(index, 1) });
   if (s.count > 1) items.push({ label: `Sell all ${fmt(s.count)} (${fmt(g.sellPrice(def) * s.count)} gold)`, action: () => g.sell(index, s.count) });
@@ -125,6 +130,10 @@ export function equipmentMenu(ctx: UiContext, slot: EquipSlot, x: number, y: num
   const items: MenuItem[] = [
     { label: "Remove to bank", action: () => g.unequip(slot) },
   ];
+  if (g.isMagicItem(def)) items.push(g.attuned.has(def.id)
+    ? { label: "End attunement", action: () => g.unattune(def.id) }
+    : { label: `Attune (${g.attunedWorn.length}/${g.attunementSlots})`, action: () => g.attune(def.id) });
+  if (g.isCursedId(def.id)) items.push({ label: "Remove curse (40 prayer points)", action: () => g.removeCurse(slot) });
   if (def.tool !== ToolType.None) items.push({ label: "Move to toolbelt", action: () => g.addToToolbeltFromEquipment(slot) });
   items.push({ label: "Examine", action: () => g.examine(def.id) });
   openMenu(x, y, def.name, items);

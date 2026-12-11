@@ -11,6 +11,7 @@ import { ActiveSkills, PassiveStat } from "../src/core/feats";
 import { PatchType } from "../src/core/expansion";
 import { DotKind } from "../src/core/dots";
 import { BossTaskKills, SlayerTrinkets, familyOf } from "../src/core/slayer";
+import { Condition } from "../src/core/dnd";
 
 const content = GameContent.create();
 
@@ -1928,5 +1929,168 @@ describe("tutorial and away summary", () => {
     expect(back.lastAway).not.toBeNull();
     expect(back.lastAway!.xp[0].skill).toBe(SkillId.Mining);
     expect(back.lastAway!.items.some(i => i.id === "copper_ore")).toBe(true);
+  });
+});
+
+describe("tabletop rules", () => {
+  const fighter = (seed = 3, level = 40) => {
+    const game = newGame(seed);
+    for (const s of [SkillId.Attack, SkillId.Strength, SkillId.Defense, SkillId.Vitality, SkillId.Magic]) game.skills.addXp(s, XpTable.xpForLevel(level));
+    game.character.addXp(XpTable.xpForLevel(level));
+    game.bank.add("cooked_pike", 2000);
+    game.setAutoEat(0.5);
+    return game;
+  };
+  const m = (id: string) => content.monsters.get(id)!;
+
+  test("damage types: weaknesses, resistances and elemental weapons", async () => {
+    const { typeMultiplier, DamageType, describeAffinity } = await import("../src/core/dnd");
+    expect(typeMultiplier(m("barrow_skeleton"), DamageType.Radiant)).toBe(1.5);
+    expect(typeMultiplier(m("barrow_skeleton"), DamageType.Necrotic)).toBe(0.5);
+    expect(typeMultiplier(m("magma_drake"), DamageType.Fire)).toBe(0.5);
+    expect(typeMultiplier(m("field_rat"), DamageType.Physical)).toBe(1);
+    expect(describeAffinity(m("frost_wolf"))).toContain("fire");
+    const game = fighter(4, 50);
+    wield(game, "moonsilver_sword");
+    const lines = collectLog(game);
+    placeAt(game, "barrow_skeleton");
+    game.startCombat("barrow_skeleton");
+    game.tick(60);
+    expect(lines.some(l => l.includes("radiant +") && l.includes("(weak)"))).toBe(true);
+  });
+
+  test("conditions: monsters inflict them, and they change who has advantage", () => {
+    const game = fighter(5, 20);
+    wield(game, "iron_sword");
+    const lines = collectLog(game);
+    placeAt(game, "hedge_spider");
+    game.startCombat("hedge_spider");
+    game.tick(600);
+    expect(lines.some(l => l.startsWith("Web: you are restrained"))).toBe(true);
+    game.playerConditions.set(Condition.Frightened, 5);
+    expect(game.attacksDisadvantaged).toBe(true);
+    game.monsterConditions.set(Condition.Restrained, 5);
+    expect(game.advantageOnTarget).toBe(true);
+  });
+
+  test("going down means death saves, and the cleric gets you back up", () => {
+    const game = fighter(6, 10);
+    wield(game, "bronze_sword");
+    game.bank.remove("cooked_pike", 2000);
+    const lines = collectLog(game);
+    placeAt(game, "ash_wolf");
+    game.startCombat("ash_wolf");
+    game.tick(900);
+    expect(lines.some(l => l.startsWith("You fall unconscious!"))).toBe(true);
+    expect(lines.some(l => l.startsWith("Death save:") || l.includes("death save failure"))).toBe(true);
+
+    const healed = fighter(6, 10);
+    wield(healed, "bronze_sword");
+    healed.bank.remove("cooked_pike", 2000);
+    healed.gold = 10000;
+    expect(healed.hireCompanion("acolyte")).toBe(true);
+    const log2 = collectLog(healed);
+    placeAt(healed, "ash_wolf");
+    healed.startCombat("ash_wolf");
+    healed.tick(900);
+    expect(log2.some(l => l.includes("Healing Word"))).toBe(true);
+  });
+
+  test("attunement: three magic items at once, the rest stay asleep", () => {
+    const game = fighter(7, 40);
+    const magic = ["hag_eye_amulet", "stoneheart_ring", "redcap_hood", "silkweave_gloves"];
+    for (const id of magic) { game.bank.add(id, 1); game.equipItem(id); }
+    expect(game.attunedWorn.length).toBe(3);
+    expect(game.attuned.has("silkweave_gloves")).toBe(false);
+    const gloves = content.items.get("silkweave_gloves")!;
+    expect(game.gearActive(gloves)).toBe(false);
+    game.unattune("redcap_hood");
+    expect(game.attune("silkweave_gloves")).toBe(true);
+    expect(game.gearActive(gloves)).toBe(true);
+    expect(game.isMagicItem(content.items.get("iron_sword")!)).toBe(false);
+  });
+
+  test("uniques drop unidentified; identifying can reveal a curse, which locks the item on", () => {
+    expect(content.items.get("unid_wyrmfang")).toBeTruthy();
+    expect(content.items.get("cursed_wyrmfang")!.attack).toBeGreaterThan(content.items.get("wyrmfang")!.attack);
+    const game = fighter(8, 60);
+    game.gold = 1_000_000;
+    game.bank.add("unid_hag_eye_amulet", 40);
+    for (let i = 0; i < 40; i++) game.identify("unid_hag_eye_amulet", true);
+    expect(game.bank.count("unid_hag_eye_amulet")).toBe(0);
+    const cursed = game.bank.count("cursed_hag_eye_amulet");
+    expect(cursed).toBeGreaterThan(0);
+    expect(game.bank.count("hag_eye_amulet")).toBeGreaterThan(cursed);
+    game.equipItem("cursed_hag_eye_amulet");
+    expect(game.unequip(EquipSlot.Neck)).toBe(false);
+    game.prayerPoints = 100;
+    expect(game.removeCurse(EquipSlot.Neck)).toBe(true);
+    expect(game.equipment.get(EquipSlot.Neck)).toBe("hag_eye_amulet");
+    expect(game.unequip(EquipSlot.Neck)).toBe(true);
+  });
+
+  test("bosses resist with legendary resistance and act between turns", async () => {
+    const { legendaryCount } = await import("../src/core/dnd");
+    expect(legendaryCount(m("grimtooth"))).toBe(1);
+    expect(legendaryCount(m("cinder_wyrm"))).toBe(3);
+    expect(legendaryCount(m("field_rat"))).toBe(0);
+    const game = fighter(9, 30);
+    wield(game, "cindersteel_sword");
+    for (const q of content.quests.all) (game as unknown as { quests: Map<string, { status: number; progress: number[] }> }).quests.set(q.id, { status: 3, progress: [] });
+    const lines = collectLog(game);
+    placeAt(game, "grimtooth");
+    game.startCombat("grimtooth");
+    game.tick(600);
+    expect(lines.some(l => l.startsWith("Legendary action:"))).toBe(true);
+  });
+
+  test("companions join the fight and level up", () => {
+    const game = fighter(10, 30);
+    wield(game, "iron_sword");
+    game.gold = 20000;
+    expect(game.hireCompanion("archer")).toBe(true);
+    expect(game.hireCompanion("sellsword")).toBe(true);
+    expect(game.hireCompanion("apprentice")).toBe(false); // party of 2 at combat 30-59
+    const lines = collectLog(game);
+    placeAt(game, "goblin_skulker");
+    game.startCombat("goblin_skulker");
+    game.tick(300);
+    expect(lines.some(l => l.startsWith("Fenn the archer hits"))).toBe(true);
+    expect(game.companions[0].level).toBeGreaterThan(1);
+  });
+
+  test("road encounters, reputation and inspiration", () => {
+    const game = fighter(11, 30);
+    for (let i = 0; i < 30 && !game.lastEncounter; i++) {
+      game.travelTo(i % 2 ? "ashfield" : "cinderwood");
+      game.tick(400);
+    }
+    expect(game.lastEncounter).not.toBe("");
+    const rep = game.repFor("ashfield");
+    wield(game, "iron_sword");
+    game.travelTo("ashfield");
+    game.tick(400);
+    game.startCombat("goblin_skulker");
+    game.tick(300);
+    expect(game.repFor("ashfield")).toBeGreaterThan(rep);
+    game.reputation.set("ashfield_watch", 2500);
+    expect(game.rankFor("ashfield")).toBe(2);
+    expect(game.repGoldBonus).toBeCloseTo(0.1);
+    game.gainInspiration(5, null);
+    expect(game.inspiration).toBe(3);
+  });
+
+  test("tabletop state survives a save", () => {
+    const game = fighter(12, 30);
+    game.gold = 10000;
+    game.hireCompanion("archer");
+    game.gainInspiration(2, null);
+    game.reputation.set("mire_wardens", 777);
+    game.setInspireUse("identify", true);
+    const copy = roundTrip(game);
+    expect(copy.companions.map(c => c.id)).toEqual(["archer"]);
+    expect(copy.inspiration).toBe(2);
+    expect(copy.repFor("duskmire")).toBe(777);
+    expect(copy.inspireOn.has("identify")).toBe(true);
   });
 });

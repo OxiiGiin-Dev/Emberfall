@@ -9,6 +9,10 @@ import { describeMechanic } from "../../core/bosses";
 import { DotInfo, DotKind, SpellBurns } from "../../core/dots";
 import { MonsterAbilityKind } from "../../core/combat";
 import { RareDropTable } from "../../core/balance";
+import {
+  Companions, ConditionRules, DamageTypeNames, ElementalGear, EncounterChance, Encounters, FactionRanks, Factions, MaxInspiration, MinEncounterTrip,
+  RepGoldPerRank, RepPerDungeon, RepPerQuest, RepPerSlayerTask, RepXpPerRank,
+} from "../../core/dnd";
 import { Dungeons } from "../../core/dungeons";
 import { Pets, describePetSource } from "../../core/pets";
 import { BossTaskKills, CreatureFamilies, MaxSlayerBlocks, SlayerMasters, SlayerRewards, SlayerTrinkets, familyOf, slayerLock } from "../../core/slayer";
@@ -282,6 +286,32 @@ export class WikiTab implements Tab {
         .sort((a, b) => slayerLock(a) - slayerLock(b) || a.level - b.level)
         .map(m => [m.name, slayerLock(m) || "-", SlayerTrinkets.find(t => t.monsters.includes(m.id))?.name ?? "-"])),
       table(["Item", "Price", "Slayer", "Slot"], SlayerTrinkets.map(t => [t.name, `${fmt(t.price)} tokens${t.pack > 1 ? ` for ${t.pack}` : ""}`, t.slayerLevel, t.consumed ? "Used up per kill (bank)" : slotLabel(t.slot)])),
+    ]);
+    this.add("Combat", "tabletop", "Tabletop rules", () => [
+      h("Damage types"),
+      p("Besides Melee, Archery and Magic, damage can be fire, cold, lightning, necrotic, radiant or poison. A creature weak to a type takes 1.5x from it; one that resists takes half. Spells each have a type (Ember Bolt, Searing Rays and Firestorm fire, Frost Lance cold, Thunderburst lightning, Starfall radiant). Some weapons and arrows add elemental dice on every hit: moonsilver radiant, starmetal lightning, emberheart fire, plus several boss uniques. Burning and poison damage over time count as fire and poison."),
+      table(["Gear", "Adds"], Object.entries(ElementalGear).map(([id, [t, n, d]]) => [c.items.get(id)?.name ?? id, `${n}d${d} ${DamageTypeNames[t].toLowerCase()}`])),
+      p("Undead are weak to radiant and resist necrotic and poison; constructs are weak to lightning; plants and spiders burn; dragons and fire creatures resist fire and fear cold. The monster's info box says what it's weak to."),
+      h("Conditions"),
+      p("Some creatures can leave you frightened, poisoned, blinded, prone, restrained or charmed for a few seconds (you get a saving throw). You can do it back: a melee critical hit knocks the target prone, Thunderburst knocks it prone on a failed save, and Frost Lance can freeze it in place."),
+      list(ConditionRules),
+      h("Death saving throws"),
+      p("At 0 HP you don't retreat straight away: you fall unconscious and roll a death save on each of your turns (d20 + CON modifier vs 10). Three successes and you get back up with 10% HP; a natural 20 gets you up at once. Three failures and you're carried off (nothing is lost). Every hit you take while down is a failure, two for a critical. A cleric companion gets you back up."),
+      h("Legendary bosses"),
+      p("Bosses have legendary resistance (1, 2 from level 40, 3 from level 70): when they fail a save against your spells or Stunning Strike, they can choose to succeed. They also get the same number of legendary actions each round, spent between your turns: a quick swipe, or their signature condition."),
+      h("Attunement, unidentified and cursed items"),
+      p("Magic items (boss and dungeon uniques and imbued jewellery) only work while you're attuned to them: 3 at once, 4 from character level 50 (Tavern tab or the item's menu). Uniques drop unidentified: study one from the bank (d20 + INT modifier + Magic proficiency vs 10 + its tier; a minute's wait after a failure) or pay a sage 10% of its value. 15% are cursed: +25% attack and defence and +1 to their ability bonuses, but -3 Luck, and they won't come off until you spend 40 prayer points to remove the curse."),
+      h("Companions"),
+      table(["Companion", "Role", "Cost", "What they do"], Companions.map(x => [x.name, x.role, `${fmt(x.cost)} gold`, x.description])),
+      p("Hire them in the Tavern: 1 at a time, 2 from combat level 30, 3 from 60. They level up from your kills (up to your combat level). Monsters attack them sometimes (the sellsword a quarter of the time); a knocked-out companion is back for the next fight."),
+      h("Road encounters"),
+      p(`Trips of ${MinEncounterTrip}s or more have a ${Math.round(EncounterChance * 100)}% chance of an encounter on the way, settled by an ability check (d20 + ability modifier + proficiency from your character level, vs 10 + the destination's level / 6). Successes also earn the destination faction's favour.`),
+      table(["Encounter", "Check", "Success", "Failure"], Encounters.map(e => [e.name, AbilityInfo.name(e.ability), e.success, e.failure])),
+      h("Factions"),
+      table(["Faction", "Region", "Ranks"], Factions.map(f => [f.name, c.regions.get(f.regionId)?.name ?? f.regionId, FactionRanks.map(r => `${r.name} ${fmt(r.at)}`).join(", ")])),
+      p(`Reputation comes from kills (more for higher levels, elites and bosses), work, quests (+${RepPerQuest}), slayer tasks (+${RepPerSlayerTask}), dungeon clears (+${RepPerDungeon}) and road encounters in the region. Each rank gives +${RepGoldPerRank * 100}% gold and +${RepXpPerRank * 100}% XP while you're there.`),
+      h("Inspiration"),
+      p(`You hold up to ${MaxInspiration}. Earn it from quests, challenges, dungeon clears and the wounded pilgrim. It's spent by itself to reroll a failed death save, saving throw, road check or identify check: choose which on the Tavern tab.`),
     ]);
     this.add("Combat", "dots", "Damage over time", () => [
       p("Some attacks keep hurting after they land. Damage over time ticks every 2 seconds, on you and on monsters."),

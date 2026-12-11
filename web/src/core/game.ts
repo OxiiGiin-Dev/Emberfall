@@ -16,6 +16,13 @@ import { BossMechanic } from "./bosses";
 import { DungeonDef, Dungeons } from "./dungeons";
 import { PetDef, Pets, SkillPetHours } from "./pets";
 import { TutorialStep, TutorialSteps } from "./tutorial";
+import {
+  AttunementSlots, Companions, CompanionDef, Condition, ConditionNames, CurseChance, CursedPrefix, DamageType, DamageTypeNames, DeathSaveDC, ElementalGear,
+  EncounterChance, Encounters, ExtraAttunementLevel, Factions, FactionRanks, IdentifyBaseDC, IdentifyCooldownSeconds, InspireUse, LegendaryActionChance,
+  MaxInspiration, MinEncounterTrip, RemoveCursePrayer, RepGoldPerRank, RepPerAction, RepPerDungeon, RepPerEncounter, RepPerQuest, RepPerSlayerTask,
+  RepXpPerRank, SageFeeShare, SellswordGuardChance, CompanionTargetChance, SpellTypes, StabiliseShare, UnidentifiedPrefix, companionMaxHp,
+  conditionAttackOf, factionRank, isUniqueText, legendaryCount, partySize, typeMultiplier,
+} from "./dnd";
 import { BossTaskKills, SlayerHelmParts, slayerTokens, MaxSlayerBlocks, SlayerMaster, SlayerMasters, SlayerRewards, SlayerTrinket, SlayerTrinkets, familyOf, slayerLock, slayerRequirement, streakMultiplier, trinketFor } from "./slayer";
 import { Dot, DotInfo, DotKind, SpellBurns, addDot, describeDots, makeDot, nextDotTick, tickDots } from "./dots";
 import { Altar, BuildCost, HouseBonus, HouseRegion, HouseTierDef, HouseTiers, RoomDef, Rooms, BuildTierDef, HotspotDef } from "./house";
@@ -208,6 +215,7 @@ export class EmberfallGame {
     this.slayerBlocks.clear();
     this.slayerUnlocks.clear();
     this.autoSlayer = true;
+    this.resetTabletop();
     for (const p of this.patches) Object.assign(p, { seedId: null, growLeft: 0, auto: true });
     this.recalcBoosts();
     this.guild = null;
@@ -555,6 +563,7 @@ export class EmberfallGame {
   tick(deltaSeconds: number): void {
     if (!(deltaSeconds > 0)) return;
     this.bonfireLeft = Math.max(0, this.bonfireLeft - deltaSeconds);
+    this.identifyCooldown = Math.max(0, this.identifyCooldown - deltaSeconds);
     this.tickAltar(deltaSeconds);
     this.tickFarm(deltaSeconds);
     this.tickPools(deltaSeconds);
@@ -719,7 +728,8 @@ export class EmberfallGame {
     const batches = a.isGathering && this.rng.nextDouble() < this.bonusYieldChance + this.masteryBonusChance(a) ? 2 : 1;
     const container = this.outputContainer(a);
     for (const output of a.outputs) this.store(output.itemId, output.count * batches, container);
-    if (a.gold) this.gold += Math.round(this.rng.next(a.gold[0], a.gold[1] + 1) * (1 + this.passive(PassiveStat.GoldFind)));
+    if (a.gold) this.gold += Math.round(this.rng.next(a.gold[0], a.gold[1] + 1) * (1 + this.passive(PassiveStat.GoldFind) + this.repGoldBonus));
+    if (!this.isTraveling) this.addRep(this.region.id, RepPerAction * batches);
     for (const x of a.extras) {
       if (this.rng.nextDouble() < x.chance * (1 + this.passive(PassiveStat.DropChance)))
         this.store(x.itemId, this.rng.next(x.min, x.max + 1), container);
@@ -887,7 +897,7 @@ export class EmberfallGame {
   // ================================================================== derived stats
 
   equipmentBonus(a: Ability): number {
-    return this.equipment.worn().reduce((t, d) => t + d.bonus(a), 0);
+    return this.equipment.worn().reduce((t, d) => t + (this.gearActive(d) ? d.bonus(a) : 0), 0);
   }
 
   effectiveScore(a: Ability): number {
@@ -896,7 +906,7 @@ export class EmberfallGame {
 
   /** Total of a stat from your feats, running potions and active blessings. */
   passive(s: PassiveStat): number {
-    if (this.equipment.version !== this.gearVersion) this.recalcGear();
+    if (this.equipment.version * 1000 + this.attuneVersion !== this.gearVersion) this.recalcGear();
     return this.feats.value(s) + this.boostTotals[s] + this.gearMods[s] + this.houseBonus.stats[s];
   }
 
@@ -905,9 +915,9 @@ export class EmberfallGame {
   private gearVersion = -1;
 
   private recalcGear(): void {
-    this.gearVersion = this.equipment.version;
+    this.gearVersion = this.equipment.version * 1000 + this.attuneVersion;
     this.gearMods.fill(0);
-    for (const d of this.equipment.worn()) for (const m of d.mods ?? []) this.gearMods[m.stat] += m.value;
+    for (const d of this.equipment.worn()) if (this.gearActive(d)) for (const m of d.mods ?? []) this.gearMods[m.stat] += m.value;
   }
 
   passiveInt(s: PassiveStat): number {
@@ -1214,6 +1224,11 @@ export class EmberfallGame {
     const def = this.def(s.itemId);
     if (!this.canWear(def)) return false;
     const clear = this.slotsToClear(def);
+    const stuck = clear.find(slot => this.isCursedId(this.equipment.get(slot)));
+    if (stuck !== undefined) {
+      this.say(`Your ${this.equipment.getDef(stuck)!.name.toLowerCase()} won't come off. Remove the curse first.`);
+      return false;
+    }
     for (const slot of clear) {
       if (!this.bank.canAdd(this.equipment.get(slot)!)) {
         this.say("Your bank is full.");
@@ -1227,6 +1242,7 @@ export class EmberfallGame {
       this.bank.add(t.itemId, t.count);
     }
     this.putOn(def, count);
+    this.autoAttune(def);
     this.clampVitals();
     this.touch();
     return true;
@@ -1236,6 +1252,10 @@ export class EmberfallGame {
   unequip(slot: EquipSlot): boolean {
     const s = this.equipment.getStack(slot);
     if (isEmpty(s)) return false;
+    if (this.isCursedId(s.itemId)) {
+      this.say(`Your ${this.def(s.itemId)?.name.toLowerCase()} won't come off. Remove the curse first (${RemoveCursePrayer} prayer points).`);
+      return false;
+    }
     if (!this.bank.add(s.itemId, s.count)) {
       this.say("Your bank is full.");
       return false;
@@ -1501,6 +1521,8 @@ export class EmberfallGame {
     this.travelTotal = this.travelSecondsTo(r);
     this.travelLeft = this.travelTotal;
     this.afterTravel = after;
+    this.encounterAt = this.travelTotal >= MinEncounterTrip && this.rng.nextDouble() < EncounterChance
+      ? this.travelTotal * (0.15 + 0.7 * this.rng.nextDouble()) : -1;
     this.say(`You set off for ${r.name} (${Math.round(this.travelTotal)}s).`);
     this.touch();
     return true;
@@ -1524,6 +1546,10 @@ export class EmberfallGame {
   private tickTravel(seconds: number): number {
     if (!this.travelTarget) return seconds;
     this.travelLeft -= seconds;
+    if (this.encounterAt >= 0 && this.travelLeft <= this.encounterAt) {
+      this.encounterAt = -1;
+      this.roadEncounter();
+    }
     if (this.travelLeft > 0) return 0;
     const leftover = -this.travelLeft;
     const after = this.afterTravel;
@@ -1919,13 +1945,15 @@ export class EmberfallGame {
   }
 
   private tickDotsOn(seconds: number): void {
-    if (this.playerDots.length) tickDots(this.playerDots, seconds, this.rng, (d, dmg) => {
-      if (!this.inCombat) return;
+    if (this.playerDots.length && !this.dying) tickDots(this.playerDots, seconds, this.rng, (d, dmg) => {
+      if (!this.inCombat || this.dying) return;
       const amount = Math.max(1, Math.round(dmg * (d.kind === DotKind.Burn ? this.fireProtection : 1)));
       this.takeDamage(amount, `${DotInfo.name(d.kind)} (${d.name}): you take ${amount}.`, d.name.toLowerCase());
     });
     if (this.monsterAlive && this.monsterDots.length) tickDots(this.monsterDots, seconds, this.rng, (d, dmg) => {
       if (!this.inCombat || !this.monsterAlive) return;
+      const type = d.kind === DotKind.Burn ? DamageType.Fire : d.kind === DotKind.Poison ? DamageType.Poison : DamageType.Physical;
+      dmg = Math.max(1, Math.round(dmg * typeMultiplier(this.combatTarget!, type)));
       this.log(`${DotInfo.name(d.kind)} (${d.name}): the ${this.combatTarget!.name} takes ${dmg}.`);
       this.dealDamage(d.style === CombatStyle.None ? CombatStyle.Melee : d.style, dmg, false);
     });
@@ -2071,6 +2099,12 @@ export class EmberfallGame {
     this.curseStacks = 0;
     this.bossAirborne = 0;
     this.bossGuard = 0;
+    this.playerConditions.clear();
+    this.monsterConditions.clear();
+    this.dying = false;
+    this.deathSuccesses = 0;
+    this.deathFailures = 0;
+    for (const c of this.companions) { c.down = false; c.hp = this.companionMaxHp(c); }
     this.endCombatBuffs();
     if (reason) this.say(reason);
     this.touch();
@@ -2107,6 +2141,15 @@ export class EmberfallGame {
     this.monsterStunnedAttacks = 0;
     this.resetBoss(t);
     this.monsterDots.length = 0;
+    this.monsterConditions.clear();
+    this.legendaryLeft = legendaryCount(t);
+    this.legendaryActions = this.legendaryLeft;
+    for (const c of this.companions) {
+      c.timer = this.companionDef(c.id)!.every;
+      if (c.down) this.log(`${this.companionDef(c.id)!.name} gets back up.`);
+      c.down = false;
+      c.hp = this.companionMaxHp(c);
+    }
     const breath = t.findAbility(MonsterAbilityKind.Breath);
     this.breathTimer = breath ? breath.seconds : Number.MAX_VALUE;
     if (t.isBoss) this.log(`${t.name} appears!`);
@@ -2146,11 +2189,12 @@ export class EmberfallGame {
         continue;
       }
 
-      let step = Math.min(remaining, this.playerTimer, this.monsterTimer, this.breathTimer);
+      let step = Math.min(remaining, this.playerTimer, this.monsterTimer, this.breathTimer, this.nextCompanionEvent());
       step = Math.max(0, Math.min(step, this.nextActiveSkillEvent(), this.nextBossEvent(), this.nextDotEvent));
       this.playerTimer -= step;
       this.monsterTimer -= step;
       this.breathTimer -= step;
+      for (const c of this.companions) if (!c.down) c.timer -= step;
       remaining -= step;
       this.regenerate(step);
       this.tickDotsOn(step);
@@ -2163,7 +2207,11 @@ export class EmberfallGame {
         this.playerTimer += this.playerAttackSeconds;
         this.playerAttack();
         if (!this.inCombat || !this.monsterAlive) continue;
+        this.legendaryAction();
+        if (!this.inCombat || !this.monsterAlive) continue;
       }
+      this.companionsAct();
+      if (!this.inCombat || !this.monsterAlive) continue;
       if (this.breathTimer <= 0) {
         const breath = this.combatTarget!.findAbility(MonsterAbilityKind.Breath)!;
         this.breathTimer = breath.seconds;
@@ -2187,6 +2235,7 @@ export class EmberfallGame {
 
   private regenerate(seconds: number): void {
     this.tickActiveSkills(seconds);
+    this.tickConditions(seconds);
     this.regen += seconds * this.hpRegenPerSecond;
     if (this.regen >= 1) {
       const whole = Math.floor(this.regen);
@@ -2210,10 +2259,15 @@ export class EmberfallGame {
   }
 
   /** A saving throw: d20 + ability modifier + Defense proficiency vs DC. Natural 20 always saves. */
-  private playerSave(ability: Ability, dc: number): { saved: boolean; total: number } {
+  private playerSave(ability: Ability, dc: number, reroll = true): { saved: boolean; total: number } {
     const roll = this.rng.next(1, 21);
     const total = roll + this.saveBonus(ability) + (this.isActive(ActiveSkills.Bless) ? this.rng.next(1, 5) : 0);
-    return { saved: roll === 20 || (roll !== 1 && total >= dc), total };
+    const saved = roll === 20 || (roll !== 1 && total >= dc);
+    if (!saved && reroll && this.spendInspiration("saves")) {
+      this.log(`Inspiration: you reroll the failed ${AbilityInfo.shortName(ability)} save.`);
+      return this.playerSave(ability, dc, false);
+    }
+    return { saved, total };
   }
 
   private styleMultiplier(style: CombatStyle): number {
@@ -2236,7 +2290,9 @@ export class EmberfallGame {
   /** d20 + bonus vs AC (two d20s, keep the higher, with advantage). Natural 1 misses; your crit range always hits and crits. */
   private rollAttack(bonus: number, ac: number): { hit: boolean; crit: boolean; roll: number } {
     let roll = this.rng.next(1, 21);
-    if (this.hasAdvantage) roll = Math.max(roll, this.rng.next(1, 21));
+    const adv = this.hasAdvantage || this.advantageOnTarget, dis = this.attacksDisadvantaged;
+    if (adv && !dis) roll = Math.max(roll, this.rng.next(1, 21));
+    else if (dis && !adv) roll = Math.min(roll, this.rng.next(1, 21));
     const crit = roll >= 21 - this.critRange;
     if (roll === 1) return { hit: false, crit: false, roll };
     if (crit) return { hit: true, crit, roll };
@@ -2244,6 +2300,14 @@ export class EmberfallGame {
   }
 
   private playerAttack(): void {
+    if (this.dying) {
+      this.deathSave();
+      return;
+    }
+    if (this.playerConditions.has(Condition.Charmed)) {
+      this.log(`You're charmed by the ${this.combatTarget!.name} and can't bring yourself to attack.`);
+      return;
+    }
     const style = this.style;
     if (style === CombatStyle.Ranged && !this.spendArrow()) {
       this.stopCombat("You've run out of arrows. You retreat.");
@@ -2281,7 +2345,7 @@ export class EmberfallGame {
       return;
     }
     const r = this.rollAttack(bonus, this.targetAC);
-    const vs = `${r.roll}+${bonus} vs AC ${this.targetAC}${this.hasAdvantage ? ", advantage" : ""}`;
+    const vs = `${r.roll}+${bonus} vs AC ${this.targetAC}${this.rollModeText}`;
     if (!r.hit) {
       this.log(`${prefix}You miss the ${t.name} (${vs}).`);
       return;
@@ -2308,6 +2372,15 @@ export class EmberfallGame {
     let damage = Math.max(1, dice + extra + this.damageBonus(style));
     if (r.crit) damage = Math.round(damage * this.critDamage);
     damage = Math.max(1, Math.round(damage * this.styleMultiplier(style) * this.damageMultiplier));
+    const elemental = this.elementalHit(style, r.crit);
+    if (elemental) {
+      damage += elemental.amount;
+      extras.push(elemental.text);
+    }
+    if (r.crit && melee && !this.monsterConditions.has(Condition.Prone)) {
+      this.monsterConditions.set(Condition.Prone, 3);
+      extras.push("knocked prone");
+    }
     const detail = extras.length > 0 ? `, ${extras.join(", ")}` : "";
     this.log(`${prefix}${r.crit ? "CRITICAL! " : ""}You hit the ${t.name} for ${damage} (${vs}${detail}).`);
     const stunning = strikes && melee && this.pendingStrikes.delete(ActiveSkills.StunningStrike);
@@ -2332,13 +2405,13 @@ export class EmberfallGame {
   /** Stunning Strike: the monster saves (d20 + its save bonus) against DC 8 + Attack proficiency + WIS modifier. */
   private tryStun(t: MonsterDef): void {
     const dc = 8 + EmberfallGame.proficiency(this.skills.level(SkillId.Attack)) + this.mod(Ability.Wisdom);
-    const save = this.rng.next(1, 21) + t.saveBonus;
-    if (save >= dc) {
-      this.log(`Stunning Strike: the ${t.name} shakes it off (${save} vs DC ${dc}).`);
+    const s = this.monsterSave(dc);
+    if (s.saved) {
+      this.log(`Stunning Strike: the ${t.name} shakes it off (${s.text}).`);
       return;
     }
     this.monsterStunnedAttacks = 2;
-    this.log(`Stunning Strike: the ${t.name} is stunned and loses its next 2 attacks (${save} vs DC ${dc}).`);
+    this.log(`Stunning Strike: the ${t.name} is stunned and loses its next 2 attacks (${s.text}).`);
   }
 
   /** Spiritual Weapon: a sure hit for 1d8 + WIS modifier + 1 per 10 Magic levels after each of your attacks. */
@@ -2412,11 +2485,14 @@ export class EmberfallGame {
       let dmg = Dice.roll(this.rng, spell.diceCount, spell.diceSides) + spell.perHitBonus + (i === 0 ? flat : 0);
       let crit = false;
       if (spell.saveForHalf) {
-        const save = this.rng.next(1, 21) + t.saveBonus;
-        if (save >= this.spellSaveDC) {
+        const s = this.monsterSave(this.spellSaveDC);
+        if (s.saved) {
           dmg = Math.trunc(dmg / 2);
-          parts.push(`saved (${save} vs DC ${this.spellSaveDC})`);
-        } else parts.push(`failed save (${save} vs DC ${this.spellSaveDC})`);
+          parts.push(`saved (${s.text})`);
+        } else {
+          parts.push(`failed save (${s.text})`);
+          if (spell.id === "thunderburst" && i === 0) this.monsterConditions.set(Condition.Prone, 4);
+        }
       } else if (!spell.autoHit) {
         const r = this.rollAttack(attackBonus, this.targetAC);
         if (!r.hit) {
@@ -2425,6 +2501,10 @@ export class EmberfallGame {
         }
         crit = r.crit;
         parts.push(`${crit ? "crit" : "hit"} (${r.roll}+${attackBonus})`);
+        if (spell.id === "frost_lance" && this.rng.nextDouble() < 0.3 && !this.monsterSave(this.spellSaveDC).saved) {
+          this.monsterConditions.set(Condition.Restrained, 3);
+          parts.push("frozen in place");
+        }
       }
       if (crit) dmg = Math.round(dmg * this.critDamage);
       total += Math.max(0, dmg);
@@ -2435,7 +2515,10 @@ export class EmberfallGame {
       parts.push(`hex +${d}`);
     }
 
-    total = Math.round(total * this.styleMultiplier(CombatStyle.Magic) * this.damageMultiplier);
+    const type = SpellTypes[spell.id] ?? DamageType.Physical;
+    const typeMult = typeMultiplier(t, type);
+    if (typeMult !== 1 && total > 0) parts.push(`${DamageTypeNames[type].toLowerCase()}: ${typeMult > 1 ? "weak" : "resisted"}`);
+    total = Math.round(total * this.styleMultiplier(CombatStyle.Magic) * this.damageMultiplier * typeMult);
     const detail = parts.length > 0 ? ` [${parts.join(", ")}]` : "";
     if (total <= 0) {
       this.log(`Your ${spell.name} fizzles against the ${t.name}${detail}.`);
@@ -2448,18 +2531,20 @@ export class EmberfallGame {
       this.inflictDot(DotKind.Burn, spell.name, burn.count, burn.sides, Math.floor(this.skills.level(SkillId.Magic) / 20), burn.seconds, 1, CombatStyle.Magic);
   }
 
-  private dealDamage(style: CombatStyle, damage: number, multi = this.multiHit): void {
+  private dealDamage(style: CombatStyle, damage: number, multi = this.multiHit, companion = false): void {
     const t = this.combatTarget!;
     const soaked = this.soakWithGuard(damage, multi);
     damage -= soaked;
     const dealt = Math.min(damage, this.monsterHp);
     this.monsterHp -= dealt;
-    this.giveCombatXp(style, (dealt + soaked) * EmberfallGame.XpPerDamage, false);
-    this.bossReflect(style, dealt + soaked);
+    if (!companion) {
+      this.giveCombatXp(style, (dealt + soaked) * EmberfallGame.XpPerDamage, false);
+      this.bossReflect(style, dealt + soaked);
+    }
     if (!this.inCombat) return;
     this.bossThresholds();
 
-    if (this.feats.has(PassiveStat.KsVampiric) && dealt > 0)
+    if (!companion && this.feats.has(PassiveStat.KsVampiric) && dealt > 0)
       this.playerHp = Math.min(this.maxHitpoints, this.playerHp + Math.max(1, Math.round(dealt * EmberfallGame.VampiricShare)));
 
     const regen = t.findAbility(MonsterAbilityKind.Regenerate);
@@ -2481,7 +2566,7 @@ export class EmberfallGame {
   }
 
   private awardCombatXp(skill: SkillId, baseXp: number): void {
-    const xp = baseXp * (this.xpMultiplier + this.passive(PassiveStat.CombatXpPct) + this.houseBonus.skillXp[skill]);
+    const xp = baseXp * (this.xpMultiplier + this.passive(PassiveStat.CombatXpPct) + this.houseBonus.skillXp[skill] + this.repXpBonus);
     const levels = this.skills.addXp(skill, xp);
     this.onXpGained.emit(skill, xp);
     if (levels > 0) this.say(`Level up! ${SkillInfo.name(skill)} is now level ${this.skills.level(skill)}.`);
@@ -2499,7 +2584,7 @@ export class EmberfallGame {
 
     this.playerHp = Math.min(this.maxHitpoints, this.playerHp + Math.ceil(this.maxHitpoints * (EmberfallGame.HealOnKill + this.passive(PassiveStat.HealOnKill))));
     const onTask = this.isOnTask(m);
-    const gold = Math.round(this.rng.next(m.goldMin, m.goldMax + 1) * (1 + this.passive(PassiveStat.GoldFind) + (onTask && this.slayerUnlocks.has("coin_purse") ? 0.25 : 0)));
+    const gold = Math.round(this.rng.next(m.goldMin, m.goldMax + 1) * (1 + this.passive(PassiveStat.GoldFind) + this.repGoldBonus + (onTask && this.slayerUnlocks.has("coin_purse") ? 0.25 : 0)));
     this.gold += gold;
     const loot = [`${gold} gold`];
     const luck = Math.max(0.5, 1 + 0.1 * this.mod(Ability.Luck) + this.passive(PassiveStat.DropChance) + (onTask && this.slayerUnlocks.has("keen_eye") ? 0.1 : 0));
@@ -2511,6 +2596,7 @@ export class EmberfallGame {
         loot.push(`${coins} bonus gold`);
         return;
       }
+      itemId = this.lootId(itemId);
       this.store(itemId, amount, null);
       loot.push(`${amount} x ${this.def(itemId)?.name ?? itemId}`);
     };
@@ -2542,6 +2628,7 @@ export class EmberfallGame {
     this.log(`The ${m.name} is defeated! Loot: ${loot.join(", ")}.`);
     if (m.isBoss) this.say(`${m.name} is defeated! Loot: ${loot.join(", ")}.`);
     if (onTask) this.slayerKill(m);
+    this.afterKillTabletop(m);
     this.rollPet({ kind: "monster", id: m.id }, 0);
     if (this.dungeonRun) this.nextDungeonRoom();
     else this.useTrinket(m);
@@ -2566,6 +2653,7 @@ export class EmberfallGame {
 
   /** The monster's turn: one attack, or several with Multiattack. */
   private monsterTurn(): void {
+    this.refreshLegendaryActions();
     if (this.monsterStunnedAttacks > 0) {
       this.monsterStunnedAttacks--;
       this.log(`The ${this.combatTarget!.name} is stunned and can't attack.`);
@@ -2588,12 +2676,13 @@ export class EmberfallGame {
       this.log(`Misty Step! You vanish and the ${m.name}'s attack hits only mist.`);
       return;
     }
-    if (this.rng.nextDouble() < this.evasion) {
+    if (this.attackCompanion(m)) return;
+    if (!this.playerConditions.has(Condition.Restrained) && !this.dying && this.rng.nextDouble() < this.evasion) {
       this.log(`You dodge the ${m.name}'s attack.`);
       return;
     }
     const toHit = m.toHit - (this.isActive(ActiveSkills.BardicInspiration) ? 2 : 0) + (this.isActive(ActiveSkills.RecklessAttack) ? 3 : 0);
-    const roll = this.rng.next(1, 21);
+    const roll = this.monsterD20();
     const crit = roll === 20;
     const ac = this.armorClass;
     if (roll === 1 || (!crit && roll + toHit < ac)) {
@@ -2604,7 +2693,9 @@ export class EmberfallGame {
     if (crit) damage += Dice.roll(this.rng, m.diceCount, m.diceSides);
     if (this.monsterEnraged) damage = Math.round(damage * 1.5);
     damage = Math.max(1, Math.round(damage * this.bossDamageMultiplier * (1 - this.damageReduction) * this.attackDamageTakenMultiplier));
-    const taken = this.takeDamage(damage, `${crit ? "CRITICAL! " : ""}The ${m.name} hits you for ${damage}.`, `the ${m.name}`);
+    const taken = this.takeDamage(damage, `${crit ? "CRITICAL! " : ""}The ${m.name} hits you for ${damage}.`, `the ${m.name}`, crit);
+    if (!this.inCombat || this.dying) return;
+    this.tryInflictCondition(m, conditionAttackOf(m), false);
     if (!this.inCombat) return;
 
     const drain = m.findAbility(MonsterAbilityKind.Drain);
@@ -2851,7 +2942,14 @@ export class EmberfallGame {
   }
 
   /** Applies damage to you (through Mana Shield), eats food if needed, and handles defeat. Returns HP lost. */
-  private takeDamage(damage: number, logLine: string, source: string): number {
+  private takeDamage(damage: number, logLine: string, source: string, crit = false): number {
+    if (this.dying) {
+      this.deathFailures += crit ? 2 : 1;
+      this.log(`${logLine} You're down: ${crit ? "two death save failures" : "a death save failure"} (${this.deathSuccesses} up, ${Math.min(3, this.deathFailures)} down).`);
+      if (this.deathFailures >= 3) this.defeated(source);
+      this.touch();
+      return 0;
+    }
     if (this.isActive(ActiveSkills.ArcaneWard) && this.mana >= 1) {
       const absorbed = Math.min(damage, Math.floor(this.mana));
       this.mana -= absorbed;
@@ -2864,7 +2962,7 @@ export class EmberfallGame {
     this.tryAutoEat();
     if (this.playerHp <= 0) {
       this.playerHp = 0;
-      this.stopCombat(`You were defeated by ${source}! You stagger back to safety. (Nothing was lost.)`);
+      this.fallUnconscious(source);
     }
     this.touch();
     return damage;
@@ -3725,11 +3823,593 @@ export class EmberfallGame {
       }
     }
     if (this.rng.nextDouble() < d.uniqueChance * luck) {
-      this.store(d.unique, 1, null);
-      got.push(`${this.def(d.unique)?.name} (unique!)`);
+      const id = this.lootId(d.unique);
+      this.store(id, 1, null);
+      got.push(`${this.def(id)?.name} (unique!)`);
     }
+    this.addRep(d.regionId, RepPerDungeon);
+    this.gainInspiration(1, `clearing ${d.name}`);
     this.say(`${d.name} cleared (${this.dungeonClears.get(d.id)})! The chest holds: ${got.join(", ")}.`);
     this.rollPet({ kind: "dungeon", id: d.id }, 0);
+  }
+
+  // ================================================================== tabletop rules (see core/dnd.ts)
+
+  readonly playerConditions = new Map<Condition, number>();
+  readonly monsterConditions = new Map<Condition, number>();
+  dying = false;
+  deathSuccesses = 0;
+  deathFailures = 0;
+  legendaryLeft = 0;
+  private legendaryActions = 0;
+  readonly attuned = new Set<string>();
+  private attuneVersion = 0;
+  identifyCooldown = 0;
+  inspiration = 0;
+  readonly inspireOn = new Set<InspireUse>(["death", "checks"]);
+  readonly companions: { id: string; level: number; xp: number; hp: number; timer: number; down: boolean }[] = [];
+  readonly reputation = new Map<string, number>();
+  private encounterAt = -1;
+  /** The last road encounter, for the travel panel. */
+  lastEncounter = "";
+
+  private resetTabletop(): void {
+    this.playerConditions.clear();
+    this.monsterConditions.clear();
+    this.dying = false;
+    this.deathSuccesses = 0;
+    this.deathFailures = 0;
+    this.attuned.clear();
+    this.attuneVersion++;
+    this.identifyCooldown = 0;
+    this.inspiration = 0;
+    this.inspireOn.clear();
+    this.inspireOn.add("death");
+    this.inspireOn.add("checks");
+    this.companions.length = 0;
+    this.reputation.clear();
+    this.encounterAt = -1;
+    this.lastEncounter = "";
+  }
+
+  // ------------------------------------------------------------------ damage types
+
+  /** Extra elemental dice from your weapon (melee) or arrows (archery), after the target's weakness or resistance. */
+  private elementalHit(style: CombatStyle, crit: boolean): { amount: number; text: string } | null {
+    const id = style === CombatStyle.Ranged ? this.equipment.get(EquipSlot.Ammo) : style === CombatStyle.Melee ? this.equipment.get(EquipSlot.MainHand) : null;
+    const gear = id ? ElementalGear[id] : undefined;
+    if (!gear) return null;
+    const [type, count, sides] = gear;
+    let d = Dice.roll(this.rng, count * (crit ? 2 : 1), sides);
+    const mult = typeMultiplier(this.combatTarget!, type);
+    d = Math.max(1, Math.round(d * mult * this.damageMultiplier));
+    return { amount: d, text: `${DamageTypeNames[type].toLowerCase()} +${d}${mult > 1 ? " (weak)" : mult < 1 ? " (resisted)" : ""}` };
+  }
+
+  /** The damage type your current attacks add (for display). */
+  get attackDamageType(): DamageType {
+    if (this.style === CombatStyle.Magic) return SpellTypes[this.activeSpell?.id ?? ""] ?? DamageType.Physical;
+    const id = this.style === CombatStyle.Ranged ? this.equipment.get(EquipSlot.Ammo) : this.equipment.get(EquipSlot.MainHand);
+    return id && ElementalGear[id] ? ElementalGear[id][0] : DamageType.Physical;
+  }
+
+  // ------------------------------------------------------------------ conditions
+
+  private tickConditions(seconds: number): void {
+    for (const map of [this.playerConditions, this.monsterConditions])
+      for (const [c, left] of map) {
+        if (left - seconds <= 0) map.delete(c);
+        else map.set(c, left - seconds);
+      }
+  }
+
+  /** Your attacks roll with disadvantage (you're frightened, poisoned, blinded or restrained). */
+  get attacksDisadvantaged(): boolean {
+    const p = this.playerConditions;
+    return p.has(Condition.Frightened) || p.has(Condition.Poisoned) || p.has(Condition.Blinded) || p.has(Condition.Restrained);
+  }
+
+  /** Your attacks have advantage from the monster's conditions (restrained or blinded, or prone against melee). */
+  get advantageOnTarget(): boolean {
+    const m = this.monsterConditions;
+    return m.has(Condition.Restrained) || m.has(Condition.Blinded) || (m.has(Condition.Prone) && this.style !== CombatStyle.Ranged && this.style !== CombatStyle.Magic);
+  }
+
+  private get rollModeText(): string {
+    const adv = this.hasAdvantage || this.advantageOnTarget, dis = this.attacksDisadvantaged;
+    return adv && !dis ? ", advantage" : dis && !adv ? ", disadvantage" : "";
+  }
+
+  /** A monster's d20 to hit you, with advantage or disadvantage from conditions on either side. */
+  private monsterD20(): number {
+    const p = this.playerConditions, m = this.monsterConditions;
+    const adv = this.dying || p.has(Condition.Prone) || p.has(Condition.Restrained) || p.has(Condition.Blinded);
+    const dis = m.has(Condition.Frightened) || m.has(Condition.Prone) || m.has(Condition.Restrained) || m.has(Condition.Blinded) || m.has(Condition.Poisoned);
+    const a = this.rng.next(1, 21);
+    if (adv === dis) return a;
+    const b = this.rng.next(1, 21);
+    return adv ? Math.max(a, b) : Math.min(a, b);
+  }
+
+  /** A monster's hit may inflict its condition on you (you get a save). */
+  private tryInflictCondition(m: MonsterDef, c: ReturnType<typeof conditionAttackOf>, certain: boolean): void {
+    if (!c || this.playerConditions.has(c.condition) || (!certain && this.rng.nextDouble() >= c.chance)) return;
+    const s = this.playerSave(c.save, c.dc);
+    const save = `${AbilityInfo.shortName(c.save)} save ${s.total} vs DC ${c.dc}`;
+    if (s.saved) {
+      this.log(`You resist the ${m.name}'s ${c.name.toLowerCase()} (${save}).`);
+      return;
+    }
+    this.playerConditions.set(c.condition, c.seconds);
+    this.log(`${c.name}: you are ${ConditionNames[c.condition].toLowerCase()} for ${c.seconds}s (${save}).`);
+  }
+
+  get playerConditionText(): string {
+    return [...this.playerConditions].map(([c, s]) => `${ConditionNames[c]} ${Math.ceil(s)}s`).join(", ");
+  }
+
+  get monsterConditionText(): string {
+    return [...this.monsterConditions].map(([c, s]) => `${ConditionNames[c]} ${Math.ceil(s)}s`).join(", ");
+  }
+
+  // ------------------------------------------------------------------ monster saves and legendary bosses
+
+  /** A monster's saving throw against your DC. Bosses can turn a failure into a success with Legendary Resistance. */
+  private monsterSave(dc: number): { saved: boolean; text: string } {
+    const t = this.combatTarget!;
+    const total = this.rng.next(1, 21) + t.saveBonus;
+    if (total >= dc) return { saved: true, text: `${total} vs DC ${dc}` };
+    if (this.legendaryLeft > 0) {
+      this.legendaryLeft--;
+      this.log(`Legendary Resistance! ${t.name} chooses to succeed (${this.legendaryLeft} left).`);
+      return { saved: true, text: `legendary, ${total} vs DC ${dc}` };
+    }
+    return { saved: false, text: `${total} vs DC ${dc}` };
+  }
+
+  /** Between your turns a boss may spend a legendary action: a quick swipe, or its signature condition. */
+  private legendaryAction(): void {
+    const t = this.combatTarget;
+    if (!t || !t.isBoss || this.legendaryActions <= 0 || this.rng.nextDouble() >= LegendaryActionChance) return;
+    this.legendaryActions--;
+    const cond = conditionAttackOf(t);
+    if (cond && !this.dying && !this.playerConditions.has(cond.condition) && this.rng.nextDouble() < 0.5) {
+      this.log(`Legendary action: ${t.name} uses ${cond.name}!`);
+      this.tryInflictCondition(t, cond, true);
+      return;
+    }
+    const roll = this.monsterD20();
+    const ac = this.armorClass;
+    if (roll === 1 || (roll !== 20 && roll + t.toHit < ac)) {
+      this.log(`Legendary action: ${t.name} swipes at you and misses (${roll}+${t.toHit} vs AC ${ac}).`);
+      return;
+    }
+    const damage = Math.max(1, Math.round((Dice.roll(this.rng, t.diceCount, t.diceSides) + t.damageBonus) * 0.6 * this.bossDamageMultiplier * (1 - this.damageReduction)));
+    this.takeDamage(damage, `Legendary action: ${t.name} swipes you for ${damage}.`, t.name, roll === 20);
+  }
+
+  /** Called at the start of each monster turn: a boss's legendary actions come back. */
+  private refreshLegendaryActions(): void {
+    if (this.combatTarget) this.legendaryActions = legendaryCount(this.combatTarget);
+  }
+
+  // ------------------------------------------------------------------ death saves
+
+  private fallUnconscious(source: string): void {
+    this.dying = true;
+    this.deathSuccesses = 0;
+    this.deathFailures = 0;
+    this.playerDots.length = 0;
+    this.playerConditions.clear();
+    this.log(`You fall unconscious! Death saving throws: three successes and you get back up, three failures and you're carried off (${source}).`);
+    this.reviveWithCompanion();
+  }
+
+  /** On your turn while down: d20 + CON modifier vs 10. A natural 20 gets you straight up; a natural 1 counts twice. */
+  private deathSave(reroll = true): void {
+    const roll = this.rng.next(1, 21);
+    const total = roll + this.mod(Ability.Constitution);
+    if (roll === 20) {
+      this.standUp(Math.max(1, Math.round(this.maxHitpoints * StabiliseShare)), "Natural 20 on your death save!");
+      return;
+    }
+    const success = roll !== 1 && total >= DeathSaveDC;
+    if (!success && reroll && this.spendInspiration("death")) {
+      this.log(`Inspiration: you reroll the death save (${roll}).`);
+      this.deathSave(false);
+      return;
+    }
+    if (success) this.deathSuccesses++;
+    else this.deathFailures += roll === 1 ? 2 : 1;
+    this.log(`Death save: ${roll}${this.mod(Ability.Constitution) >= 0 ? "+" : ""}${this.mod(Ability.Constitution)} = ${total} vs ${DeathSaveDC}, ${success ? "success" : roll === 1 ? "two failures" : "failure"} (${this.deathSuccesses} up, ${Math.min(3, this.deathFailures)} down).`);
+    if (this.deathFailures >= 3) this.defeated(this.combatTarget ? `the ${this.combatTarget.name}` : "your wounds");
+    else if (this.deathSuccesses >= 3) this.standUp(Math.max(1, Math.round(this.maxHitpoints * StabiliseShare)), "Three successes:");
+  }
+
+  private standUp(hp: number, why: string): void {
+    this.dying = false;
+    this.deathSuccesses = 0;
+    this.deathFailures = 0;
+    this.playerHp = Math.min(this.maxHitpoints, hp);
+    this.log(`${why} You get back on your feet with ${this.playerHp} HP.`);
+    this.tryAutoEat();
+  }
+
+  private defeated(source: string): void {
+    this.dying = false;
+    this.stopCombat(`You were defeated by ${source}! You're carried back to safety. (Nothing was lost.)`);
+  }
+
+  // ------------------------------------------------------------------ attunement and magic items
+
+  isMagicItem(def: ItemDef | null): boolean {
+    return !!def && def.isEquippable && (!!def.mods?.length || isUniqueText(def.description));
+  }
+
+  /** Magic gear only gives its ability bonuses and effects while you're attuned to it. */
+  gearActive(def: ItemDef): boolean {
+    return !this.isMagicItem(def) || this.attuned.has(def.id);
+  }
+
+  get attunementSlots(): number {
+    return AttunementSlots + (this.character.level >= ExtraAttunementLevel ? 1 : 0);
+  }
+
+  /** Magic items you're wearing and attuned to (attunement ends when an item comes off). */
+  get attunedWorn(): string[] {
+    const worn = new Set(this.equipment.worn().map(d => d.id));
+    for (const id of [...this.attuned]) if (!worn.has(id)) {
+      this.attuned.delete(id);
+      this.attuneVersion++;
+    }
+    return [...this.attuned];
+  }
+
+  attune(itemId: string): boolean {
+    const def = this.def(itemId);
+    if (!this.isMagicItem(def) || !this.equipment.worn().some(d => d.id === itemId)) return false;
+    if (this.attunedWorn.length >= this.attunementSlots) {
+      this.say(`You can only be attuned to ${this.attunementSlots} magic items. End an attunement first.`);
+      return false;
+    }
+    this.attuned.add(itemId);
+    this.attuneVersion++;
+    this.say(`You attune to your ${def!.name.toLowerCase()}.`);
+    this.touch();
+    return true;
+  }
+
+  unattune(itemId: string): void {
+    if (this.attuned.delete(itemId)) this.attuneVersion++;
+    this.touch();
+  }
+
+  private autoAttune(def: ItemDef): void {
+    if (!this.isMagicItem(def) || this.attuned.has(def.id)) return;
+    if (this.attunedWorn.length < this.attunementSlots) {
+      this.attuned.add(def.id);
+      this.attuneVersion++;
+    } else this.say(`Your ${def.name.toLowerCase()} is magic, but your ${this.attunementSlots} attunement slots are full: its magic stays asleep until you attune to it.`);
+  }
+
+  isCursedId(id: string | null | undefined): boolean {
+    return !!id && id.startsWith(CursedPrefix);
+  }
+
+  /** Boss and dungeon uniques drop unidentified. */
+  private lootId(itemId: string): string {
+    return this.content.items.get(UnidentifiedPrefix + itemId) ? UnidentifiedPrefix + itemId : itemId;
+  }
+
+  identifyDC(unidId: string): number {
+    return IdentifyBaseDC + (this.def(unidId)?.tier ?? 0);
+  }
+
+  identifyBonus(): number {
+    return this.mod(Ability.Intelligence) + EmberfallGame.proficiency(this.skills.level(SkillId.Magic));
+  }
+
+  sageFee(unidId: string): number {
+    const real = this.def(unidId.substring(UnidentifiedPrefix.length));
+    return Math.max(100, Math.round((real?.value ?? 0) * SageFeeShare));
+  }
+
+  /** Identifies an unidentified item: study it (an INT check, with a cooldown on failure) or pay a sage. */
+  identify(unidId: string, sage: boolean): boolean {
+    if (!unidId.startsWith(UnidentifiedPrefix) || this.bank.count(unidId) <= 0) return false;
+    const realId = unidId.substring(UnidentifiedPrefix.length);
+    if (sage) {
+      const fee = this.sageFee(unidId);
+      if (this.gold < fee) {
+        this.say(`The sage wants ${fmt(fee)} gold.`);
+        return false;
+      }
+      this.gold -= fee;
+    } else {
+      if (this.identifyCooldown > 0) {
+        this.say(`Your head is still spinning. Try again in ${Math.ceil(this.identifyCooldown)}s, or pay a sage.`);
+        return false;
+      }
+      const dc = this.identifyDC(unidId);
+      let roll = this.rng.next(1, 21);
+      if (roll + this.identifyBonus() < dc && this.spendInspiration("identify")) roll = this.rng.next(1, 21);
+      if (roll + this.identifyBonus() < dc) {
+        this.identifyCooldown = IdentifyCooldownSeconds;
+        this.say(`You can't make sense of it yet (${roll}+${this.identifyBonus()} vs DC ${dc}). Try again in a minute.`);
+        this.touch();
+        return false;
+      }
+    }
+    const cursed = this.rng.nextDouble() < CurseChance;
+    const id = cursed ? CursedPrefix + realId : realId;
+    this.bank.remove(unidId, 1);
+    this.store(id, 1, null);
+    this.say(`It's ${cursed ? "a cursed " : "a "}${this.def(realId)?.name}!${cursed ? " Stronger than most, but once worn it won't come off until the curse is lifted." : ""}`);
+    this.touch();
+    return true;
+  }
+
+  /** Lifts the curse from a worn item (it becomes the normal version), for prayer points. */
+  removeCurse(slot: EquipSlot): boolean {
+    const id = this.equipment.get(slot);
+    if (!this.isCursedId(id)) return false;
+    if (this.prayerPoints < RemoveCursePrayer) {
+      this.say(`Remove curse needs ${RemoveCursePrayer} prayer points.`);
+      return false;
+    }
+    this.prayerPoints -= RemoveCursePrayer;
+    const clean = id!.substring(CursedPrefix.length);
+    const wasAttuned = this.attuned.delete(id!);
+    this.equipment.set(slot, stack(clean, 1));
+    if (wasAttuned) this.attuned.add(clean);
+    this.attuneVersion++;
+    this.say(`The curse lifts from your ${this.def(clean)?.name.toLowerCase()}.`);
+    this.touch();
+    return true;
+  }
+
+  // ------------------------------------------------------------------ companions
+
+  companionDef(id: string): CompanionDef | null {
+    return Companions.find(c => c.id === id) ?? null;
+  }
+
+  companionMaxHp(c: { id: string; level: number }): number {
+    const d = this.companionDef(c.id);
+    return d ? companionMaxHp(d, c.level) : 1;
+  }
+
+  get partySize(): number {
+    return partySize(this.combatLevel);
+  }
+
+  hireCompanionProblem(id: string): string | null {
+    const d = this.companionDef(id);
+    if (!d) return "Unknown companion.";
+    if (this.companions.some(c => c.id === id)) return "Already in your party.";
+    if (this.companions.length >= this.partySize) return `Your party is full (${this.partySize}; more at combat level 30 and 60).`;
+    if (this.gold < d.cost) return `Needs ${fmt(d.cost)} gold.`;
+    return null;
+  }
+
+  hireCompanion(id: string): boolean {
+    const problem = this.hireCompanionProblem(id);
+    if (problem) {
+      this.say(problem);
+      return false;
+    }
+    const d = this.companionDef(id)!;
+    this.gold -= d.cost;
+    const c = { id, level: 1, xp: 0, hp: 0, timer: d.every, down: false };
+    c.hp = this.companionMaxHp(c);
+    this.companions.push(c);
+    this.say(`${d.name} joins your party.`);
+    this.touch();
+    return true;
+  }
+
+  dismissCompanion(id: string): void {
+    const i = this.companions.findIndex(c => c.id === id);
+    if (i >= 0) {
+      this.say(`${this.companionDef(id)!.name} leaves your party.`);
+      this.companions.splice(i, 1);
+    }
+    this.touch();
+  }
+
+  private nextCompanionEvent(): number {
+    let next = Number.MAX_VALUE;
+    if (this.monsterAlive) for (const c of this.companions) if (!c.down && c.timer < next) next = Math.max(0, c.timer);
+    return next;
+  }
+
+  private companionsAct(): void {
+    for (const c of this.companions) {
+      if (c.down || c.timer > 0 || !this.inCombat || !this.monsterAlive) continue;
+      const d = this.companionDef(c.id)!;
+      c.timer += d.every;
+      const t = this.combatTarget!;
+      if (c.id === "acolyte") {
+        if (this.dying) this.reviveWithCompanion();
+        else if (this.playerHp < this.maxHitpoints * 0.75) {
+          const heal = Dice.roll(this.rng, 1, 8) + Math.floor(c.level / 3);
+          this.playerHp = Math.min(this.maxHitpoints, this.playerHp + heal);
+          this.log(`${d.name} heals you for ${heal}.`);
+        }
+        continue;
+      }
+      let dmg: number;
+      let type = DamageType.Physical;
+      if (c.id === "apprentice") {
+        type = DamageType.Fire;
+        dmg = Dice.roll(this.rng, 2, 6) + Math.floor(c.level / 3);
+      } else {
+        const toHit = 3 + Math.floor(c.level / 8);
+        const roll = this.rng.next(1, 21);
+        if (roll === 1 || (roll !== 20 && roll + toHit < this.targetAC)) {
+          this.log(`${d.name} misses the ${t.name}.`);
+          continue;
+        }
+        dmg = Dice.roll(this.rng, 1, c.id === "sellsword" ? 10 : 8) + Math.floor(c.level / 4);
+        if (roll === 20) dmg *= 2;
+      }
+      const mult = typeMultiplier(t, type);
+      dmg = Math.max(1, Math.round(dmg * mult));
+      this.log(`${d.name} hits the ${t.name} for ${dmg}${type !== DamageType.Physical ? ` ${DamageTypeNames[type].toLowerCase()}${mult > 1 ? " (weak)" : mult < 1 ? " (resisted)" : ""}` : ""}.`);
+      this.dealDamage(CombatStyle.Melee, dmg, false, true);
+    }
+  }
+
+  /** The cleric gets you back on your feet when you go down. */
+  private reviveWithCompanion(): void {
+    const c = this.companions.find(x => x.id === "acolyte" && !x.down);
+    if (!c || !this.dying) return;
+    const heal = Dice.roll(this.rng, 2, 8) + Math.floor(c.level / 3);
+    this.standUp(heal, `${this.companionDef(c.id)!.name} casts Healing Word!`);
+  }
+
+  /** A monster attack may go at a companion instead (the sellsword steps in front more often). Returns true if it did. */
+  private attackCompanion(m: MonsterDef): boolean {
+    const up = this.companions.filter(c => !c.down);
+    if (!up.length) return false;
+    let target = up.find(c => c.id === "sellsword" && this.rng.nextDouble() < SellswordGuardChance) ?? null;
+    if (!target) for (const c of up) if (this.rng.nextDouble() < CompanionTargetChance) { target = c; break; }
+    if (!target) return false;
+    const d = this.companionDef(target.id)!;
+    const ac = 12 + Math.floor(target.level / 8);
+    const roll = this.rng.next(1, 21);
+    if (roll === 1 || (roll !== 20 && roll + m.toHit < ac)) {
+      this.log(`The ${m.name} attacks ${d.name} and misses.`);
+      return true;
+    }
+    const dmg = Math.max(1, Math.round((Dice.roll(this.rng, m.diceCount, m.diceSides) + m.damageBonus) * this.bossDamageMultiplier));
+    target.hp -= dmg;
+    if (target.hp <= 0) {
+      target.hp = 0;
+      target.down = true;
+      this.log(`The ${m.name} hits ${d.name} for ${dmg}. ${d.name} is knocked out until the next fight!`);
+    } else this.log(`The ${m.name} hits ${d.name} for ${dmg}.`);
+    return true;
+  }
+
+  private afterKillTabletop(m: MonsterDef): void {
+    const r = this.monsterRegion(m);
+    if (r && !this.dungeonRun) this.addRep(r.id, Math.max(1, Math.round(m.level / 10)) * (m.isBoss ? 10 : m.eliteOf ? 2 : 1));
+    for (const c of this.companions) {
+      c.xp += m.level * 8 * (m.isBoss ? 5 : 1);
+      const level = Math.min(this.combatLevel, XpTable.levelForXp(c.xp));
+      if (level > c.level) {
+        c.level = level;
+        c.hp = this.companionMaxHp(c);
+        this.say(`${this.companionDef(c.id)!.name} is now level ${level}.`);
+      }
+    }
+  }
+
+  // ------------------------------------------------------------------ road encounters
+
+  /** A random event on the road, settled by an ability check. */
+  private roadEncounter(): void {
+    const e = Encounters[this.rng.next(0, Encounters.length)];
+    const dest = this.travelTarget!;
+    const L = Math.max(1, dest.minCharacterLevel);
+    const dc = 10 + Math.floor(L / 6);
+    const bonus = this.mod(e.ability) + EmberfallGame.proficiency(this.character.level);
+    let roll = this.rng.next(1, 21);
+    let note = "";
+    if (roll + bonus < dc && this.spendInspiration("checks")) {
+      roll = this.rng.next(1, 21);
+      note = ", inspired reroll";
+    }
+    const ok = roll + bonus >= dc;
+    const check = `${AbilityInfo.name(e.ability)} check ${roll}+${bonus} vs DC ${dc}${note}`;
+    let result = "";
+    switch (e.id) {
+      case "ambush": {
+        if (ok) { const g = 20 * L + 50; this.gold += g; result = `+${fmt(g)} gold`; }
+        else { const g = Math.min(this.gold, Math.round(Math.min(this.gold * 0.05, 30 * L + 50))); this.gold -= g; result = `-${fmt(g)} gold`; }
+        break;
+      }
+      case "bridge":
+      case "storm": {
+        if (ok && e.id === "bridge") { this.travelLeft *= 0.7; result = "faster journey"; }
+        else if (!ok) { const extra = e.id === "bridge" ? 15 : 20; this.travelLeft += extra; this.travelTotal += extra; result = `+${extra}s on the road`; }
+        break;
+      }
+      case "merchant":
+        if (ok) { const g = 15 * L + 40; this.gold += g; result = `+${fmt(g)} gold`; }
+        break;
+      case "pilgrim":
+        if (ok) { this.gainInspiration(1, null); result = "+1 inspiration"; }
+        break;
+      case "shrine":
+        if (ok) { this.restorePrayer(this.maxPrayer); result = "prayer restored"; }
+        break;
+      case "satchel":
+        if (ok) { const g = 25 * L + 30; this.gold += g; result = `+${fmt(g)} gold`; }
+        break;
+      case "wolves":
+        if (!ok) { const hp = Math.max(1, Math.round(this.maxHitpoints * 0.2)); this.playerHp = Math.max(1, this.playerHp - hp); result = `-${hp} HP`; }
+        break;
+    }
+    if (ok) this.addRep(dest.id, RepPerEncounter, true);
+    this.lastEncounter = `${e.name}: ${ok ? e.success : e.failure} (${check})${result ? `: ${result}` : ""}.`;
+    this.say(`On the road. ${e.intro} ${this.lastEncounter}`);
+  }
+
+  // ------------------------------------------------------------------ factions
+
+  factionFor(regionId: string) {
+    return Factions.find(f => f.regionId === regionId) ?? null;
+  }
+
+  repFor(regionId: string): number {
+    const f = this.factionFor(regionId);
+    return f ? this.reputation.get(f.id) ?? 0 : 0;
+  }
+
+  rankFor(regionId: string): number {
+    return factionRank(this.repFor(regionId));
+  }
+
+  addRep(regionId: string, amount: number, quiet = false): void {
+    const f = this.factionFor(regionId);
+    if (!f || amount <= 0) return;
+    const before = this.reputation.get(f.id) ?? 0;
+    const after = before + amount;
+    this.reputation.set(f.id, after);
+    const r0 = factionRank(before), r1 = factionRank(after);
+    if (r1 > r0 && !quiet) this.say(`The ${f.name} now see you as ${FactionRanks[r1].name}!`);
+    else if (r1 > r0) this.say(`${f.name}: ${FactionRanks[r1].name}.`);
+  }
+
+  /** Extra gold while you're in a region whose faction likes you. */
+  get repGoldBonus(): number {
+    return this.isTraveling ? 0 : this.rankFor(this.region.id) * RepGoldPerRank;
+  }
+
+  get repXpBonus(): number {
+    return this.isTraveling ? 0 : this.rankFor(this.region.id) * RepXpPerRank;
+  }
+
+  // ------------------------------------------------------------------ inspiration
+
+  gainInspiration(n: number, why: string | null): void {
+    const before = this.inspiration;
+    this.inspiration = Math.min(MaxInspiration, this.inspiration + n);
+    if (this.inspiration > before && why) this.say(`You feel inspired (${why}). Inspiration ${this.inspiration}/${MaxInspiration}.`);
+  }
+
+  private spendInspiration(use: InspireUse): boolean {
+    if (this.inspiration <= 0 || !this.inspireOn.has(use)) return false;
+    this.inspiration--;
+    return true;
+  }
+
+  setInspireUse(use: InspireUse, on: boolean): void {
+    if (on) this.inspireOn.add(use);
+    else this.inspireOn.delete(use);
+    this.touch();
   }
 
   // ================================================================== slayer
@@ -3922,6 +4602,7 @@ export class EmberfallGame {
     this.slayerPoints += points;
     const tokens = this.slayerTaskTokens(task);
     this.slayerTokens += tokens;
+    this.addRep(master.regionId, RepPerSlayerTask);
     this.slayerTask = null;
     this.say(`Slayer task complete! +${points} points and ${fmt(tokens)} slayer tokens (streak ${this.slayerStreak}).`);
     this.rollPet({ kind: "slayer" }, 0);
@@ -4197,7 +4878,7 @@ export class EmberfallGame {
 
   /** XP outside the activity loop (farming), with the usual multipliers and level-up messages. */
   private gainSkillXp(skill: SkillId, baseXp: number): void {
-    const xp = baseXp * (this.xpMultiplier + this.houseBonus.skillXp[skill]);
+    const xp = baseXp * (this.xpMultiplier + this.houseBonus.skillXp[skill] + this.repXpBonus);
     const levels = this.skills.addXp(skill, xp);
     this.onXpGained.emit(skill, xp);
     if (levels > 0) this.say(`Level up! ${SkillInfo.name(skill)} is now level ${this.skills.level(skill)}.`);
@@ -4268,6 +4949,7 @@ export class EmberfallGame {
     }
     if (r.bankSlots > 0) this.bank.capacity = Math.min(Bank.MaxCapacity, this.bank.capacity + r.bankSlots);
     this.say(`Challenge complete: ${ch.name}! Reward: ${describeReward(this.content, r)}.`);
+    this.gainInspiration(1, null);
     this.touch();
     return true;
   }
@@ -4374,6 +5056,13 @@ export class EmberfallGame {
       rewards.push(`${item.count} x ${this.def(item.itemId)?.name ?? item.itemId}`);
     }
     if (q.rewardFeats > 0) rewards.push(`${q.rewardFeats > 1 ? q.rewardFeats + " bonus feats" : "a bonus feat"} (Feats tab)`);
+    const questRegion = this.content.regions.byDisplayName(q.area);
+    if (questRegion) {
+      this.addRep(questRegion.id, RepPerQuest, true);
+      rewards.push(`${RepPerQuest} reputation with the ${this.factionFor(questRegion.id)?.name}`);
+    }
+    if (this.inspiration < MaxInspiration) rewards.push("inspiration");
+    this.gainInspiration(1, null);
     this.say(`Quest complete: ${q.name}! Rewards: ${rewards.join(", ")}.${q.unlocks ? ` Unlocked: ${q.unlocks}.` : ""}`);
     this.touch();
     return true;
@@ -4439,6 +5128,11 @@ export class EmberfallGame {
     save.slayer = {
       task: this.slayerTask ? { ...this.slayerTask } : null, points: this.slayerPoints, tokens: this.slayerTokens, streak: this.slayerStreak, done: this.slayerTasksDone,
       blocks: [...this.slayerBlocks], unlocks: [...this.slayerUnlocks], auto: this.autoSlayer,
+    };
+    save.tabletop = {
+      attuned: [...this.attuned], inspiration: this.inspiration, inspireOn: [...this.inspireOn], identifyCooldown: this.identifyCooldown,
+      companions: this.companions.map(c => ({ id: c.id, level: c.level, xp: c.xp })),
+      reputation: [...this.reputation].map(([id, v]) => ({ id, v })),
     };
     save.house = {
       tier: this.houseTier, rooms: this.houseRooms.map(r => ({ room: r.room, builds: { ...r.builds } })),
@@ -4559,6 +5253,23 @@ export class EmberfallGame {
     this.slayerUnlocks.clear();
     for (const id of sl?.unlocks ?? []) if (SlayerRewards.some(r => r.id === id)) this.slayerUnlocks.add(id);
     this.autoSlayer = sl?.auto ?? true;
+    this.resetTabletop();
+    const tt = save.tabletop;
+    if (tt) {
+      for (const id of tt.attuned ?? []) if (this.def(id)) this.attuned.add(id);
+      this.inspiration = clamp(Math.floor(tt.inspiration ?? 0), 0, MaxInspiration);
+      this.inspireOn.clear();
+      for (const u of tt.inspireOn ?? []) if (["death", "saves", "checks", "identify"].includes(u)) this.inspireOn.add(u as InspireUse);
+      this.identifyCooldown = Math.max(0, tt.identifyCooldown ?? 0);
+      for (const c of tt.companions ?? []) {
+        const d = this.companionDef(c.id);
+        if (!d || this.companions.some(x => x.id === c.id)) continue;
+        const x = { id: c.id, level: clamp(Math.floor(c.level), 1, 99), xp: Math.max(0, c.xp), hp: 0, timer: d.every, down: false };
+        x.hp = this.companionMaxHp(x);
+        this.companions.push(x);
+      }
+      for (const r of tt.reputation ?? []) if (Factions.some(f => f.id === r.id)) this.reputation.set(r.id, Math.max(0, r.v));
+    }
     this.prayerPoints = clamp(save.prayerPoints ?? this.maxPrayer, 0, this.maxPrayer);
     this.bonfireLeft = Math.max(0, save.bonfireLeft ?? 0);
     if (version < 10) {

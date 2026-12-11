@@ -15,6 +15,7 @@ import { addConstruction, constructionGroup } from "./house";
 import { applyBalance } from "./balance";
 import { addDungeons } from "./dungeons";
 import { SlayerTrinkets } from "./slayer";
+import { CursedPrefix, UnidentifiedPrefix, isUniqueText } from "./dnd";
 
 // ---------------------------------------------------------------------------- definitions
 
@@ -144,6 +145,7 @@ export function addExpansion(c: GameContent): void {
   addMonsterDrops(c);
   addElites(c);
   addSlayerTrinkets(c);
+  addMagicItemVariants(c);
   applyFailRates(c);
   addGuilds(c);
   assignGroups(c);
@@ -938,6 +940,32 @@ function addSlayerTrinkets(c: GameContent): void {
       abilityBonus: t.ability ? bonus(t.ability[0], t.ability[1]) : null,
       hasSkillRequirement: gear, requiredSkill: SkillId.Slayer, requiredSkillLevel: t.slayerLevel,
       description: `${t.description} Slayer store${gear ? `; needs Slayer ${t.slayerLevel} to ${weapon ? "wield" : "wear"}` : ", used up one per kill"}.`,
+    }));
+  }
+}
+
+const SlotNouns: Partial<Record<EquipSlot, string>> = {
+  [EquipSlot.Head]: "helm", [EquipSlot.Neck]: "amulet", [EquipSlot.Body]: "armour", [EquipSlot.Legs]: "leggings", [EquipSlot.Hands]: "gloves",
+  [EquipSlot.Feet]: "boots", [EquipSlot.MainHand]: "weapon", [EquipSlot.OffHand]: "shield", [EquipSlot.Ring]: "ring", [EquipSlot.Cape]: "cloak",
+  [EquipSlot.Pocket]: "trinket",
+};
+
+/** Boss and dungeon uniques drop unidentified; once identified, some turn out to be cursed. */
+function addMagicItemVariants(c: GameContent): void {
+  const uniques = c.items.all.filter(d => isUniqueText(d.description) && !d.imbueOf && d.isEquippable);
+  for (const d of uniques) {
+    c.items.add(new ItemDef({
+      id: UnidentifiedPrefix + d.id, name: `Unidentified ${SlotNouns[d.slot] ?? "item"}`, icon: "???", type: ItemType.Material,
+      tier: d.tier, value: Math.max(1, Math.floor(d.value / 4)),
+      description: "A magic item you haven't identified yet. Study it (Intelligence check) or pay a sage, from the bank. Some magic items are cursed.",
+    }));
+    const bonusOf = (a: number) => (d.abilityBonus?.[a] ?? 0) + (d.abilityBonus?.[a] ? 1 : 0);
+    const abilityBonus = Array.from({ length: 10 }, (_, a) => bonusOf(a));
+    abilityBonus[Ability.Luck] -= 3;
+    c.items.add(new ItemDef({
+      ...d, id: CursedPrefix + d.id, name: `${d.name} (cursed)`, abilityBonus,
+      attack: Math.round(d.attack * 1.25), defense: Math.round(d.defense * 1.25), value: Math.floor(d.value / 2),
+      description: `${d.description} CURSED: stronger than usual (+25% attack and defence, +1 to its ability bonuses) but -3 Luck, and once worn it can't be taken off until the curse is lifted (Remove curse, 40 prayer points).`,
     }));
   }
 }
