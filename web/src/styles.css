@@ -564,3 +564,20 @@ input[type="checkbox"] { accent-color: var(--seal); vertical-align: middle; }
   .card { padding: 8px 10px; }
   .market-name { min-width: 0; }
 }
+
+/* Collapsible parts of the fight panel. */
+.fight-section { border-top: 1px solid rgba(122, 42, 20, 0.2); padding: 2px 0 6px; }
+.fight-section > summary {
+  font-family: var(--head); color: var(--rubric); font-weight: 700; font-size: 0.98em;
+  cursor: pointer; padding: 8px 0 4px; list-style: none; display: flex; align-items: baseline; gap: 8px;
+}
+.fight-section > summary::-webkit-details-marker { display: none; }
+.fight-section > summary::before { content: "\25B8"; display: inline-block; width: 0.9em; transition: transform 0.15s; }
+.fight-section[open] > summary::before { transform: rotate(90deg); }
+.fight-section > summary::after { content: attr(data-note); font-family: inherit; font-weight: 400; color: var(--muted); font-size: 0.86em; }
+.fight-section > summary:not([data-note=""])::after { margin-left: auto; }
+.fight-section select { max-width: 100%; }
+@media (max-width: 760px) {
+  /* On a phone the fight comes first; the monster list follows. */
+  .split > .panel.fight { order: -1; }
+}

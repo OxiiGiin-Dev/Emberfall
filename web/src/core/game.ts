@@ -25,6 +25,7 @@ import {
 } from "./dnd";
 import { FactionReward, FactionRewards } from "./endgame";
 import { ControlRetrySeconds, MirrorImageChance, MirrorImages, SpellExtras } from "./spellbook";
+import { DisarmedDamage, DisarmedSeconds, KindBonus, KindStrongVs, Maneuvers, ReactionSeconds, Reactions, SuperiorityRecharge, hasProp, weaponKind } from "./weapons";
 import { AncestryChangeFactor, Ancestries, AncestryDef, ClassChangeCostPerLevel, ClassChangeMinimum, ClassDef, Classes } from "./classes";
 import { CharismaDiscount, DemandBonus, MarkUp, Markets, MaxDiscount, RankDiscount, demandOf, marketFor } from "./market";
 import { DangerBonusPerLevel, MaxDangerBonus, MaxStreakBonus, StreakBonusPerKill } from "./dnd";
@@ -1004,7 +1005,7 @@ export class EmberfallGame {
   }
 
   get maxMana(): number {
-    const base = 20 + 3 * this.skills.level(SkillId.Magic) + 10 * this.mod(Ability.Intelligence);
+    const base = 20 + 3 * this.skills.level(SkillId.Magic) + 10 * this.spellMod;
     return Math.max(10, Math.round(base * (1 + this.passive(PassiveStat.ManaPct))
       * (this.feats.has(PassiveStat.KsArcaneOverflow) ? 2 : 1) * (this.feats.has(PassiveStat.KsGracefulPlate) ? 0.85 : 1)));
   }
@@ -1082,11 +1083,29 @@ export class EmberfallGame {
   }
 
   /** Attack roll bonus: proficiency (2 + level/10) + ability modifier + weapon tier. */
+  /** The ability that powers a style: Strength for melee, or Dexterity with a finesse weapon (or a monk's martial arts) if better. */
+  private styleMod(style: CombatStyle): number {
+    if (style === CombatStyle.Magic) return this.spellMod;
+    const m = this.mod(CombatStyles.governingAbility(style));
+    return style === CombatStyle.Melee && this.finesseActive ? Math.max(m, this.mod(Ability.Dexterity)) : m;
+  }
+
+  /** Finesse: a finesse weapon, or a monk's unarmed strikes and any melee weapon that isn't heavy. */
+  get finesseActive(): boolean {
+    const w = this.weapon;
+    const melee = !w || w.style === CombatStyle.Melee || w.style === CombatStyle.None;
+    if (!melee) return false;
+    if (this.classId === "monk") return !w || !hasProp(w, "heavy");
+    return !!w && hasProp(w, "finesse");
+  }
+
   toHit(style: CombatStyle): number {
     const w = this.weapon;
     const weaponTier = w && w.style === style ? w.tier : 0;
-    let bonus = EmberfallGame.proficiency(this.styleLevel(style)) + this.mod(CombatStyles.governingAbility(style)) + weaponTier
+    let bonus = EmberfallGame.proficiency(this.styleLevel(style)) + this.styleMod(style) + weaponTier
       + this.passiveInt(PassiveStat.AccuracyAll);
+    // Small folk struggle with heavy weapons.
+    if ((this.ancestryId === "halfling" || this.ancestryId === "gnome") && w && w.style === style && hasProp(w, "heavy")) bonus -= 2;
     if (style === CombatStyle.Magic) bonus -= this.heavyArmourPieces;
     if (style === CombatStyle.Melee && this.unarmedStance === 0) bonus += 2;
     if (this.maskActive) bonus += 2;
@@ -1104,12 +1123,26 @@ export class EmberfallGame {
     }
     const damageLevel = style === CombatStyle.Melee ? this.skills.level(SkillId.Strength) : this.styleLevel(style);
     const rage = style === CombatStyle.Melee && this.isActive(ActiveSkills.Rage) ? 2 + Math.floor(this.skills.level(SkillId.Strength) / 30) : 0;
-    return this.mod(CombatStyles.governingAbility(style)) + Math.floor(damageLevel / 10) + Math.floor(power / 4)
+    return this.styleMod(style) + Math.floor(damageLevel / 10) + Math.floor(power / 4)
       + this.passiveInt(EmberfallGame.styleDamageStat(style)) + rage + (style === CombatStyle.Melee && this.unarmedStance === 1 ? 1 : 0);
   }
 
+  /** Arcane Ward's remaining hit points. */
+  wardHp = 0;
+
+  /** Your spellcasting ability: Charisma for bards, warlocks and paladins, Wisdom for clerics, rangers and monks, otherwise Intelligence. */
+  get spellAbility(): Ability {
+    if (["bard", "warlock", "paladin"].includes(this.classId)) return Ability.Charisma;
+    if (["cleric", "ranger", "monk"].includes(this.classId)) return Ability.Wisdom;
+    return Ability.Intelligence;
+  }
+
+  get spellMod(): number {
+    return this.mod(this.spellAbility);
+  }
+
   get spellSaveDC(): number {
-    return 8 + EmberfallGame.proficiency(this.skills.level(SkillId.Magic)) + this.mod(Ability.Intelligence) - this.heavyArmourPieces
+    return 8 + EmberfallGame.proficiency(this.skills.level(SkillId.Magic)) + this.spellMod - this.heavyArmourPieces
       + this.passiveInt(PassiveStat.SpellDC);
   }
 
@@ -2103,6 +2136,10 @@ export class EmberfallGame {
       return false;
     }
     this.stopActivity(null);
+    if (!this.inCombat) {
+      this.superiorityDice = this.maxSuperiorityDice;
+      this.reactionTimer = 0;
+    }
     this.combatTarget = m;
     this.huntTarget = m;
     this.spawnMonster();
@@ -2136,6 +2173,9 @@ export class EmberfallGame {
     this.spellBuffs.clear();
     this.supportRetry.clear();
     this.mirrorImages = 0;
+    this.superiorityDice = this.maxSuperiorityDice;
+    this.reactionTimer = 0;
+    this.monsterDisarmed = 0;
     this.bankLootBag(true);
     this.killStreak = 0;
     this.dying = false;
@@ -2195,6 +2235,10 @@ export class EmberfallGame {
     this.monsterAlive = true;
     this.monsterEnraged = false;
     this.monsterTimer = timer;
+    this.monsterDisarmed = 0;
+    // Reach: you strike first.
+    const reachW = this.weapon;
+    if (reachW && reachW.style === this.style && hasProp(reachW, "reach")) this.monsterTimer += 1.5;
     this.monsterRegen = 0;
     this.regenBlocked = 0;
     this.monsterStunnedAttacks = 0;
@@ -2238,13 +2282,16 @@ export class EmberfallGame {
     const ac = this.armorClass;
     if (roll === 1 || (roll !== 20 && roll + m.toHit < ac)) {
       this.log(`The ${m.name} misses you (${roll}+${m.toHit} vs your AC ${ac}).`);
+      this.afterMiss();
       return;
     }
+    if (this.defensiveReaction(m, roll + m.toHit, ac, roll === 20)) return;
     let damage = Dice.roll(this.rng, m.diceCount, m.diceSides) + m.damageBonus;
     if (roll === 20) damage += Dice.roll(this.rng, m.diceCount, m.diceSides);
     damage = Math.max(1, Math.round(damage * (1 - this.damageReduction) * this.attackDamageTakenMultiplier));
     this.takeDamage(damage, `${roll === 20 ? "CRITICAL! " : ""}The ${m.name} (at your side) hits you for ${damage}.`, `the ${m.name}`, roll === 20);
     if (this.inCombat && !this.dying) this.tryInflictCondition(m, conditionAttackOf(m), false);
+    if (this.inCombat && !this.dying && a.hp > 0) this.afterHit(m, a);
   }
 
   /** Damage that also lands on the creatures at your side (area spells, cleaves). */
@@ -2267,6 +2314,8 @@ export class EmberfallGame {
   private tickCombat(deltaSeconds: number): void {
     this.mana = Math.min(this.maxMana, this.mana + this.manaRegen * deltaSeconds);
     if (!this.inCombat) {
+      this.superiorityDice = this.maxSuperiorityDice;
+      this.reactionTimer = 0;
       // Out of combat you recover quickly: 3% of max HP and a prayer point every 4 seconds.
       if (this.playerHp < this.maxHitpoints) {
         // Thieving keeps you on edge: you heal at the in-combat rate.
@@ -2422,6 +2471,8 @@ export class EmberfallGame {
       this.deathSave();
       return;
     }
+    // A healing spell in your support slots comes before food.
+    if (this.castSupportSpell(true)) return;
     // Eating is an action: below your auto-eat line, you eat instead of attacking.
     if (this.tryAutoEat(1) > 0) return;
     if (this.retreatWhenOutOfFood && this.playerHp < this.maxHitpoints * 0.3 && this.autoEatThreshold > 0) {
@@ -2452,7 +2503,7 @@ export class EmberfallGame {
    * One weapon attack roll. With strikes on, it uses whatever strike abilities are waiting:
    * Brutal Strike (+5 to hit, damage dice twice), Divine Smite, Stunning Strike and Sneak Attack (on a hit).
    */
-  private weaponAttack(style: CombatStyle, prefix: string, strikes: boolean): void {
+  private weaponAttack(style: CombatStyle, prefix: string, strikes: boolean, bonusDie = 0): void {
     if (!this.monsterAlive) return;
     const t = this.combatTarget!;
     const w = this.weapon;
@@ -2462,6 +2513,8 @@ export class EmberfallGame {
       count = 1;
       sides = 2;
     }
+    const offHandFree = !this.equipment.get(EquipSlot.OffHand);
+    if (w && w.style === style && hasProp(w, "versatile") && offHandFree) sides += 2;
     const melee = style === CombatStyle.Melee;
     const brutal = strikes && melee && this.pendingStrikes.delete(ActiveSkills.BrutalStrike);
     if (brutal) prefix += "Brutal Strike: ";
@@ -2470,16 +2523,34 @@ export class EmberfallGame {
       this.log(`${prefix}The ${t.name} is in the air, out of reach.`);
       return;
     }
-    const r = this.rollAttack(bonus, this.targetAC);
+    let r = this.rollAttack(bonus, this.targetAC);
     const vs = `${r.roll}+${bonus} vs AC ${this.targetAC}${this.rollModeText}`;
+    const extras: string[] = [];
+    let extra = bonusDie;
+    if (bonusDie) extras.push(`superiority +${bonusDie}`);
+    if (!r.hit && r.roll !== 1 && strikes) {
+      const p = this.tryPrecision(style, r.roll + bonus, this.targetAC);
+      if (p) {
+        r = { hit: true, crit: false, roll: r.roll };
+        extras.push(p);
+      }
+    }
     if (!r.hit) {
       this.log(`${prefix}You miss the ${t.name} (${vs}).`);
       return;
     }
     let dice = Dice.roll(this.rng, count, sides);
     if (brutal) dice += Dice.roll(this.rng, count, sides);
-    const extras: string[] = [];
-    let extra = 0;
+    if (r.crit && w && w.style === style && hasProp(w, "heavy")) {
+      const d = Dice.roll(this.rng, count, sides);
+      dice += d;
+      extras.push(`heavy crit +${d}`);
+    }
+    const maneuver = strikes ? this.hitManeuver(style) : null;
+    if (maneuver) {
+      extra += maneuver.die;
+      extras.push(`${maneuver.name} +${maneuver.die}`);
+    }
     if (strikes && melee && this.pendingStrikes.delete(ActiveSkills.DivineSmite)) {
       const d = Dice.roll(this.rng, 2 + Math.floor(this.skills.level(SkillId.Attack) / 30), 8);
       extra += d;
@@ -2490,6 +2561,11 @@ export class EmberfallGame {
       extra += d;
       extras.push(`sneak attack +${d}`);
     }
+    if (melee && this.classId === "paladin" && this.character.level >= 10) {
+      const d = Math.round(Dice.roll(this.rng, 1, 8) * typeMultiplier(t, DamageType.Radiant));
+      extra += d;
+      extras.push(`radiant +${d}`);
+    }
     if (this.isActive(ActiveSkills.Hex)) {
       const d = Dice.roll(this.rng, 1, 6);
       extra += d;
@@ -2497,7 +2573,9 @@ export class EmberfallGame {
     }
     let damage = Math.max(1, dice + extra + this.damageBonus(style));
     if (r.crit) damage = Math.round(damage * this.critDamage);
-    damage = Math.max(1, Math.round(damage * this.styleMultiplier(style) * this.damageMultiplier));
+    const kind = this.kindBonus(style);
+    if (kind.mult > 1) extras.push(kind.text);
+    damage = Math.max(1, Math.round(damage * this.styleMultiplier(style) * this.damageMultiplier * kind.mult));
     const elemental = this.elementalHit(style, r.crit);
     if (elemental) {
       damage += elemental.amount;
@@ -2519,9 +2597,242 @@ export class EmberfallGame {
       this.log(`Cleave: you also hit the ${target.def.name} for ${d}${target.hp <= 0 ? " and it falls" : ""}.`);
     }
     this.dealDamage(style, damage);
+    if (maneuver && this.monsterAlive && this.combatTarget === t) this.maneuverEffect(maneuver.id, t, maneuver.die);
     if (stunning && this.monsterAlive) this.tryStun(t);
     this.weaponDots(style, brutal, rend);
+    // Monk martial arts: a bonus strike (a third of the time; half from Flurry of Blows at level 10).
+    if (strikes && style === CombatStyle.Melee && this.classId === "monk" && this.finesseActive && this.monsterAlive
+      && this.rng.nextDouble() < (this.character.level >= 10 ? 0.5 : 1 / 3)) {
+      const t2 = this.combatTarget!;
+      const r2 = this.rollAttack(bonus, this.targetAC);
+      if (r2.hit) {
+        const die = Math.min(12, 6 + 2 * Math.floor(this.character.level / 20));
+        const d = Math.max(1, Math.round((Dice.roll(this.rng, 1, die) + this.styleMod(style)) * this.styleMultiplier(style) * this.damageMultiplier * kind.mult));
+        this.log(`Martial arts: a bonus strike hits the ${t2.name} for ${d}.`);
+        this.dealDamage(style, d);
+      }
+    }
+    // Light weapons: a quick off-hand jab when your other hand is free.
+    if (strikes && w && w.style === style && style === CombatStyle.Melee && hasProp(w, "light") && offHandFree && this.monsterAlive && this.rng.nextDouble() < 1 / 3) {
+      const t2 = this.combatTarget!;
+      const r2 = this.rollAttack(bonus, this.targetAC);
+      if (r2.hit) {
+        const d = Math.max(1, Math.round(Dice.roll(this.rng, 1, sides) * this.styleMultiplier(style) * this.damageMultiplier * kind.mult));
+        this.log(`Off-hand jab: you hit the ${t2.name} for ${d}.`);
+        this.dealDamage(style, d);
+      }
+    }
   }
+
+  // ------------------------------------------------------------------ damage kinds, maneuvers and reactions
+
+  /** Slashing, piercing or bludgeoning: 15% more against the creatures it's good against. */
+  private kindBonus(style: CombatStyle): { mult: number; text: string } {
+    if (style === CombatStyle.Magic) return { mult: 1, text: "" };
+    const kind = weaponKind(this.weapon)?.kind ?? (style === CombatStyle.Ranged ? "piercing" : "bludgeoning");
+    const fam = familyOf(this.combatTarget!);
+    return fam && KindStrongVs[kind].includes(fam) ? { mult: 1 + KindBonus, text: `${kind} +${Math.round(KindBonus * 100)}%` } : { mult: 1, text: "" };
+  }
+
+  /** Battle Master maneuvers you've set (one slot; a second at Attack or Archery 40). */
+  readonly maneuvers: string[] = [];
+  superiorityDice = 0;
+  private superiorityTimer = 0;
+  monsterDisarmed = 0;
+  reactionId = "auto";
+  reactionTimer = 0;
+
+  private get martialStyle(): CombatStyle | null {
+    const s = this.style;
+    return s === CombatStyle.Melee || s === CombatStyle.Ranged ? s : null;
+  }
+
+  get maneuverSlots(): number {
+    const lvl = Math.max(this.skills.level(SkillId.Attack), this.skills.level(SkillId.Archery));
+    return lvl >= 40 ? 2 : 1;
+  }
+
+  get maxSuperiorityDice(): number {
+    const lvl = Math.max(this.skills.level(SkillId.Attack), this.skills.level(SkillId.Archery));
+    const cls = this.classId === "fighter" ? 2 : ["barbarian", "paladin", "ranger", "rogue", "monk"].includes(this.classId) ? 1 : 0;
+    return 2 + Math.floor(lvl / 30) + cls;
+  }
+
+  get superiorityDieSides(): number {
+    const lvl = this.styleLevel(this.martialStyle ?? CombatStyle.Melee);
+    return Math.min(12, 6 + 2 * Math.floor(lvl / 30));
+  }
+
+  private get maneuverDC(): number {
+    const style = this.martialStyle ?? CombatStyle.Melee;
+    return 8 + EmberfallGame.proficiency(this.styleLevel(style)) + Math.max(this.mod(Ability.Strength), this.mod(Ability.Dexterity));
+  }
+
+  /** Puts a maneuver in a slot (null empties it). */
+  setManeuver(slot: number, id: string | null): boolean {
+    if (slot < 0 || slot >= this.maneuverSlots) return false;
+    if (id) {
+      if (!Maneuvers.some(m => m.id === id)) return false;
+      const other = this.maneuvers.indexOf(id);
+      if (other >= 0) this.maneuvers.splice(other, 1);
+    }
+    while (this.maneuvers.length < slot) this.maneuvers.push("");
+    if (id) this.maneuvers[slot] = id;
+    else this.maneuvers.splice(slot, 1);
+    while (this.maneuvers.length && !this.maneuvers[this.maneuvers.length - 1]) this.maneuvers.pop();
+    this.touch();
+    return true;
+  }
+
+  private spendSuperiorityDie(): number {
+    if (this.superiorityDice <= 0) return 0;
+    this.superiorityDice--;
+    return Dice.roll(this.rng, 1, this.superiorityDieSides);
+  }
+
+  /** Precision Attack: after a miss, a superiority die on the attack roll. */
+  private tryPrecision(style: CombatStyle, total: number, ac: number): string | null {
+    if (style === CombatStyle.Magic || !this.maneuvers.slice(0, this.maneuverSlots).includes("precision") || this.superiorityDice <= 0) return null;
+    if (ac - total > this.superiorityDieSides) return null;
+    const d = this.spendSuperiorityDie();
+    return total + d >= ac ? `Precision Attack +${d} to hit` : null;
+  }
+
+  /** The first maneuver that fits this hit (spends a superiority die). */
+  private hitManeuver(style: CombatStyle): { id: string; name: string; die: number } | null {
+    if (style === CombatStyle.Magic || this.superiorityDice <= 0) return null;
+    for (const id of this.maneuvers.slice(0, this.maneuverSlots)) {
+      const def = Maneuvers.find(m => m.id === id);
+      if (!def || id === "precision" || (def.meleeOnly && style !== CombatStyle.Melee)) continue;
+      if (id === "trip" && this.monsterConditions.has(Condition.Prone)) continue;
+      if (id === "disarm" && this.monsterDisarmed > 0) continue;
+      if (id === "menace" && this.monsterConditions.has(Condition.Frightened)) continue;
+      if (id === "sweep" && !this.adds.some(a => a.hp > 0)) continue;
+      return { id, name: def.name, die: this.spendSuperiorityDie() };
+    }
+    return null;
+  }
+
+  private maneuverEffect(id: string, t: MonsterDef, die: number): void {
+    if (id === "sweep") {
+      const a = this.adds.find(x => x.hp > 0);
+      if (!a) return;
+      a.hp = Math.max(0, a.hp - die);
+      this.log(`Sweeping Attack: you also hit the ${a.def.name} for ${die}${a.hp <= 0 ? " and it falls" : ""}.`);
+      return;
+    }
+    const s = this.monsterSave(this.maneuverDC);
+    const name = Maneuvers.find(m => m.id === id)!.name;
+    if (s.saved) {
+      this.log(`${name}: the ${t.name} holds its ground (${s.text}).`);
+      return;
+    }
+    if (id === "trip") this.monsterConditions.set(Condition.Prone, 4);
+    if (id === "menace") this.monsterConditions.set(Condition.Frightened, 8);
+    if (id === "disarm") this.monsterDisarmed = DisarmedSeconds;
+    if (id === "push") this.monsterTimer += 1.5;
+    const what: Record<string, string> = { trip: "is knocked prone", menace: "is frightened", disarm: "is disarmed (its hits do 40% less)", push: "is shoved back" };
+    this.log(`${name}: the ${t.name} ${what[id] ?? ""} (${s.text}).`);
+  }
+
+  /** Reactions you could choose at all (your class, ancestry and skills allow them). */
+  get knownReactions(): string[] {
+    return Reactions.map(r => r.id).filter(id => {
+      switch (id) {
+        case "arcane_deflection": return this.skills.level(SkillId.Magic) >= 15;
+        case "cutting_words": return this.classId === "bard";
+        case "hellish_rebuke": return this.ancestryId === "tiefling" || this.classId === "warlock";
+      }
+      return true;
+    });
+  }
+
+  /** Can you use this reaction right now (setting aside whether it's ready)? */
+  reactionUsable(id: string): boolean {
+    if (!this.knownReactions.includes(id)) return false;
+    switch (id) {
+      case "parry": return this.finesseActive && this.style === CombatStyle.Melee;
+      case "riposte": return this.style === CombatStyle.Melee && this.superiorityDice > 0;
+      case "arcane_deflection": return this.mana >= 3;
+      case "cutting_words": return true;
+      case "hellish_rebuke": return this.mana >= 4;
+    }
+    return false;
+  }
+
+  setReaction(id: string): boolean {
+    if (id !== "auto" && id !== "none" && !Reactions.some(r => r.id === id)) return false;
+    this.reactionId = id;
+    this.touch();
+    return true;
+  }
+
+  private reactionChoice(id: string): boolean {
+    if (this.reactionTimer > 0 || this.dying || this.reactionId === "none") return false;
+    return (this.reactionId === "auto" || this.reactionId === id) && this.reactionUsable(id);
+  }
+
+  private spendReaction(): void {
+    this.reactionTimer = ReactionSeconds;
+  }
+
+  /** A hit is about to land: Cutting Words, Parry or Arcane Deflection may turn it into a miss. */
+  private defensiveReaction(m: MonsterDef, total: number, ac: number, crit: boolean): boolean {
+    if (crit) return false;
+    if (this.reactionChoice("cutting_words")) {
+      const sides = this.character.level >= 60 ? 10 : this.character.level >= 30 ? 8 : 6;
+      if (total - sides < ac) {
+        this.spendReaction();
+        const d = Dice.roll(this.rng, 1, sides);
+        if (total - d < ac) {
+          this.log(`Cutting Words (-${d}): the ${m.name}'s attack goes wide (${total - d} vs your AC ${ac}).`);
+          return true;
+        }
+        this.log(`Cutting Words (-${d}) isn't enough to put the ${m.name} off.`);
+        return false;
+      }
+    }
+    if (this.reactionChoice("parry")) {
+      const p = EmberfallGame.proficiency(this.styleLevel(CombatStyle.Melee));
+      if (total < ac + p) {
+        this.spendReaction();
+        this.log(`Parry! You turn the ${m.name}'s blow aside (${total} vs your AC ${ac}+${p}).`);
+        return true;
+      }
+    }
+    if (this.reactionChoice("arcane_deflection") && total < ac + 5) {
+      this.spendReaction();
+      this.mana -= 3;
+      this.log(`Arcane Deflection! A flash of force stops the ${m.name}'s attack (${total} vs your AC ${ac}+5).`);
+      return true;
+    }
+    return false;
+  }
+
+  /** A foe missed you: Riposte. */
+  private afterMiss(): void {
+    if (!this.monsterAlive || !this.reactionChoice("riposte")) return;
+    this.spendReaction();
+    const die = this.spendSuperiorityDie();
+    this.weaponAttack(CombatStyle.Melee, "Riposte: ", false, die);
+  }
+
+  /** A foe hit you: Hellish Rebuke. */
+  private afterHit(m: MonsterDef, add: { def: MonsterDef; hp: number } | null): void {
+    if (!this.reactionChoice("hellish_rebuke")) return;
+    this.spendReaction();
+    this.mana -= 4;
+    let dmg = Dice.roll(this.rng, 2 + Math.floor(this.skills.level(SkillId.Magic) / 30), 10);
+    const s = this.monsterSave(this.spellSaveDC);
+    if (s.saved) dmg = Math.floor(dmg / 2);
+    dmg = Math.max(1, Math.round(dmg * typeMultiplier(m, DamageType.Fire) * this.damageMultiplier));
+    this.log(`Hellish Rebuke: flames engulf the ${m.name} for ${dmg} (${s.saved ? "saved" : "failed save"}, ${s.text}).`);
+    if (add) {
+      add.hp = Math.max(0, add.hp - dmg);
+      if (add.hp <= 0) this.log(`The ${m.name} falls.`);
+    } else if (this.monsterAlive && this.combatTarget === m) this.dealDamage(CombatStyle.Magic, dmg);
+  }
+
 
   /** Bleeding from Brutal Strike and Rend; poison from Envenom and weapon poison. */
   private weaponDots(style: CombatStyle, brutal: boolean, rend: boolean): void {
@@ -2853,12 +3164,15 @@ export class EmberfallGame {
     const ac = this.armorClass;
     if (roll === 1 || (!crit && roll + toHit < ac)) {
       this.log(`The ${m.name} misses you (${roll}+${toHit} vs your AC ${ac}).`);
+      this.afterMiss();
       return;
     }
+    if (this.defensiveReaction(m, roll + toHit, ac, crit)) return;
     let damage = Dice.roll(this.rng, m.diceCount, m.diceSides) + m.damageBonus;
     if (crit) damage += Dice.roll(this.rng, m.diceCount, m.diceSides);
     if (this.monsterEnraged) damage = Math.round(damage * 1.5);
-    damage = Math.max(1, Math.round(damage * this.bossDamageMultiplier * (1 - this.damageReduction) * this.attackDamageTakenMultiplier));
+    damage = Math.max(1, Math.round(damage * this.bossDamageMultiplier * (1 - this.damageReduction) * this.attackDamageTakenMultiplier
+      * (this.monsterDisarmed > 0 ? DisarmedDamage : 1)));
     const taken = this.takeDamage(damage, `${crit ? "CRITICAL! " : ""}The ${m.name} hits you for ${damage}.`, `the ${m.name}`, crit);
     if (!this.inCombat || this.dying) return;
     this.tryInflictCondition(m, conditionAttackOf(m), false);
@@ -2894,6 +3208,7 @@ export class EmberfallGame {
         }
       }
     }
+    if (this.inCombat && !this.dying && this.combatTarget === m && this.monsterAlive) this.afterHit(m, null);
   }
 
   // ------------------------------------------------------------------ boss mechanics
@@ -3117,11 +3432,11 @@ export class EmberfallGame {
       this.touch();
       return 0;
     }
-    if (this.isActive(ActiveSkills.ArcaneWard) && this.mana >= 1) {
-      const absorbed = Math.min(damage, Math.floor(this.mana));
-      this.mana -= absorbed;
+    if (this.isActive(ActiveSkills.ArcaneWard) && this.wardHp > 0) {
+      const absorbed = Math.min(damage, Math.floor(this.wardHp));
+      this.wardHp -= absorbed;
       damage -= absorbed;
-      logLine += ` (Arcane Ward absorbs ${absorbed})`;
+      logLine += ` (Arcane Ward absorbs ${absorbed}${this.wardHp <= 0 ? " and breaks" : ""})`;
     }
     this.playerHp -= damage;
     this.log(logLine);
@@ -3265,6 +3580,7 @@ export class EmberfallGame {
   private activate(def: ActiveSkillDef): void {
     this.cooldowns.set(def.id, def.cooldown);
     if (def.duration > 0) this.buffs.set(def.id, def.duration);
+    if (def.id === ActiveSkills.ArcaneWard) this.wardHp = 2 * this.skills.level(SkillId.Magic) + 5 * Math.max(0, this.spellMod);
     if (def.mana > 0) this.mana = Math.max(0, this.mana - def.mana);
     switch (def.id) {
       case ActiveSkills.Immolate:
@@ -4072,6 +4388,9 @@ export class EmberfallGame {
     this.classId = "";
     this.ancestryId = "";
     this.supportSpells.length = 0;
+    this.maneuvers.length = 0;
+    this.maneuvers.push("precision");
+    this.reactionId = "auto";
     this.lootLostTotal = 0;
     Object.assign(this.counters, { defeats: 0, lootBanks: 0, summons: 0, marketDeals: 0, encounters: 0 });
     this.autoResummon = true;
@@ -4108,6 +4427,15 @@ export class EmberfallGame {
   // ------------------------------------------------------------------ conditions
 
   private tickConditions(seconds: number): void {
+    if (this.monsterDisarmed > 0) this.monsterDisarmed = Math.max(0, this.monsterDisarmed - seconds);
+    if (this.reactionTimer > 0) this.reactionTimer = Math.max(0, this.reactionTimer - seconds);
+    if (this.superiorityDice < this.maxSuperiorityDice) {
+      this.superiorityTimer += seconds;
+      while (this.superiorityTimer >= SuperiorityRecharge && this.superiorityDice < this.maxSuperiorityDice) {
+        this.superiorityTimer -= SuperiorityRecharge;
+        this.superiorityDice++;
+      }
+    } else this.superiorityTimer = 0;
     for (const map of [this.spellBuffs, this.supportRetry])
       for (const [k, left] of map) {
         if (left - seconds <= 0) map.delete(k);
@@ -4442,7 +4770,7 @@ export class EmberfallGame {
     if (s.sigil && this.countAnywhere(s.sigil) <= 0) return true;
     const t = this.combatTarget;
     switch (x.use) {
-      case "heal": return this.playerHp >= this.maxHitpoints * (x.below ?? 0.5);
+      case "heal": return this.playerHp >= this.maxHitpoints * Math.max(x.below ?? 0.5, this.autoEatThreshold);
       case "buff": return id === "mirror_image" ? this.mirrorImages > 0 : this.spellBuffUp(id);
       case "control": {
         if (!t || this.supportRetry.has(id) || this.monsterStunnedAttacks > 0) return true;
@@ -4454,9 +4782,9 @@ export class EmberfallGame {
   }
 
   /** On your turn: cast the first support spell that's useful right now. Returns true if your turn went on it. */
-  private castSupportSpell(): boolean {
+  private castSupportSpell(healsOnly = false): boolean {
     for (const id of this.supportSpells.slice(0, this.supportSlots)) {
-      if (!id || this.supportBlocked(id)) continue;
+      if (!id || (healsOnly && (SpellExtras[id]?.use !== "heal" || this.expectedHeal(id) < this.maxHitpoints * 0.15)) || this.supportBlocked(id)) continue;
       const s = this.content.spells.get(id)!;
       const x = SpellExtras[id]!;
       this.mana -= s.mana;
@@ -4468,7 +4796,7 @@ export class EmberfallGame {
       switch (x.use) {
         case "heal": {
           const heal = x.healShare ? Math.round(this.maxHitpoints * x.healShare)
-            : Dice.roll(this.rng, Math.max(1, Math.floor(this.skills.level(SkillId.Magic) / 10)) * (x.healDicePer10 ?? 1), 8) + Math.max(0, this.mod(Ability.Wisdom));
+            : Dice.roll(this.rng, Math.max(1, Math.floor(this.skills.level(SkillId.Magic) / 10)) * (x.healDicePer10 ?? 1), 8) + Math.max(0, this.spellMod);
           this.playerHp = Math.min(this.maxHitpoints, this.playerHp + heal);
           this.log(`You cast ${s.name} and heal ${heal} HP.`);
           break;
@@ -4495,6 +4823,14 @@ export class EmberfallGame {
       return true;
     }
     return false;
+  }
+
+  /** Average HP a healing spell restores. */
+  private expectedHeal(id: string): number {
+    const x = SpellExtras[id];
+    if (!x) return 0;
+    if (x.healShare) return this.maxHitpoints * x.healShare;
+    return Math.max(1, Math.floor(this.skills.level(SkillId.Magic) / 10)) * (x.healDicePer10 ?? 1) * 4.5 + Math.max(0, this.mod(Ability.Wisdom));
   }
 
   /** Mirror Image: an attack may strike one of your illusory copies instead. */
@@ -5794,6 +6130,7 @@ export class EmberfallGame {
       lootBag: [...this.lootBag].map(([id, n]) => ({ id, n })), lootBagGold: this.lootBagGold, killStreak: this.killStreak, bankEvery: this.bankEvery,
       lootLost: this.lootLostTotal, retreatNoFood: this.retreatWhenOutOfFood, counters: { ...this.counters },
       classId: this.classId, ancestryId: this.ancestryId, supportSpells: [...this.supportSpells],
+      maneuvers: [...this.maneuvers], reactionId: this.reactionId,
       autoRevive: this.autoRevive,
       market: [...this.marketStock].map(([k, v]) => ({ k, v })),
       reputation: [...this.reputation].map(([id, v]) => ({ id, v })),
@@ -5937,6 +6274,9 @@ export class EmberfallGame {
       this.ancestryId = Ancestries.some(a => a.id === tt.ancestryId) ? tt.ancestryId! : "";
       this.supportSpells.length = 0;
       for (const id of tt.supportSpells ?? []) if (this.content.spells.get(id)?.support) this.supportSpells.push(id);
+      this.maneuvers.length = 0;
+      for (const id of tt.maneuvers ?? ["precision"]) if (Maneuvers.some(m => m.id === id)) this.maneuvers.push(id);
+      this.reactionId = tt.reactionId ?? "auto";
       this.recalcHouse(false);
       Object.assign(this.counters, { defeats: 0, lootBanks: 0, summons: 0, marketDeals: 0, encounters: 0 }, tt.counters ?? {});
       this.autoRevive = tt.autoRevive ?? true;

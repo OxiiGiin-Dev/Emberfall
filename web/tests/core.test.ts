@@ -1980,8 +1980,8 @@ describe("tabletop rules", () => {
     wield(game, "bronze_sword");
     game.bank.remove("cooked_pike", 2000);
     const lines = collectLog(game);
-    placeAt(game, "ash_wolf");
-    game.startCombat("ash_wolf");
+    placeAt(game, "bandit_cutthroat");
+    game.startCombat("bandit_cutthroat");
     game.tick(900);
     expect(lines.some(l => l.startsWith("You fall unconscious!"))).toBe(true);
     expect(lines.some(l => l.startsWith("Death save:") || l.includes("death save failure"))).toBe(true);
@@ -2266,6 +2266,65 @@ describe("tabletop rules", () => {
     const ids = game.unlockedActiveSkills.map(a => a.id);
     for (const id of ["shield", "misty_step", "mana_shield"]) expect(ids).toContain(id);
     for (const id of ["monk", "bard", "warlock"]) expect(game.chooseClass(id)).toBe(true);
+  });
+
+  test("new weapons have properties and recipes; finesse uses Dexterity", async () => {
+    const { weaponKind, hasProp } = await import("../src/core/weapons");
+    for (const k of ["dagger", "rapier", "spear", "warhammer", "maul"]) {
+      expect(content.items.get(`iron_${k}`)).toBeTruthy();
+      expect(content.activities.get(`smith_iron_${k}`)).toBeTruthy();
+    }
+    expect(content.activities.get("fletch_cedar_longbow")).toBeTruthy();
+    expect(hasProp(content.items.get("iron_rapier")!, "finesse")).toBe(true);
+    expect(hasProp(content.items.get("iron_maul")!, "heavy")).toBe(true);
+    expect(content.items.get("iron_maul")!.twoHanded).toBe(true);
+    expect(weaponKind(content.items.get("iron_warhammer")!)!.kind).toBe("bludgeoning");
+    const game = newGame();
+    game.skills.addXp(SkillId.Attack, XpTable.xpForLevel(20));
+    wield(game, "iron_sword");
+    const swordHit = game.toHit(CombatStyle.Melee);
+    wield(game, "iron_rapier");
+    expect(game.finesseActive).toBe(true);
+    const str = game.mod(Ability.Strength), dex = game.mod(Ability.Dexterity);
+    expect(game.toHit(CombatStyle.Melee)).toBe(swordHit - str + Math.max(str, dex));
+  });
+
+  test("maneuvers spend superiority dice; reactions fire once a round", () => {
+    const game = fighter(23, 40);
+    wield(game, "moonsilver_rapier");
+    game.chooseClass("fighter");
+    expect(game.maxSuperiorityDice).toBe(5);
+    expect(game.setManeuver(0, "trip")).toBe(true);
+    expect(game.setManeuver(1, "disarm")).toBe(true);
+    const lines = collectLog(game);
+    placeAt(game, "hill_ogre");
+    game.startCombat("hill_ogre");
+    game.tick(300);
+    expect(lines.some(l => l.includes("Trip Attack +"))).toBe(true);
+    expect(lines.some(l => l.startsWith("Parry!") || l.startsWith("Riposte:"))).toBe(true);
+    const copy = roundTrip(game);
+    expect(copy.maneuvers).toEqual(["trip", "disarm"]);
+    game.setReaction("none");
+    expect(roundTrip(game).reactionId).toBe("none");
+  });
+
+  test("hellish rebuke for tieflings; spellcasting ability follows the class", () => {
+    const game = fighter(24, 40);
+    game.chooseClass("bard");
+    expect(game.spellAbility).toBe(Ability.Charisma);
+    game.gold = 1_000_000;
+    game.chooseClass("cleric");
+    expect(game.spellAbility).toBe(Ability.Wisdom);
+    expect(game.knownReactions).not.toContain("hellish_rebuke");
+    game.chooseAncestry("tiefling");
+    expect(game.knownReactions).toContain("hellish_rebuke");
+    wield(game, "moonsilver_sword");
+    game.setReaction("hellish_rebuke");
+    const lines = collectLog(game);
+    placeAt(game, "hill_ogre");
+    game.startCombat("hill_ogre");
+    game.tick(300);
+    expect(lines.some(l => l.startsWith("Hellish Rebuke:"))).toBe(true);
   });
 
   test("faction quartermasters sell gear by rank, in their region", async () => {

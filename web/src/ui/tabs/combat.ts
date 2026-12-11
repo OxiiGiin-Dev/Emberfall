@@ -9,6 +9,35 @@ import type { RegionDef } from "../../core/regions";
 import type { App, Tab } from "../app";
 import { Bar, button, clear, el, fmt, setText, toggle } from "../dom";
 import { BlessingPanel } from "../prayer";
+import { SpellExtras } from "../../core/spellbook";
+import { Maneuvers, Reactions, weaponPropsText } from "../../core/weapons";
+
+const SectionKey = "emberfall_combat_sections";
+
+/** A collapsible part of the fight panel. Remembers if you opened or closed it; otherwise follows a default. */
+class Section {
+  readonly root = document.createElement("details");
+  private readonly summary = document.createElement("summary");
+  constructor(readonly id: string, title: string, ...children: (HTMLElement | null)[]) {
+    this.root.className = "fight-section";
+    this.summary.textContent = title;
+    this.root.append(this.summary, ...children.filter((c): c is HTMLElement => !!c));
+    this.summary.addEventListener("click", () => setTimeout(() => {
+      const saved = Section.load();
+      saved[this.id] = this.root.open;
+      try { localStorage.setItem(SectionKey, JSON.stringify(saved)); } catch { /* storage may be unavailable */ }
+    }));
+  }
+  static load(): Record<string, boolean> {
+    try { return JSON.parse(localStorage.getItem(SectionKey) ?? "{}") as Record<string, boolean>; } catch { return {}; }
+  }
+  /** Applies the saved state, or the default if the player hasn't chosen. */
+  apply(saved: Record<string, boolean>, byDefault: boolean, note = ""): void {
+    const open = saved[this.id] ?? byDefault;
+    if (this.root.open !== open) this.root.open = open;
+    this.summary.dataset.note = note;
+  }
+}
 
 interface MonsterRow {
   def: MonsterDef;
@@ -59,6 +88,12 @@ export class CombatTab implements Tab {
   private readonly supportRow = el("div", "button-row wrap");
   private readonly supportInfo = el("div", "muted");
   private readonly supportSelects: HTMLSelectElement[] = [];
+  private readonly spellNext = el("div", "muted");
+  private readonly maneuverRow = el("div", "button-row wrap");
+  private readonly maneuverSelects: HTMLSelectElement[] = [];
+  private readonly reactionSelect = el("select");
+  private readonly maneuverInfo = el("div", "muted");
+  private readonly sections = new Map<string, Section>();
   private readonly feed = el("div", "feed");
   private readonly potionRow = el("div", "button-row wrap");
   private potionKey: string | null = null;
@@ -136,10 +171,31 @@ export class CombatTab implements Tab {
     }
     for (const spell of sorted.filter(x => !x.support)) {
       const b = button(spell.name, () => g.selectSpell(spell.id), "btn-small");
-      b.title = `Magic ${spell.level}. ${spell.damageText()}. ${spell.description}`;
+      b.title = `Magic ${spell.level}. ${spell.damageText()} ${DamageTypeNames[SpellExtras[spell.id]?.type ?? 0].toLowerCase()}${SpellExtras[spell.id]?.area ? ", hits everything in the fight" : ""}. ${spell.description}`;
       this.spellButtons.set(spell.id, b);
       this.spellRow.appendChild(b);
     }
+    for (let slot = 0; slot < 2; slot++) {
+      const sel = document.createElement("select");
+      sel.appendChild(new Option(slot === 0 ? "Maneuver: none" : "2nd maneuver: none", ""));
+      for (const m of Maneuvers) {
+        const o = new Option(m.name + (m.meleeOnly ? " (melee)" : ""), m.id);
+        o.title = m.text;
+        sel.appendChild(o);
+      }
+      sel.onchange = () => { g.setManeuver(slot, sel.value || null); };
+      this.maneuverSelects.push(sel);
+      this.maneuverRow.appendChild(sel);
+    }
+    this.reactionSelect.append(new Option("Reaction: best available", "auto"), new Option("Reaction: none", "none"));
+    for (const r of Reactions) {
+      const o = new Option("Reaction: " + r.name, r.id);
+      o.title = r.text;
+      this.reactionSelect.appendChild(o);
+    }
+    this.reactionSelect.onchange = () => { g.setReaction(this.reactionSelect.value); };
+    this.maneuverRow.appendChild(this.reactionSelect);
+    const add = (sec: Section) => { this.sections.set(sec.id, sec); return sec.root; };
 
     this.root.append(list, el("div", "panel grow fight",
       this.fightTitle, this.fightInfo,
@@ -148,13 +204,14 @@ export class CombatTab implements Tab {
         el("div", "versus", "vs"),
         el("div", "fighter", this.monsterName, this.monsterHp.root, this.monsterSwing.root, this.monsterInfo)),
       eat, this.lootRow, this.status,
-      el("div", "section-title", "Training stance"), this.stanceRow, this.stanceInfo,
-      el("div", "section-title", "Abilities (class actions and feats)"), this.skillRow,
-      el("div", "section-title", "Potions"), this.potionRow,
-      this.blessings.root,
-      el("div", "section-title", "Spells (wield a staff to cast; each cast uses a sigil)"), this.spellRow, this.ammoInfo,
-      el("div", "section-title", "Support spells (cast by themselves when useful; they use your turn)"), this.supportRow, this.supportInfo,
-      el("div", "section-title", "Battle log"), this.feed));
+      add(new Section("stance", "Training stance", this.stanceRow, this.stanceInfo)),
+      add(new Section("abilities", "Abilities: class actions and feats", this.skillRow)),
+      add(new Section("maneuvers", "Maneuvers and reactions", this.maneuverRow, this.maneuverInfo)),
+      add(new Section("spells", "Spells", this.spellRow, this.spellNext, this.ammoInfo)),
+      add(new Section("support", "Support spells", el("div", "muted", "Cast by themselves when useful; each uses your turn."), this.supportRow, this.supportInfo)),
+      add(new Section("potions", "Potions", this.potionRow)),
+      add(new Section("prayer", "Prayer", this.blessings.root)),
+      add(new Section("log", "Battle log", this.feed))));
 
     g.onCombatLog.on(line => this.addFeed(line));
   }
@@ -212,13 +269,37 @@ export class CombatTab implements Tab {
       row.fight.disabled = current || !!lock;
     }
     for (const [p, b] of this.eatButtons) toggle(b, "selected", Math.round(g.autoEatThreshold * 100) === p);
+    const magic = g.skills.level(SkillId.Magic);
     for (const [id, b] of this.spellButtons) {
       const spell = g.content.spells.get(id)!;
       toggle(b, "selected", g.selectedSpellId === id);
-      b.disabled = g.skills.level(SkillId.Magic) < spell.level;
-      setText(b, `${spell.name} ${spell.isCantrip ? "(no mana)" : spell.mana + "mp"}${spell.sigil ? ` · ${fmt(g.countAnywhere(spell.sigil))} sigils` : ""}`);
+      b.classList.toggle("hidden", magic < spell.level);
+      setText(b, `${spell.name} ${spell.isCantrip ? "(free)" : spell.mana + "mp"}${SpellExtras[id]?.area ? " · area" : ""}${spell.sigil && !spell.isCantrip ? ` · ${fmt(g.countAnywhere(spell.sigil))}` : ""}`);
     }
-    const magic = g.skills.level(SkillId.Magic);
+    const next = [...g.content.spells.all].filter(x => x.level > magic).sort((a, b) => a.level - b.level)[0];
+    setText(this.spellNext, next ? `Next: ${next.name} at Magic ${next.level}${next.support ? " (support)" : ""}.` : "You know every spell.");
+    const saved = Section.load();
+    const martial = style === CombatStyle.Melee || style === CombatStyle.Ranged;
+    const spellName = g.activeSpell?.name ?? "";
+    this.sections.get("stance")!.apply(saved, true);
+    this.sections.get("abilities")!.apply(saved, true, `${g.unlockedActiveSkills.length}`);
+    this.sections.get("maneuvers")!.apply(saved, martial, martial ? `${g.superiorityDice}/${g.maxSuperiorityDice} dice` : "");
+    this.sections.get("spells")!.apply(saved, style === CombatStyle.Magic, style === CombatStyle.Magic ? spellName : "");
+    this.sections.get("support")!.apply(saved, style === CombatStyle.Magic, g.supportSpells.map(id => g.content.spells.get(id)?.name).filter(Boolean).join(", "));
+    this.sections.get("potions")!.apply(saved, false);
+    this.sections.get("prayer")!.apply(saved, false);
+    this.sections.get("log")!.apply(saved, true);
+    this.maneuverSelects.forEach((sel, slot) => {
+      sel.style.display = slot < g.maneuverSlots ? "" : "none";
+      if (document.activeElement !== sel) sel.value = g.maneuvers[slot] ?? "";
+    });
+    for (const o of Array.from(this.reactionSelect.options)) if (o.value !== "auto" && o.value !== "none") o.disabled = !g.knownReactions.includes(o.value);
+    if (document.activeElement !== this.reactionSelect) this.reactionSelect.value = g.reactionId;
+    const w = g.weapon;
+    const props = w ? weaponPropsText(w) : "Bludgeoning (unarmed)";
+    setText(this.maneuverInfo, `Superiority dice: ${g.superiorityDice}/${g.maxSuperiorityDice} d${g.superiorityDieSides} (one back every 15 s; all back between fights). `
+      + (g.maneuverSlots < 2 ? "A second maneuver opens at Attack or Archery 40. " : "")
+      + `Reaction ${g.reactionTimer > 0 ? `in ${Math.ceil(g.reactionTimer)}s` : "ready"}. Weapon: ${props || "-"}${g.finesseActive ? " (using Dexterity)" : ""}.`);
     this.supportSelects.forEach((sel, slot) => {
       const open = slot < g.supportSlots;
       sel.style.display = open ? "" : "none";

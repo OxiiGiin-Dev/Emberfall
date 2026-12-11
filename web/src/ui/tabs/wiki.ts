@@ -25,6 +25,7 @@ import { describeHouseBonus } from "./house";
 import { Bank } from "../../core/containers";
 import { ContainerInfo, WorkerInfo } from "../../core/storage";
 import { SpellExtras } from "../../core/spellbook";
+import { DamageKind, KindBonus, KindStrongVs, Maneuvers, PropText, Reactions, WeaponProp, weaponPropsText } from "../../core/weapons";
 import type { App, Tab } from "../app";
 import { button, el, fmt, toggle } from "../dom";
 
@@ -371,6 +372,23 @@ export class WikiTab implements Tab {
         table(["Spell", "Magic", "Mana", "What it does", "Sigil"], all.filter(s => s.support).map(s => [s.name, s.level, s.mana, s.description, s.sigil ? name(s.sigil) : "-"])),
       ];
     });
+    this.add("Combat", "weapons", "Weapons and their properties", () => {
+      const smithed = ["sword", "greatsword", "dagger", "rapier", "spear", "warhammer", "maul"].map(k => c.items.get(`iron_${k}`)!).concat([c.items.get("ash_shortbow")!, c.items.get("ash_longbow")!]);
+      return [
+        p("Every metal comes as seven melee weapons (forged with Smithing) and every wood as two bows (Fletching). What changes between them is their D&D properties and damage kind, not just their numbers."),
+        list((Object.keys(PropText) as WeaponProp[]).map(k => PropText[k])),
+        p(`Damage kinds: each does ${Math.round(KindBonus * 100)}% more to some kinds of creature. ${(Object.keys(KindStrongVs) as DamageKind[]).map(k => `${k[0].toUpperCase() + k.slice(1)}: ${KindStrongVs[k].join(", ").toLowerCase()}`).join(". ")}. Unarmed strikes are bludgeoning, arrows piercing. A creature's kind is shown on its card.`),
+        table(["Weapon (iron/ash shown)", "Dice", "Speed", "Hands", "Properties"], smithed.map(d => [d.name, `${d.diceCount}d${d.diceSides}`, `${d.attackSeconds}s`, d.twoHanded ? "Two" : "One", weaponPropsText(d)])),
+        p("Monks treat their unarmed strikes and any weapon that isn't heavy as finesse, and add a bonus martial-arts strike to a third of their attacks (half from level 10). Paladins add 1d8 radiant to every melee hit from level 10."),
+      ];
+    });
+    this.add("Combat", "maneuvers", "Maneuvers and reactions", () => [
+      p("Anyone fighting with a weapon has superiority dice: 2, +1 per 30 Attack or Archery levels, +2 for fighters and +1 for barbarians, paladins, rangers, rogues and monks. They're d6, a size bigger every 30 levels of your style (up to d12). One comes back every 15 seconds in a fight, and all of them between fights."),
+      p("Set one maneuver (two from Attack or Archery 40) on the Combat tab. The first one that fits fires by itself: on a hit it adds the die to damage and tries its effect (the target saves against 8 + proficiency + your better of STR and DEX)."),
+      table(["Maneuver", "Effect"], Maneuvers.map(m => [m.name + (m.meleeOnly ? " (melee)" : ""), m.text])),
+      p("You also get one reaction every 6 seconds. Leave it on \"best available\" and the right one is used when it can change the outcome: a defence that would turn a hit into a miss, a riposte when you're missed, or a rebuke when you're hit."),
+      table(["Reaction", "When and what"], Reactions.map(r => [r.name, r.text])),
+    ]);
     this.add("Combat", "ammo", "Arrows, sigils and saving them", () => [
       p("Every arrow you shoot and every sigil a spell uses is gone. Wear a quiver (made with Fletching) or a sigil mantle (made with Sigilcraft) in your cape slot for a chance that each one isn't used up. The Archery and Magic mastery cloaks save the most. Only one cape at a time, so a mastery cloak from another skill saves nothing."),
       table(["Cape", "Made with", "Wear", "Saves"], c.items.all.filter(d => d.ammoSave > 0).map(d => {

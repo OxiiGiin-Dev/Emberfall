@@ -16,6 +16,7 @@ import { applyBalance } from "./balance";
 import { addDungeons } from "./dungeons";
 import { addLateGame } from "./endgame";
 import { addSpellbook } from "./spellbook";
+import { addWeapons } from "./weapons";
 import { Charms, Familiars, pouchId } from "./summoning";
 import { SlayerTrinkets } from "./slayer";
 import { CursedPrefix, UnidentifiedPrefix, isUniqueText } from "./dnd";
@@ -140,6 +141,7 @@ export function addExpansion(c: GameContent): void {
   addHerblore(c);
   addPrayer(c);
   addSmithing(c);
+  addWeapons(c);
   addJewelleryAndCapes(c);
   addConstruction(c);
   addMonsters(c);

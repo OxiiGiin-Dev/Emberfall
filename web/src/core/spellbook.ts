@@ -54,7 +54,7 @@ export const SpellExtras: Record<string, SpellExtra> = {
   sunburst: { type: DamageType.Radiant, sigil: "star_sigil", area: true, inflicts: { condition: Condition.Blinded, seconds: 6 } },
   meteor_swarm: { type: DamageType.Fire, sigil: "star_sigil", area: true },
   // support: healing
-  cure_wounds: { type: DamageType.Physical, sigil: "arcane_sigil", use: "heal", healDicePer10: 1, below: 0.5 },
+  cure_wounds: { type: DamageType.Physical, sigil: "arcane_sigil", use: "heal", healDicePer10: 2, below: 0.5 },
   mass_heal: { type: DamageType.Physical, sigil: "star_sigil", use: "heal", healShare: 0.4, below: 0.4 },
   // support: buffs
   shield_of_faith: { type: DamageType.Physical, sigil: "arcane_sigil", use: "buff", seconds: 30 },
@@ -103,7 +103,7 @@ export function addSpellbook(c: GameContent): void {
   sp({ id: "meteor_swarm", name: "Meteor Swarm", level: 95, mana: 50, diceCount: 20, diceSides: 6, saveForHalf: true, description: "Blazing orbs of fire crash down on everything in the fight. Save for half." });
   // Support spells: set them in your support slots; each casts itself when it's useful, using your turn.
   const sup = (init: Partial<SpellDef>) => sp({ diceCount: 0, diceSides: 0, support: true, ...init });
-  sup({ id: "cure_wounds", name: "Cure Wounds", level: 6, mana: 4, description: "Heal 1d8 per 10 Magic levels + your Wisdom modifier. Cast when you're under half HP." });
+  sup({ id: "cure_wounds", name: "Cure Wounds", level: 6, mana: 4, description: "Heal 2d8 per 10 Magic levels + your spellcasting modifier. Cast when you're under half HP (before food, once it heals at least 15% of your HP)." });
   sup({ id: "shield_of_faith", name: "Shield of Faith", level: 12, mana: 4, description: "+2 Armor Class for 30 seconds. Cast whenever it's not up in a fight." });
   sup({ id: "sleep", name: "Sleep", level: 12, mana: 4, description: "The target makes a Wisdom save or falls asleep, missing its next 2 attacks. Only works on creatures below level 50." });
   sup({ id: "web", name: "Web", level: 25, mana: 6, description: "Sticky webs: the target makes a Dexterity save or is restrained for 8 seconds." });
@@ -113,5 +113,5 @@ export function addSpellbook(c: GameContent): void {
   sup({ id: "haste", name: "Haste", level: 50, mana: 12, description: "+30% attack speed for 20 seconds." });
   sup({ id: "stoneskin", name: "Stoneskin", level: 58, mana: 14, description: "Your skin turns hard as stone: you take 15% less damage for 30 seconds." });
   sup({ id: "hold_monster", name: "Hold Monster", level: 62, mana: 16, description: "The target makes a Wisdom save or is paralysed, missing its next 3 attacks." });
-  sup({ id: "mass_heal", name: "Heal", level: 75, mana: 25, description: "A surge of healing: 40% of your max HP. Cast when you're under 40% HP." });
+  sup({ id: "mass_heal", name: "Heal", level: 75, mana: 25, description: "A surge of healing: 40% of your max HP. Cast when you're under 40% HP, or at your auto-eat line (before food)." });
 }
