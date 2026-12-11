@@ -733,7 +733,7 @@ export class GameContent {
     const malgrith = this.monster(Regions.AshenWastes, "malgrith", "Malgrith, the Ashen Tyrant", 78, 1000, 19, 14, 3, 12, 5, 3.0, 9,
       melee, magic, 700, 1400, "BOSS. A tyrant king who refused to die when his kingdom burned.",
       drop("ashen_scepter", 1, 1, 0.1), drop("tyrants_crown", 1, 1, 0.1), drop("drake_scale", 3, 6, 1.0), drop("emberheart_ore", 2, 4, 0.5));
-    malgrith.abilities.push(drain("Soul harvest", 0.5), breath("Ash storm", 12, 18, Ability.Constitution, 8, 8), enrage("Tyrant's wrath", 0.3));
+    malgrith.abilities.push(drain("Soul harvest", 0.2), breath("Ash storm", 12, 18, Ability.Constitution, 8, 8), enrage("Tyrant's wrath", 0.3));
     makeBoss(malgrith, "ash_and_bone", 30);
 
     const wyrm = this.monsters.get("cinder_wyrm")!;

@@ -41,6 +41,12 @@ export class CombatTab implements Tab {
   private readonly status = el("div", "combat-status");
   private readonly eatButtons = new Map<number, HTMLButtonElement>();
   private readonly retreat: HTMLButtonElement;
+  private readonly lootText = el("span", "muted");
+  private readonly bankNow = button("Bank loot now", () => this.app.game.bankLootBag(false), "btn-small");
+  private readonly bankEvery = el("select");
+  private readonly retreatBox = el("input");
+  private readonly lootRow = el("div", "button-row wrap", this.lootText, this.bankNow, el("span", "muted", "Send it home every"), this.bankEvery,
+    el("label", "muted", this.retreatBox, " Retreat when out of food and under 30% HP"));
   private readonly stanceRow = el("div", "button-row wrap");
   private readonly stanceInfo = el("div", "muted");
   private stanceStyle: CombatStyle | null = null;
@@ -96,6 +102,15 @@ export class CombatTab implements Tab {
     }
 
     this.retreat = button("Retreat", () => g.stopCombat("You retreat."), "btn-danger");
+    for (const [v, label] of [[10, "10 kills"], [25, "25 kills"], [50, "50 kills"], [0, "never (by hand)"]] as [number, string][]) {
+      const o = el("option", "", label);
+      o.value = String(v);
+      this.bankEvery.appendChild(o);
+    }
+    this.bankEvery.addEventListener("change", () => g.setBankEvery(Number(this.bankEvery.value)));
+    this.retreatBox.type = "checkbox";
+    this.retreatBox.addEventListener("change", () => g.setRetreatWhenOutOfFood(this.retreatBox.checked));
+    this.lootRow.title = "Kill loot waits in your bag until it's sent home. Lose a fight and half of it is gone. Each kill in a row adds +1% gold and drops (up to +50%) until you bank or are beaten. Uniques always go straight home.";
     const eat = el("div", "button-row", this.retreat, el("span", "muted", "Auto-eat (from your bank) below:"));
     for (const p of [0, 30, 50, 70]) {
       const b = button(p === 0 ? "Off" : p + "%", () => g.setAutoEat(p / 100), "btn-small");
@@ -116,7 +131,7 @@ export class CombatTab implements Tab {
         el("div", "fighter", el("div", "fighter-name", "You"), this.playerHp.root, this.playerMana.root, this.playerSwing.root),
         el("div", "versus", "vs"),
         el("div", "fighter", this.monsterName, this.monsterHp.root, this.monsterSwing.root, this.monsterInfo)),
-      eat, this.status,
+      eat, this.lootRow, this.status,
       el("div", "section-title", "Training stance"), this.stanceRow, this.stanceInfo,
       el("div", "section-title", "Abilities (from your feats)"), this.skillRow,
       el("div", "section-title", "Potions"), this.potionRow,
@@ -142,6 +157,12 @@ export class CombatTab implements Tab {
     setText(this.monsterName, m ? `${m.name} (Lv ${m.level})` : "-");
     setText(this.monsterInfo, m ? [m.description + (familyOf(m) ? ` (${familyOf(m)})` : ""), ...(describeAffinity(m) ? [describeAffinity(m)] : []), ...m.abilities.map(a => a.describe()), ...m.mechanics.map(x => "Mechanic: " + describeMechanic(x))].join("\n") : "Pick a monster. Swords and tools are Melee, bows are Archery, staffs are Magic.");
     this.retreat.disabled = !g.inCombat;
+    const m2 = g.combatTarget;
+    const danger = g.inCombat ? g.dangerBonus(m2) : 0;
+    setText(this.lootText, `Loot bag: ${fmt(g.lootBagSize)} items, ${fmt(Math.floor(g.lootBagGold))} gold at risk · streak ${g.killStreak} (+${Math.round(g.streakBonus * 100)}% loot)${danger > 0 ? ` · above your level: +${Math.round(danger * 100)}% XP and loot` : ""}`);
+    this.bankNow.disabled = g.lootBagSize === 0 && g.lootBagGold <= 0;
+    if (this.bankEvery.value !== String(g.bankEvery)) this.bankEvery.value = String(g.bankEvery);
+    this.retreatBox.checked = g.retreatWhenOutOfFood;
 
     for (const h of this.regionHeads) {
       const isHere = h.region === g.region && !g.isTraveling;

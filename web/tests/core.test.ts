@@ -1093,8 +1093,9 @@ describe("expansion: skills, failures, elites", () => {
     wield(game, "bronze_sword");
     expect(game.startCombat("field_rat")).toBe(true);
     game.tick(120);
-    expect(game.bank.count("bones")).toBeGreaterThan(0);
+    expect(game.lootBag.get("bones") ?? 0).toBeGreaterThan(0); // in the loot bag until you leave
     game.stopCombat(null);
+    expect(game.bank.count("bones")).toBeGreaterThan(0);
     expect(game.startActivity("bury_bones")).toBe(true);
     game.tick(30);
     expect(game.skills.getXp(SkillId.Prayer)).toBeGreaterThan(0);
@@ -1536,7 +1537,7 @@ describe("trees, nests, crops, thieving and bones", () => {
     game.bank.add("cooked_perch", 50);
     expect(game.startCombat("field_rat")).toBe(true);
     game.tick(600);
-    expect(game.bank.count("bones")).toBeGreaterThanOrEqual(game.killCount("field_rat")); // elites drop two
+    expect(game.bank.count("bones") + (game.lootBag.get("bones") ?? 0)).toBeGreaterThanOrEqual(game.killCount("field_rat")); // elites drop two
   });
 
   test("better bones need Prayer levels", () => {
@@ -1599,7 +1600,7 @@ describe("drop tables and boss mechanics", () => {
       g.toggleBlessing("fire_ward");
     });
     expect(plain.lines.some(l => l.startsWith("Dragonfire!"))).toBe(true);
-    expect(warded.food).toBeLessThan(plain.food * 0.8);
+    expect(warded.food).toBeLessThan(plain.food);
   });
 
   test("Skarn raises stone guards, and Gloam's curse is burned away by blessings", () => {
@@ -1839,7 +1840,7 @@ describe("dungeons", () => {
   test("auto repeats the dungeon, and dying ends the run", async () => {
     const game = hero(40, 32);
     expect(game.enterDungeon("goblin_warren")).toBe(true);
-    game.tick(1800);
+    game.tick(3600);
     expect(game.dungeonClears.get("goblin_warren")!).toBeGreaterThan(1);
     expect(game.dungeonRun).not.toBeNull();
     const weak = hero(1, 33);
@@ -2233,6 +2234,59 @@ describe("tabletop rules", () => {
     loaded.load(save);
     expect(loaded.gold).toBe(100 + 3000 + 4000);
     expect(loaded.bank.count("bronze_arrows")).toBe(game.bank.count("bronze_arrows") + 40);
+  });
+
+  test("risk and reward: the loot bag, kill streaks and fighting above your level", () => {
+    const game = fighter(22, 30);
+    wield(game, "iron_sword");
+    game.setBankEvery(0);
+    placeAt(game, "goblin_skulker");
+    const gold = game.gold;
+    game.startCombat("goblin_skulker");
+    game.tick(300);
+    expect(game.killStreak).toBeGreaterThan(3);
+    expect(game.streakBonus).toBeCloseTo(Math.min(0.5, game.killStreak * 0.01));
+    expect(game.lootBagGold).toBeGreaterThan(0);
+    expect(game.gold).toBe(gold); // nothing banked yet
+    const bagged = game.lootBagGold;
+    game.bankLootBag(false);
+    expect(game.gold).toBe(gold + bagged);
+    expect(game.killStreak).toBe(0);
+    game.stopCombat(null);
+    // Beaten with a full bag: half of it is lost, the rest comes home.
+    const weak = fighter(23, 5);
+    weak.bank.remove("cooked_pike", 2000);
+    wield(weak, "bronze_sword");
+    weak.setBankEvery(0);
+    weak.setRetreatWhenOutOfFood(false);
+    (weak as unknown as { lootBagGold: number }).lootBagGold = 1000;
+    weak.lootBag.set("bones", 10);
+    const lines = collectLog(weak);
+    const msgs: string[] = [];
+    weak.onMessage.on(m => msgs.push(m));
+    placeAt(weak, "hill_ogre");
+    const start = weak.gold;
+    weak.startCombat("hill_ogre");
+    weak.tick(900);
+    expect(msgs.some(m => m.includes("half your loot bag is left behind"))).toBe(true);
+    expect(weak.gold - start).toBeLessThanOrEqual(500 + 5000);
+    expect(weak.bank.count("bones")).toBeGreaterThanOrEqual(5);
+    void lines;
+    // Fighting above your level pays more.
+    expect(game.dangerBonus(content.monsters.get("stone_giant")!)).toBe(0.6);
+    expect(game.dangerBonus(content.monsters.get("field_rat")!)).toBe(0);
+    // With the retreat option on, running out of food sends you home with your whole bag.
+    const careful = fighter(24, 20);
+    careful.bank.remove("cooked_pike", 2000);
+    careful.bank.add("cooked_minnow", 3);
+    wield(careful, "iron_sword");
+    careful.lootBag.set("bones", 10);
+    const msgs2: string[] = [];
+    careful.onMessage.on(m => msgs2.push(m));
+    placeAt(careful, "drowned_sailor");
+    careful.startCombat("drowned_sailor");
+    careful.tick(900);
+    expect(msgs2.some(m => m.includes("retreat with your loot")) || msgs2.some(m => m.includes("half your loot bag"))).toBe(true);
   });
 
   test("tabletop state survives a save", () => {

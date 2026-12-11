@@ -25,6 +25,7 @@ import {
 } from "./dnd";
 import { FactionReward, FactionRewards } from "./endgame";
 import { CharismaDiscount, DemandBonus, MarkUp, Markets, MaxDiscount, RankDiscount, demandOf, marketFor } from "./market";
+import { DangerBonusPerLevel, MaxDangerBonus, MaxStreakBonus, StreakBonusPerKill } from "./dnd";
 import { FamiliarDef, FamiliarReviveShare, FamiliarTargetChance, Familiars, LegacyCompanionRefund, familiarMaxHp, pouchId } from "./summoning";
 import { BossTaskKills, SlayerHelmParts, slayerTokens, MaxSlayerBlocks, SlayerMaster, SlayerMasters, SlayerRewards, SlayerTrinket, SlayerTrinkets, familyOf, slayerLock, slayerRequirement, streakMultiplier, trinketFor } from "./slayer";
 import { Dot, DotInfo, DotKind, SpellBurns, addDot, describeDots, makeDot, nextDotTick, tickDots } from "./dots";
@@ -2115,6 +2116,8 @@ export class EmberfallGame {
     this.playerConditions.clear();
     this.monsterConditions.clear();
     this.adds.length = 0;
+    this.bankLootBag(true);
+    this.killStreak = 0;
     this.dying = false;
     this.deathSuccesses = 0;
     this.deathFailures = 0;
@@ -2396,6 +2399,12 @@ export class EmberfallGame {
       this.deathSave();
       return;
     }
+    // Eating is an action: below your auto-eat line, you eat instead of attacking.
+    if (this.tryAutoEat(1) > 0) return;
+    if (this.retreatWhenOutOfFood && this.playerHp < this.maxHitpoints * 0.3 && this.autoEatThreshold > 0) {
+      this.stopCombat("You're out of food and badly hurt: you retreat with your loot.");
+      return;
+    }
     if (this.reviveFamiliarTurn()) return;
     if (this.playerConditions.has(Condition.Charmed)) {
       this.log(`You're charmed by the ${this.combatTarget!.name} and can't bring yourself to attack.`);
@@ -2639,7 +2648,7 @@ export class EmberfallGame {
     const dealt = Math.min(damage, this.monsterHp);
     this.monsterHp -= dealt;
     if (!companion) {
-      this.giveCombatXp(style, (dealt + soaked) * EmberfallGame.XpPerDamage, false);
+      this.giveCombatXp(style, (dealt + soaked) * EmberfallGame.XpPerDamage * (1 + this.dangerBonus(t)), false);
       this.bossReflect(style, dealt + soaked);
     }
     if (!this.inCombat) return;
@@ -2685,20 +2694,23 @@ export class EmberfallGame {
 
     this.playerHp = Math.min(this.maxHitpoints, this.playerHp + Math.ceil(this.maxHitpoints * (EmberfallGame.HealOnKill + this.passive(PassiveStat.HealOnKill))));
     const onTask = this.isOnTask(m);
-    const gold = Math.round(this.rng.next(m.goldMin, m.goldMax + 1) * (1 + this.passive(PassiveStat.GoldFind) + this.repGoldBonus + (onTask && this.slayerUnlocks.has("coin_purse") ? 0.25 : 0)));
-    this.gold += gold;
+    // Risk and reward: a kill streak and fighting above your level both pay more.
+    if (!this.dungeonRun) this.killStreak++;
+    const bonus = this.streakBonus + this.dangerBonus(m);
+    const gold = Math.round(this.rng.next(m.goldMin, m.goldMax + 1) * (1 + this.passive(PassiveStat.GoldFind) + this.repGoldBonus + bonus + (onTask && this.slayerUnlocks.has("coin_purse") ? 0.25 : 0)));
+    this.bagGold(gold);
     const loot = [`${gold} gold`];
-    const luck = Math.max(0.5, 1 + 0.1 * this.mod(Ability.Luck) + this.passive(PassiveStat.DropChance) + (onTask && this.slayerUnlocks.has("keen_eye") ? 0.1 : 0));
+    const luck = Math.max(0.5, 1 + 0.1 * this.mod(Ability.Luck) + this.passive(PassiveStat.DropChance) + bonus + (onTask && this.slayerUnlocks.has("keen_eye") ? 0.1 : 0));
     const give = (itemId: string, min: number, max: number) => {
       const amount = this.rng.next(min, max + 1);
       if (itemId === "gold") {
         const coins = amount * Math.max(1, m.level);
-        this.gold += coins;
+        this.bagGold(coins);
         loot.push(`${coins} bonus gold`);
         return;
       }
       itemId = this.lootId(itemId);
-      this.store(itemId, amount, null);
+      this.bagItem(itemId, amount);
       loot.push(`${amount} x ${this.def(itemId)?.name ?? itemId}`);
     };
     // 100% drops.
@@ -3061,7 +3073,7 @@ export class EmberfallGame {
     this.playerHp -= damage;
     this.log(logLine);
     this.useLowHealthSkills();
-    this.tryAutoEat();
+    if (!this.inCombat) this.tryAutoEat();
     if (this.playerHp <= 0) {
       this.playerHp = 0;
       this.fallUnconscious(source);
@@ -3071,9 +3083,11 @@ export class EmberfallGame {
   }
 
   /** Eats banked food closest to the missing HP while below the auto-eat threshold. */
-  private tryAutoEat(): void {
-    if (this.autoEatThreshold <= 0) return;
-    while (this.playerHp > 0 && this.playerHp < this.maxHitpoints * this.autoEatThreshold) {
+  /** Eats banked food while below the auto-eat line, up to `bites` items. In combat that's one bite, and it takes your turn. */
+  private tryAutoEat(bites = Number.MAX_SAFE_INTEGER): number {
+    if (this.autoEatThreshold <= 0) return 0;
+    let eaten = 0;
+    while (eaten < bites && this.playerHp > 0 && this.playerHp < this.maxHitpoints * this.autoEatThreshold) {
       const missing = this.maxHitpoints - this.playerHp;
       let best: ItemDef | null = null;
       for (let i = 0; i < this.bank.usedSlots; i++) {
@@ -3085,11 +3099,13 @@ export class EmberfallGame {
           || (def.heals > missing && best.heals > missing && def.heals < best.heals);
         if (better) best = def;
       }
-      if (!best) return;
+      if (!best) return eaten;
       this.bank.remove(best.id, 1);
       this.playerHp = Math.min(this.maxHitpoints, this.playerHp + best.heals);
-      this.log(`You eat the ${best.name.toLowerCase()} (+${best.heals} HP).`);
+      eaten++;
+      this.log(`You eat the ${best.name.toLowerCase()} (+${best.heals} HP)${this.inCombat ? ", and that's your turn" : ""}.`);
     }
+    return eaten;
   }
 
   setAutoEat(threshold: number): void {
@@ -3980,6 +3996,12 @@ export class EmberfallGame {
     this.inspireOn.add("death");
     this.inspireOn.add("checks");
     this.familiar = null;
+    this.lootBag.clear();
+    this.lootBagGold = 0;
+    this.killStreak = 0;
+    this.bankEvery = 50;
+    this.retreatWhenOutOfFood = true;
+    this.lootLostTotal = 0;
     this.autoResummon = true;
     this.autoRevive = true;
     this.pendingRevive = false;
@@ -4150,12 +4172,12 @@ export class EmberfallGame {
     this.deathFailures = 0;
     this.playerHp = Math.min(this.maxHitpoints, hp);
     this.log(`${why} You get back on your feet with ${this.playerHp} HP.`);
-    this.tryAutoEat();
   }
 
   private defeated(source: string): void {
     this.dying = false;
-    this.stopCombat(`You were defeated by ${source}! You're carried back to safety. (Nothing was lost.)`);
+    const lost = this.dropHalfTheBag();
+    this.stopCombat(`You were defeated by ${source}! You're carried back to safety${lost ? `, but half your loot bag is left behind (${lost})` : ""}.`);
   }
 
   // ------------------------------------------------------------------ attunement and magic items
@@ -4292,6 +4314,92 @@ export class EmberfallGame {
     this.touch();
     return true;
   }
+
+  // ------------------------------------------------------------------ risk and reward: the loot bag, kill streaks, danger
+
+  /** Loot from kills waits here until it's banked: by leaving combat safely, every few kills, or by hand. Lose a fight and half of it is gone. */
+  readonly lootBag = new Map<string, number>();
+  lootBagGold = 0;
+  /** Kills in a row since you last banked your loot (or were beaten). */
+  killStreak = 0;
+  /** Bank the bag by itself after this many kills (0 = only by hand or when you stop fighting). */
+  bankEvery = 50;
+  /** Retreat (keeping your loot) when you're out of food and under 30% HP. */
+  retreatWhenOutOfFood = true;
+
+  setRetreatWhenOutOfFood(on: boolean): void {
+    this.retreatWhenOutOfFood = on;
+    this.touch();
+  }
+
+  /** +1% gold and drop chance per kill in your streak, up to +50%. */
+  get streakBonus(): number {
+    return Math.min(MaxStreakBonus, this.killStreak * StreakBonusPerKill);
+  }
+
+  /** +4% XP, gold and drops per level a monster is above your combat level, up to +60%. */
+  dangerBonus(m: MonsterDef | null): number {
+    if (!m) return 0;
+    return clamp((m.level - this.combatLevel) * DangerBonusPerLevel, 0, MaxDangerBonus);
+  }
+
+  private bagGold(n: number): void {
+    if (this.dungeonRun) this.gold += n;
+    else this.lootBagGold += n;
+  }
+
+  /** Uniques (and unidentified uniques) go straight to the bank, so a death never costs one. */
+  private bagItem(itemId: string, n: number): void {
+    const def = this.def(itemId);
+    if (this.dungeonRun || itemId.startsWith(UnidentifiedPrefix) || (def && isUniqueText(def.description))) {
+      this.store(itemId, n, null);
+      return;
+    }
+    this.lootBag.set(itemId, (this.lootBag.get(itemId) ?? 0) + n);
+    if (this.bankEvery > 0 && this.killStreak > 0 && this.killStreak % this.bankEvery === 0) this.bankLootBag(false);
+  }
+
+  get lootBagSize(): number {
+    let n = 0;
+    for (const v of this.lootBag.values()) n += v;
+    return n;
+  }
+
+  /** Sends the bag home: everything goes to the bank. Banking by hand (or automatically mid-fight) ends your streak. */
+  bankLootBag(quiet: boolean): void {
+    if (!this.lootBag.size && this.lootBagGold <= 0) return;
+    for (const [id, n] of this.lootBag) this.store(id, n, null);
+    this.gold += this.lootBagGold;
+    if (!quiet) this.log(`You send your loot home (${this.lootBagSize} items, ${fmt(Math.round(this.lootBagGold))} gold). Your streak starts again.`);
+    this.lootBag.clear();
+    this.lootBagGold = 0;
+    if (!quiet) this.killStreak = 0;
+    this.touch();
+  }
+
+  setBankEvery(n: number): void {
+    this.bankEvery = Math.max(0, Math.floor(n));
+    this.touch();
+  }
+
+  /** Beaten: half of every stack in the bag (and half the gold) is left behind. Returns a short description. */
+  private dropHalfTheBag(): string {
+    if (!this.lootBag.size && this.lootBagGold <= 0) return "";
+    let items = 0;
+    for (const [id, n] of [...this.lootBag]) {
+      const keep = Math.floor(n / 2);
+      items += n - keep;
+      if (keep > 0) this.lootBag.set(id, keep);
+      else this.lootBag.delete(id);
+    }
+    const goldLost = Math.ceil(this.lootBagGold / 2);
+    this.lootBagGold -= goldLost;
+    this.lootLostTotal += goldLost;
+    return `${items} items and ${fmt(goldLost)} gold`;
+  }
+
+  /** Gold lost from loot bags over the whole game (for the away summary and the curious). */
+  lootLostTotal = 0;
 
   // ------------------------------------------------------------------ summoning: familiars
 
@@ -5432,6 +5540,8 @@ export class EmberfallGame {
       attuned: [...this.attuned], inspiration: this.inspiration, inspireOn: [...this.inspireOn], identifyCooldown: this.identifyCooldown,
       familiar: this.familiar ? { ...this.familiar } : null,
       autoResummon: this.autoResummon,
+      lootBag: [...this.lootBag].map(([id, n]) => ({ id, n })), lootBagGold: this.lootBagGold, killStreak: this.killStreak, bankEvery: this.bankEvery,
+      lootLost: this.lootLostTotal, retreatNoFood: this.retreatWhenOutOfFood,
       autoRevive: this.autoRevive,
       market: [...this.marketStock].map(([k, v]) => ({ k, v })),
       reputation: [...this.reputation].map(([id, v]) => ({ id, v })),
@@ -5565,6 +5675,12 @@ export class EmberfallGame {
       for (const u of tt.inspireOn ?? []) if (["death", "saves", "checks", "identify"].includes(u)) this.inspireOn.add(u as InspireUse);
       this.identifyCooldown = Math.max(0, tt.identifyCooldown ?? 0);
       this.autoResummon = tt.autoResummon ?? true;
+      for (const x of tt.lootBag ?? []) if (this.def(x.id) && x.n > 0) this.lootBag.set(x.id, Math.floor(x.n));
+      this.lootBagGold = Math.max(0, tt.lootBagGold ?? 0);
+      this.killStreak = Math.max(0, Math.floor(tt.killStreak ?? 0));
+      this.bankEvery = Math.max(0, Math.floor(tt.bankEvery ?? 50));
+      this.lootLostTotal = Math.max(0, tt.lootLost ?? 0);
+      this.retreatWhenOutOfFood = tt.retreatNoFood ?? true;
       this.autoRevive = tt.autoRevive ?? true;
       const fam = tt.familiar;
       const famDef = this.familiarDef(fam?.id);

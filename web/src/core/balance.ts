@@ -152,6 +152,11 @@ export function applyBalance(c: GameContent): void {
   for (const m of c.monsters.all) {
     m.toHit += Math.floor(m.level / 20);
     m.damageBonus += Math.floor(m.level / 12);
+    // Normal monsters hit a little harder still from the mid game on: fights should be a risk.
+    if (!m.isBoss) {
+      m.damageBonus += Math.floor(m.level / 10);
+      m.toHit += Math.floor(m.level / 30);
+    }
     if (m.isBoss) {
       m.hitpoints = Math.round(m.hitpoints * 5);
       m.toHit += 1 + Math.floor(m.level / 25);

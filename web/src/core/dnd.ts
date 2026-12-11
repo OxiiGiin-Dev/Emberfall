@@ -259,7 +259,7 @@ export const PackChance = { social2: 0.25, social3: 0.08, other2: 0.1 };
 export const BossMinions: Record<string, string[]> = {
   grimtooth: ["goblin_skulker", "goblin_skulker"], mother_webweaver: ["hedge_spider", "hedge_spider"], redcap: ["bandit_cutthroat", "bandit_archer"],
   thornmother: ["briar_stalker"], old_mother_gloam: ["drowned_sailor", "drowned_sailor"], skarn: ["hill_ogre"], vyrnax: ["highland_griffon"],
-  malgrith: ["bone_knight", "bone_knight"], ignaros: ["wyrm_cultist", "wyrm_cultist"], cinder_wyrm: ["magma_drake"],
+  malgrith: ["bone_knight"], ignaros: ["wyrm_cultist", "wyrm_cultist"], cinder_wyrm: ["magma_drake"],
   first_flame: ["wyrmspawn"],
 };
 
@@ -267,3 +267,12 @@ export const BossMinions: Record<string, string[]> = {
 export const AreaSpells = new Set(["thunderburst", "firestorm", "starfall"]);
 /** A two-handed melee weapon cleaves into the next creature for this share of the damage. */
 export const CleaveShare = 0.5;
+
+// ------------------------------------------------------------------ risk and reward
+
+/** Each kill in your streak: more gold and drops, up to a cap. The streak ends when you bank your loot or are beaten. */
+export const StreakBonusPerKill = 0.01;
+export const MaxStreakBonus = 0.5;
+/** Per level a monster is above your combat level: more XP, gold and drops, up to a cap. */
+export const DangerBonusPerLevel = 0.04;
+export const MaxDangerBonus = 0.6;

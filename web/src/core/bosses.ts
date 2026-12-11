@@ -62,7 +62,7 @@ export const BossMechanics: Record<string, BossMechanic[]> = {
     { kind: "phase", name: "Shatterpoint", below: 0.5, ac: -4, damageMult: 1.3, burn: 0 },
   ],
   malgrith: [
-    { kind: "enrage", after: 600, every: 60, step: 0.1 },
+    { kind: "enrage", after: 900, every: 60, step: 0.1 },
   ],
   ignaros: [
     { kind: "special", name: "Hellfire", every: 5, mult: 2.5, save: Ability.Constitution, stun: 0, fire: true },

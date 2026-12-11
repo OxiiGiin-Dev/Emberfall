@@ -295,7 +295,7 @@ function startSomething(kind: string): string {
     if (task && !task.isBoss && task.level <= g.combatLevel + 5 && !g.slayerFightProblem(task) && g.fightSlayerTask()) return "combat:slayer:" + task.id;
     if (task && g.slayerPoints >= 30 && (g.slayerFightProblem(task) || task.level > g.combatLevel + 5)) { g.buySlayerReward("skip"); stalls.push(`skipped slayer task ${task.id}`); }
     const food = g.bank.count("cooked_minnow") + content.items.all.filter(d => d.type === ItemType.Food).reduce((n, d) => n + g.bank.count(d.id), 0);
-    const options = content.monsters.all.filter(m => !m.eliteOf && !m.isBoss && !g.lockReason(m) && !g.slayerFightProblem(m) && m.level <= g.combatLevel + 1
+    const options = content.monsters.all.filter(m => !m.eliteOf && !m.isBoss && !g.lockReason(m) && !g.slayerFightProblem(m) && m.level <= g.combatLevel + 4
       && (() => { const r = g.monsterRegion(m); return !r || !g.regionProblem(r); })());
     options.sort((x, y) => y.level - x.level);
     if (options.length && food >= 5) { g.goAndFight(options[0].id); return "combat:" + options[0].id; }
@@ -418,6 +418,7 @@ h("New systems");
 out.push(`- Slayer ${g.skills.level(SkillId.Slayer)}: ${tt.slayerTasks} tasks, ${g.slayerPoints} points and ${g.slayerTokens} tokens left, unlocks ${[...g.slayerUnlocks].join(", ") || "none"}`);
 out.push(`- Slayer gear bought: ${tt.trinkets.join(", ") || "none"}`);
 out.push(`- Summoning ${g.skills.level(SkillId.Summoning)}: ${combatLog.summons} summons chosen by the bot, familiar now ${g.familiarDef(g.familiar?.id)?.name ?? "none"}; ${combatLog.companionHits} familiar hits/heals; pouches left ${Familiars.map(f => `${f.id}:${g.countAnywhere(pouchId(f.id))}`).filter(x => !x.endsWith(":0")).join(" ")}`);
+out.push(`- Loot lost to deaths: ${fmt0(g.lootLostTotal)} gold (plus items); streak now ${g.killStreak}`);
 out.push(`- Death saves: went down ${combatLog.down} times, ${combatLog.saves} saves rolled, got back up ${combatLog.stood} times (${combatLog.healingWord} by Healing Word), defeated ${deaths}`);
 out.push(`- Conditions inflicted on you: ${combatLog.conditions}; legendary resistances: ${combatLog.legendaryRes}; elemental hits weak ${combatLog.weak} / resisted ${combatLog.resisted}`);
 out.push(`- Road encounters: ${tt.encounters} (${tt.encounterWins} won); inspiration now ${g.inspiration}`);
