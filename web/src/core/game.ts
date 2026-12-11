@@ -2038,7 +2038,7 @@ export class EmberfallGame {
       this.say("Finish creating your character first (Character tab).");
       return false;
     }
-    const problem = this.lockReason(m) ?? this.slayerFightProblem(m) ?? this.regionFightProblem(m) ?? this.fightProblem();
+    const problem = this.lockReason(m) ?? this.slayerFightProblem(m) ?? this.regionFightProblem(m) ?? this.wearTrinketFor(m) ?? this.fightProblem();
     if (problem) {
       this.say(problem);
       return false;
@@ -2550,7 +2550,13 @@ export class EmberfallGame {
   /** Uses up a consumable trinket (salt, holy water) on a kill, and stops if you've run out. */
   private useTrinket(m: MonsterDef): void {
     const t = trinketFor(m);
-    if (!t || !t.consumed || this.countAnywhere(t.id) <= 0) return;
+    if (!t) return;
+    if (!t.consumed) {
+      if (!this.wearingTrinket(t) && this.combatTarget !== null && !this.pendingSlayerFight)
+        this.stopCombat(`You took off your ${t.name.toLowerCase()}, so you can't keep fighting the ${m.name.toLowerCase()}.`);
+      return;
+    }
+    if (this.countAnywhere(t.id) <= 0) return;
     this.consume(t.id, 1);
     if (this.countAnywhere(t.id) > 0 || this.combatTarget === null) return;
     if (this.pendingSlayerFight) return; // a new task is on its way; it'll check for itself
@@ -3762,14 +3768,35 @@ export class EmberfallGame {
     const lock = slayerLock(m);
     if (this.skills.level(SkillId.Slayer) < lock) return `Only a trained slayer can fight the ${m.name.toLowerCase()}: it needs Slayer ${lock}.`;
     const t = trinketFor(m);
-    if (t && this.countAnywhere(t.id) <= 0)
+    if (t && !this.wearingTrinket(t) && this.countAnywhere(t.id) <= 0)
       return `You need ${t.consumed ? "some " : "a "}${t.name.toLowerCase()} to fight ${m.isBoss ? m.name : "the " + m.name.toLowerCase()}. Buy it at the slayer store (Slayer tab).`;
     return null;
   }
 
+  /** Whether a gear trinket is worn or wielded right now (consumables count if you have any). */
+  wearingTrinket(t: SlayerTrinket): boolean {
+    return t.consumed ? this.countAnywhere(t.id) > 0 : this.equipment.get(t.slot) === t.id;
+  }
+
+  /** Puts on the trinket a fight needs if it's in your bank. Null if you're ready, otherwise why not. */
+  private wearTrinketFor(m: MonsterDef): string | null {
+    const t = trinketFor(m);
+    if (!t || this.dungeonRun || this.wearingTrinket(t)) return null;
+    if (this.bank.count(t.id) > 0) {
+      const def = this.def(t.id)!;
+      const problem = this.requirementProblem(def);
+      if (problem) return `You can't ${t.slot === EquipSlot.MainHand ? "wield" : "wear"} your ${t.name.toLowerCase()}: ${problem}`;
+      if (this.equipItem(t.id)) {
+        this.say(`You ${t.slot === EquipSlot.MainHand ? "wield" : "put on"} your ${t.name.toLowerCase()} for the ${m.name.toLowerCase()}.`);
+        return null;
+      }
+    }
+    return `You need to ${t.slot === EquipSlot.MainHand ? "wield" : "wear"} a ${t.name.toLowerCase()} to fight ${m.isBoss ? m.name : "the " + m.name.toLowerCase()}.`;
+  }
+
   slayerTrinketProblem(t: SlayerTrinket): string | null {
     if (this.skills.level(SkillId.Slayer) < t.slayerLevel) return `Needs Slayer ${t.slayerLevel}.`;
-    if (!t.consumed && this.countAnywhere(t.id) > 0) return "You already have one.";
+    if (!t.consumed && (this.countAnywhere(t.id) > 0 || this.wearingTrinket(t))) return "You already have one.";
     if (this.slayerTokens < t.price) return `Needs ${fmt(t.price)} slayer tokens (you have ${fmt(this.slayerTokens)}).`;
     if (!this.bank.canAdd(t.id)) return "Your bank is full.";
     return null;

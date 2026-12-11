@@ -1,4 +1,4 @@
-import { AbilityInfo, AllAbilities, AllSkills, FailKind, SkillCategory, SkillId, SkillInfo, XpTable } from "../../core/basics";
+import { AbilityInfo, AllAbilities, AllSkills, FailKind, SkillCategory, SkillId, SkillInfo, XpTable, slotLabel } from "../../core/basics";
 import { CombatStyles, Dice } from "../../core/combat";
 import { BonePrayer, BoneXp, EliteChance, EliteUnlockKills, GatherLimits, PatchTypes, describeMod } from "../../core/expansion";
 import { FeatCategories, FeatInfo } from "../../core/feats";
@@ -276,11 +276,11 @@ export class WikiTab implements Tab {
       p(`Every creature is one kind. A boss of the same kind as your task monster counts for ${BossTaskKills} kills toward the task: Malgrith counts on a skeleton task, Skarn on a hill ogre task.`),
       table(["Kind", "Creatures"], CreatureFamilies.map(f => [f, c.monsters.all.filter(m => !m.eliteOf && familyOf(m) === f).map(m => m.name + (m.isBoss ? " (boss)" : "")).join(", ")])),
       h("Slayer-locked creatures and the slayer store"),
-      p("Some creatures can only be fought by a trained slayer, task or no task, and some need a trinket from the slayer store (Slayer tab) in your bank. Consumable trinkets are used up one per kill. None of this applies inside dungeons."),
+      p("Some creatures can only be fought by a trained slayer, task or no task, and some can only be fought while you wear or wield gear from the slayer store (Slayer tab). If it's in your bank it's put on for you when the fight starts; take it off and the fight ends. Salt and holy water only need to be in your bank, and one is used up per kill. None of this applies inside dungeons."),
       table(["Creature", "Slayer", "Trinket"], c.monsters.all.filter(m => !m.eliteOf && (slayerLock(m) || SlayerTrinkets.some(t => t.monsters.includes(m.id))))
         .sort((a, b) => slayerLock(a) - slayerLock(b) || a.level - b.level)
         .map(m => [m.name, slayerLock(m) || "-", SlayerTrinkets.find(t => t.monsters.includes(m.id))?.name ?? "-"])),
-      table(["Trinket", "Price", "Slayer", "Notes"], SlayerTrinkets.map(t => [t.name, `${fmt(t.price)} tokens${t.pack > 1 ? ` for ${t.pack}` : ""}`, t.slayerLevel, t.consumed ? "Used up per kill" : "Kept"])),
+      table(["Item", "Price", "Slayer", "Slot"], SlayerTrinkets.map(t => [t.name, `${fmt(t.price)} tokens${t.pack > 1 ? ` for ${t.pack}` : ""}`, t.slayerLevel, t.consumed ? "Used up per kill (bank)" : slotLabel(t.slot)])),
     ]);
     this.add("Combat", "dots", "Damage over time", () => [
       p("Some attacks keep hurting after they land. Damage over time ticks every 2 seconds, on you and on monsters."),

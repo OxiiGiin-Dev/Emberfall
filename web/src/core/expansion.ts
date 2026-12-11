@@ -924,13 +924,20 @@ function applyFailRates(c: GameContent): void {
   }
 }
 
-/** The slayer store's trinkets: needed to fight certain creatures (bought on the Slayer tab). */
+/** The slayer store's trinkets: gear you need to wear or wield (or consumables you need) to fight certain creatures. */
 function addSlayerTrinkets(c: GameContent): void {
   for (const t of SlayerTrinkets) {
+    const gear = t.slot !== EquipSlot.None;
+    const weapon = t.slot === EquipSlot.MainHand;
     c.items.add(new ItemDef({
-      id: t.id, name: t.name, icon: t.icon, type: ItemType.Tool, stackable: true,
-      value: Math.max(1, Math.floor(t.price / t.pack / 10)),
-      description: `${t.description} Slayer store trinket${t.consumed ? ", used up one per kill" : ", kept in your bank"}.`,
+      id: t.id, name: t.name, icon: t.icon, stackable: !gear,
+      type: weapon ? ItemType.Weapon : gear ? ItemType.Armour : ItemType.Tool,
+      value: Math.max(1, Math.floor(t.price / t.pack)),
+      slot: t.slot, defense: t.defense ?? 0, attack: t.attack ?? 0,
+      style: weapon ? CombatStyle.Melee : CombatStyle.None, diceCount: t.dice?.[0] ?? 0, diceSides: t.dice?.[1] ?? 0,
+      abilityBonus: t.ability ? bonus(t.ability[0], t.ability[1]) : null,
+      hasSkillRequirement: gear, requiredSkill: SkillId.Slayer, requiredSkillLevel: t.slayerLevel,
+      description: `${t.description} Slayer store${gear ? `; needs Slayer ${t.slayerLevel} to ${weapon ? "wield" : "wear"}` : ", used up one per kill"}.`,
     }));
   }
 }

@@ -1,4 +1,4 @@
-import { SkillId } from "../../core/basics";
+import { EquipSlot, SkillId, slotLabel } from "../../core/basics";
 import type { EmberfallGame } from "../../core/game";
 import { BossTaskKills, MaxSlayerBlocks, SlayerMasters, SlayerRewards, SlayerTrinkets, familyOf, slayerLock } from "../../core/slayer";
 import type { App, Tab } from "../app";
@@ -96,7 +96,7 @@ export class SlayerTab implements Tab {
     for (const t of SlayerTrinkets) {
       const have = g.countAnywhere(t.id);
       const problem = g.slayerTrinketProblem(t);
-      const owned = !t.consumed && have > 0;
+      const owned = !t.consumed && (have > 0 || g.wearingTrinket(t));
       const b = button(owned ? "Owned" : `Buy${t.pack > 1 ? " " + t.pack : ""} (${fmt(t.price)} tokens)`, () => g.buySlayerTrinket(t.id), "btn-small");
       b.disabled = !!problem;
       const foes = t.monsters.map(id => g.content.monsters.get(id)).filter(m => m).map(m => {
@@ -106,11 +106,12 @@ export class SlayerTab implements Tab {
       grid.append(el("div", "card" + (owned ? " active" : g.skills.level(SkillId.Slayer) < t.slayerLevel ? " locked" : ""),
         el("div", "card-main", el("div", "card-title", t.name), el("div", "muted", t.description),
           el("div", "io", `Needed for: ${foes.join(", ")}`),
-          el("div", "io", `Slayer ${t.slayerLevel}${t.consumed ? ` · one used per kill · you have ${fmt(have)}` : ""}`)),
+          el("div", "io", t.consumed ? `Slayer ${t.slayerLevel} · one used per kill · you have ${fmt(have)}`
+            : `${t.slot === EquipSlot.MainHand ? "Wielded" : "Worn"} in your ${slotLabel(t.slot).toLowerCase()} slot · Slayer ${t.slayerLevel}${g.def(t.id)?.defense ? ` · +${g.def(t.id)!.defense} defence` : ""}`)),
         el("div", "card-buttons", b)));
     }
     return el("div", "panel", el("div", "panel-head", el("div", "panel-title", "Slayer store"), el("span", "points-label", `${fmt(g.slayerTokens)} tokens`)), grid,
-      el("div", "hint", "Some creatures can only be fought by a trained slayer, and some need the right trinket in your bank, on a task or not. Trinkets aren't needed in dungeons. Tokens come from finishing tasks: more from tougher masters, bigger tasks and higher-level creatures."));
+      el("div", "hint", "Some creatures can only be fought by a trained slayer, and some can only be fought while you wear or wield the right gear (put on for you when the fight starts if it's in your bank), on a task or not. Salt and holy water just need to be in your bank. Trinkets aren't needed in dungeons. Tokens come from finishing tasks: more from tougher masters, bigger tasks and higher-level creatures."));
   }
 
   private rewardsPanel(g: EmberfallGame): HTMLElement {

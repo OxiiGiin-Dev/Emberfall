@@ -1,5 +1,6 @@
 // Slayer: monster tasks from slayer masters, Slayer XP on every kill on task, points for finished tasks, and a rewards shop.
 import type { MonsterDef } from "./combat";
+import { Ability, EquipSlot } from "./basics";
 
 export interface SlayerMaster {
   id: string;
@@ -90,40 +91,49 @@ export interface SlayerTrinket {
   /** Slayer tokens per purchase (one, or a pack of `pack` for consumables). */
   price: number;
   slayerLevel: number;
-  /** Used up (one per kill) rather than kept. */
+  /** Where it's worn or wielded (None for consumables, which just need to be in your bank). */
+  slot: EquipSlot;
+  /** Used up (one per kill) rather than worn. */
   consumed: boolean;
   pack: number;
   /** Monsters (and bosses) you can't fight without it. */
   monsters: string[];
   description: string;
+  /** Stats as gear: armour defence, or a melee weapon's dice. */
+  defense?: number;
+  attack?: number;
+  dice?: [number, number];
+  ability?: [Ability, number];
 }
 
+const S = EquipSlot;
 export const SlayerTrinkets: readonly SlayerTrinket[] = [
-  { id: "cold_iron_charm", name: "Cold iron charm", icon: "CIC", price: 150, slayerLevel: 10, consumed: false, pack: 1, monsters: ["ember_sprite"],
-    description: "Fire spirits can't bear cold iron. Without it, an ember sprite simply flickers out of reach." },
-  { id: "salt_pouch", name: "Pouch of salt", icon: "Slt", price: 40, slayerLevel: 15, consumed: true, pack: 50, monsters: ["mire_leech"],
+  { id: "cold_iron_dagger", name: "Cold iron dagger", icon: "CID", price: 150, slayerLevel: 10, slot: S.MainHand, consumed: false, pack: 1, monsters: ["ember_sprite"],
+    attack: 14, dice: [1, 6], description: "Fire spirits can only be hurt by cold iron. Wield it to fight ember sprites." },
+  { id: "salt_pouch", name: "Pouch of salt", icon: "Slt", price: 40, slayerLevel: 15, slot: S.None, consumed: true, pack: 50, monsters: ["mire_leech"],
     description: "A pinch makes a mire leech let go for good. One is used up on every leech you kill." },
-  { id: "spirit_lantern", name: "Spirit lantern", icon: "SpL", price: 300, slayerLevel: 22, consumed: false, pack: 1, monsters: ["will_o_wisp"],
-    description: "Its pale flame shows where a wisp really is, not where it wants you to think it is." },
-  { id: "wax_earmuffs", name: "Wax earmuffs", icon: "Ear", price: 400, slayerLevel: 28, consumed: false, pack: 1, monsters: ["duskmire_witch", "old_mother_gloam"],
-    description: "Keeps out the hexes of the mire witches. Old Mother Gloam's shrieks too." },
-  { id: "cauterising_torch", name: "Cauterising torch", icon: "Tch", price: 600, slayerLevel: 35, consumed: false, pack: 1, monsters: ["swamp_hydra"],
-    description: "Burn the stumps or the heads grow back. A hydra can't be finished without one." },
-  { id: "unmaking_chisel", name: "Unmaking chisel", icon: "Chs", price: 800, slayerLevel: 40, consumed: false, pack: 1,
-    monsters: ["ironhide_golem", "obsidian_sentinel", "glass_colossus"],
-    description: "Chips out the rune that holds a construct together. They keep getting up without it." },
-  { id: "ash_respirator", name: "Ash respirator", icon: "Rsp", price: 1000, slayerLevel: 45, consumed: false, pack: 1, monsters: ["dust_wraith", "ash_ghoul"],
-    description: "Wraiths and ghouls of the Wastes choke the unmasked with grave ash." },
-  { id: "holy_water", name: "Holy water", icon: "HW", price: 150, slayerLevel: 50, consumed: true, pack: 50, monsters: ["bone_knight", "ashen_revenant", "malgrith"],
+  { id: "spirit_lantern", name: "Spirit lantern", icon: "SpL", price: 300, slayerLevel: 22, slot: S.OffHand, consumed: false, pack: 1, monsters: ["will_o_wisp"],
+    defense: 3, ability: [Ability.Perception, 2], description: "Hold it up to see where a wisp really is, not where it wants you to think it is." },
+  { id: "wax_earmuffs", name: "Wax earmuffs", icon: "Ear", price: 400, slayerLevel: 28, slot: S.Head, consumed: false, pack: 1, monsters: ["duskmire_witch", "old_mother_gloam"],
+    defense: 3, description: "Worn over the ears, they keep out the hexes of the mire witches. Old Mother Gloam's shrieks too." },
+  { id: "cauterising_torch", name: "Cauterising torch", icon: "Tch", price: 600, slayerLevel: 35, slot: S.OffHand, consumed: false, pack: 1, monsters: ["swamp_hydra"],
+    defense: 4, description: "Held in the off hand to burn the stumps, or the heads grow back." },
+  { id: "runebreaker_gauntlets", name: "Runebreaker gauntlets", icon: "RbG", price: 800, slayerLevel: 40, slot: S.Hands, consumed: false, pack: 1,
+    monsters: ["ironhide_golem", "obsidian_sentinel", "glass_colossus"], defense: 5, ability: [Ability.Strength, 1],
+    description: "Their knuckles tear out the rune that holds a construct together. Without them, constructs keep getting up." },
+  { id: "ash_respirator", name: "Ash respirator", icon: "Rsp", price: 1000, slayerLevel: 45, slot: S.Head, consumed: false, pack: 1, monsters: ["dust_wraith", "ash_ghoul"],
+    defense: 6, ability: [Ability.Constitution, 1], description: "A mask for the Wastes. Wraiths and ghouls choke the unmasked with grave ash." },
+  { id: "holy_water", name: "Holy water", icon: "HW", price: 150, slayerLevel: 50, slot: S.None, consumed: true, pack: 50, monsters: ["bone_knight", "ashen_revenant", "malgrith"],
     description: "Lays the restless dead to rest for good. One flask is used on every kill." },
-  { id: "polished_buckler", name: "Polished buckler", icon: "Mir", price: 1500, slayerLevel: 50, consumed: false, pack: 1, monsters: ["sand_basilisk"],
-    description: "Fight the basilisk in its reflection, never meeting its eyes." },
-  { id: "grounding_rod", name: "Grounding rod", icon: "Rod", price: 2000, slayerLevel: 55, consumed: false, pack: 1, monsters: ["vyrnax"],
-    description: "Draws Vyrnax's lightning into the earth instead of you." },
-  { id: "dragonfire_ward", name: "Dragonfire ward", icon: "DFW", price: 3000, slayerLevel: 60, consumed: false, pack: 1,
-    monsters: ["magma_drake", "elder_magma_drake", "cinder_wyrm", "ignaros"],
-    description: "A charm of drake scale and frost-iron. Without it, dragonfire burns straight through any armour." },
+  { id: "polished_buckler", name: "Polished buckler", icon: "Mir", price: 1500, slayerLevel: 50, slot: S.OffHand, consumed: false, pack: 1, monsters: ["sand_basilisk"],
+    defense: 12, description: "A mirror-bright shield: fight the basilisk in its reflection, never meeting its eyes." },
+  { id: "grounding_boots", name: "Grounding boots", icon: "GBt", price: 2000, slayerLevel: 55, slot: S.Feet, consumed: false, pack: 1, monsters: ["vyrnax"],
+    defense: 6, description: "Copper-soled boots that send Vyrnax's lightning into the earth instead of you." },
+  { id: "dragonfire_ward", name: "Dragonfire ward", icon: "DFW", price: 3000, slayerLevel: 60, slot: S.OffHand, consumed: false, pack: 1,
+    monsters: ["magma_drake", "elder_magma_drake", "cinder_wyrm", "ignaros"], defense: 16, ability: [Ability.Constitution, 1],
+    description: "A shield of drake scale and frost-iron. Without it, dragonfire burns straight through any armour." },
 ];
+
 
 /** The trinket a monster needs to be fought, if any. */
 export function trinketFor(m: MonsterDef): SlayerTrinket | null {

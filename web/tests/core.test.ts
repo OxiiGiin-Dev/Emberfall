@@ -1706,6 +1706,24 @@ describe("slayer", () => {
     expect(game.slayerFightProblem(content.monsters.get("field_rat")!)).toBeNull();
   });
 
+  test("gear trinkets are put on for the fight, and you can't fight without wearing one", () => {
+    const game = ready(9);
+    game.skills.addXp(SkillId.Slayer, XpTable.xpForLevel(30));
+    for (const s of [SkillId.Attack, SkillId.Strength, SkillId.Defense, SkillId.Vitality]) game.skills.addXp(s, XpTable.xpForLevel(60));
+    placeAt(game, "duskmire_witch");
+    game.slayerTokens = 400;
+    expect(game.buySlayerTrinket("wax_earmuffs")).toBe(true);
+    expect(game.buySlayerTrinket("wax_earmuffs")).toBe(false); // already owned
+    expect(game.startCombat("duskmire_witch")).toBe(true);
+    expect(game.equipment.get(EquipSlot.Head)).toBe("wax_earmuffs");
+    game.stopCombat(null);
+    game.unequip(EquipSlot.Head);
+    game.bank.remove("wax_earmuffs", 1);
+    expect(game.startCombat("duskmire_witch")).toBe(false);
+    expect(content.items.get("cold_iron_dagger")!.slot).toBe(EquipSlot.MainHand);
+    expect(content.items.get("dragonfire_ward")!.slot).toBe(EquipSlot.OffHand);
+  });
+
   test("bosses of the task's kind count for several kills", () => {
     const game = ready();
     const task = { masterId: "brannoc", monsterId: "barrow_skeleton", left: 30, total: 30 };

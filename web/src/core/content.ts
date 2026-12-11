@@ -1046,6 +1046,8 @@ export const Gems: readonly Gem[] = [
 
 /** Item ids from saves made before Emberfall got its own names (v1-v3). */
 const LegacyItemIds: Record<string, string> = {
+  // Slayer trinkets from before they became gear.
+  cold_iron_charm: "cold_iron_dagger", unmaking_chisel: "runebreaker_gauntlets", grounding_rod: "grounding_boots",
   mithril_ore: "moonsilver_ore", adamantite_ore: "starmetal_ore", runite_ore: "emberheart_ore",
   logs: "birch_logs", oak_logs: "ash_logs", willow_logs: "cedar_logs",
   maple_logs: "ironwood_logs", yew_logs: "duskwood_logs", magic_logs: "glimmerwood_logs",
