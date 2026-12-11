@@ -80,7 +80,14 @@ export class App implements UiContext {
     game.onMessage.on(text => this.addLog(text, "msg"));
   }
 
-  addTab(tab: Tab): void {
+  private navGroup = "";
+
+  /** Adds a tab; a new group name starts a heading in the nav. */
+  addTab(tab: Tab, group = ""): void {
+    if (group && group !== this.navGroup) {
+      this.navGroup = group;
+      this.nav.appendChild(el("div", "nav-group", group));
+    }
     this.tabs.push(tab);
     const b = button(tab.label, () => this.show(tab.id), "nav-btn");
     this.navButtons.set(tab.id, b);

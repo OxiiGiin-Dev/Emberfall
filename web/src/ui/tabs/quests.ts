@@ -93,19 +93,23 @@ export class QuestsTab implements Tab {
     q.objectives.forEach((o, i) => {
       const have = g.objectiveProgress(q, i);
       let text = "";
+      let hint = "";
       switch (o.kind) {
         case QuestObjectiveKind.Kill:
           text = `Defeat ${g.content.monsters.get(o.target)?.name ?? o.target}${o.amount > 1 ? " x" + o.amount : ""}`;
           if (status === QuestStatus.Active) text += `  (${have}/${o.amount})`;
+          if (g.content.monsters.get(o.target)) hint = "Where: " + g.whereToFight(g.content.monsters.get(o.target)!);
           break;
         case QuestObjectiveKind.Deliver:
           text = `Bring ${o.amount} x ${g.def(o.target)?.name ?? o.target}  (have ${fmt(g.countAnywhere(o.target))})`;
+          { const src = g.sourcesOf(o.target); if (src.length) hint = "How: " + src.join("; "); }
           break;
         case QuestObjectiveKind.ReachLevel:
           text = `Reach ${SkillInfo.name(o.skill)} level ${o.amount}  (${g.skills.level(o.skill)})`;
           break;
       }
       this.objectives.appendChild(el("div", "objective" + (have >= o.amount ? " done" : ""), (have >= o.amount ? "✓ " : "• ") + text));
+      if (hint && have < o.amount) this.objectives.appendChild(el("div", "muted objective-hint", hint));
     });
     if (status === QuestStatus.Available && q.objectives.some(o => o.kind === QuestObjectiveKind.Kill))
       this.objectives.appendChild(el("div", "muted", "Kills count from when you accept the quest."));

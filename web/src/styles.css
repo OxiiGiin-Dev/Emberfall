@@ -145,6 +145,8 @@ html, body {
 /* ---------- nav: leather tabs, the active one a parchment bookmark ---------- */
 
 .nav { display: flex; flex-direction: column; gap: 5px; }
+.nav-group { font-size: 11px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--brass); opacity: 0.85; margin: 8px 4px 0; }
+.nav-group:first-child { margin-top: 0; }
 .btn.nav-btn {
   text-align: left;
   padding: 9px 13px;
@@ -529,7 +531,8 @@ input[type="checkbox"] { accent-color: var(--seal); vertical-align: middle; }
   .topbar { grid-template-columns: 1fr; gap: 6px; }
   .top-right { justify-content: flex-start; }
   .body { grid-template-columns: 1fr; }
-  .nav { flex-direction: row; overflow-x: auto; }
+  .nav { flex-direction: row; overflow-x: auto; align-items: center; }
+  .nav-group { margin: 0 2px 0 8px; writing-mode: vertical-rl; transform: rotate(180deg); font-size: 9px; }
   .btn.nav-btn { white-space: nowrap; flex: 0 0 auto; padding: 8px 12px; }
   .split, .two-col, .region-grid { grid-template-columns: 1fr; }
   .ability-row { grid-template-columns: 120px 56px 40px 36px 60px; }
@@ -546,3 +549,6 @@ input[type="checkbox"] { accent-color: var(--seal); vertical-align: middle; }
 .market-row.wanted { background: rgba(200, 150, 40, 0.12); }
 .market-name { font-weight: 600; min-width: 180px; }
 .market-row .button-row { margin-left: auto; }
+
+.quartermaster { display: flex; flex-direction: column; gap: 2px; margin-top: 6px; }
+.quartermaster .btn { text-align: left; }

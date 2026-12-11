@@ -56,6 +56,7 @@ const FamilyOf: Record<string, CreatureFamily> = {
   charred_treant: "Plant", thornmother: "Plant",
   ember_sprite: "Elemental", will_o_wisp: "Elemental", sand_djinn: "Elemental", lava_imp: "Elemental",
   magma_drake: "Dragon", elder_magma_drake: "Dragon", cinder_wyrm: "Dragon", ignaros: "Dragon",
+  ember_wraith: "Undead", wyrmspawn: "Dragon", obsidian_titan: "Giant", flame_seraph: "Elemental", ashbound_champion: "Humanoid", first_flame: "Dragon",
 };
 
 /** What kind of creature a monster is (elites share their base monster's kind). */
@@ -130,7 +131,7 @@ export const SlayerTrinkets: readonly SlayerTrinket[] = [
   { id: "grounding_boots", name: "Grounding boots", icon: "GBt", price: 2000, slayerLevel: 55, slot: S.Feet, consumed: false, pack: 1, monsters: ["vyrnax"],
     defense: 6, description: "Copper-soled boots that send Vyrnax's lightning into the earth instead of you." },
   { id: "dragonfire_ward", name: "Dragonfire ward", icon: "DFW", price: 3000, slayerLevel: 60, slot: S.OffHand, consumed: false, pack: 1,
-    monsters: ["magma_drake", "elder_magma_drake", "cinder_wyrm", "ignaros"], defense: 16, ability: [Ability.Constitution, 1],
+    monsters: ["magma_drake", "elder_magma_drake", "cinder_wyrm", "ignaros", "wyrmspawn", "first_flame"], defense: 16, ability: [Ability.Constitution, 1],
     description: "A shield of drake scale and frost-iron. Without it, dragonfire burns straight through any armour." },
 ];
 

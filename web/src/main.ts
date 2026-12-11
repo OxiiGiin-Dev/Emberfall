@@ -14,6 +14,7 @@ import { SlayerTab } from "./ui/tabs/slayer";
 import { DungeonsTab } from "./ui/tabs/dungeons";
 import { TavernTab } from "./ui/tabs/tavern";
 import { MarketTab } from "./ui/tabs/market";
+import { CollectionTab } from "./ui/tabs/collection";
 import { showAwaySummary } from "./ui/welcome";
 import { ChallengesTab } from "./ui/tabs/challenges";
 import { FarmTab } from "./ui/tabs/farm";
@@ -95,23 +96,24 @@ const app = new App(game, {
   },
 });
 
-app.addTab(new CharacterTab(app));
-app.addTab(new FeatsTab(app));
-app.addTab(new TravelTab(app));
-app.addTab(new SkillsTab(app));
-app.addTab(new FarmTab(app));
-app.addTab(new HouseTab(app));
-app.addTab(new CombatTab(app));
-app.addTab(new SlayerTab(app));
-app.addTab(new DungeonsTab(app));
-app.addTab(new TavernTab(app));
-app.addTab(new MarketTab(app));
-app.addTab(new QuestsTab(app));
-app.addTab(new ChallengesTab(app));
-app.addTab(new StorageTab(app));
-app.addTab(new WorkersTab(app));
-app.addTab(new BankTab(app));
-app.addTab(new WikiTab(app));
+app.addTab(new CharacterTab(app), "Adventure");
+app.addTab(new FeatsTab(app), "Adventure");
+app.addTab(new CombatTab(app), "Adventure");
+app.addTab(new SlayerTab(app), "Adventure");
+app.addTab(new DungeonsTab(app), "Adventure");
+app.addTab(new QuestsTab(app), "Adventure");
+app.addTab(new TavernTab(app), "Adventure");
+app.addTab(new SkillsTab(app), "Skills");
+app.addTab(new FarmTab(app), "Skills");
+app.addTab(new HouseTab(app), "Skills");
+app.addTab(new WorkersTab(app), "Skills");
+app.addTab(new TravelTab(app), "Town");
+app.addTab(new MarketTab(app), "Town");
+app.addTab(new BankTab(app), "Town");
+app.addTab(new StorageTab(app), "Town");
+app.addTab(new ChallengesTab(app), "Records");
+app.addTab(new CollectionTab(app), "Records");
+app.addTab(new WikiTab(app), "Records");
 
 function loadSave(save: SaveData, imported: boolean): void {
   game.load(save);

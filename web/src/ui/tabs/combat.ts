@@ -136,7 +136,7 @@ export class CombatTab implements Tab {
   refresh(): void {
     const g = this.app.game;
     const m = g.combatTarget;
-    setText(this.fightTitle, m ? `Fighting: ${m.name}` : "Not fighting");
+    setText(this.fightTitle, m ? `Fighting: ${m.name}${g.inCombat && g.adds.length ? ` (+${g.adds.filter(a => a.hp > 0).length} more)` : ""}` : "Not fighting");
     const style = g.style;
     setText(this.fightInfo, `Combat level ${g.combatLevel}. Style: ${g.isUnarmed ? "Unarmed (strike, kick or block)" : CombatStyles.name(style) + " (from your weapon)"}. ${g.toHit(style) >= 0 ? "+" : ""}${g.toHit(style)} to hit, ${g.damageBonus(style) >= 0 ? "+" : ""}${g.damageBonus(style)} damage${g.attackDamageType ? ` (${DamageTypeNames[g.attackDamageType].toLowerCase()})` : ""}, AC ${g.armorClass}.`);
     setText(this.monsterName, m ? `${m.name} (Lv ${m.level})` : "-");
@@ -277,6 +277,7 @@ export class CombatTab implements Tab {
     this.blessings.frame();
     const parts: string[] = [];
     if (m && m.eliteOf) parts.push("ELITE");
+    if (g.inCombat && g.adds.length) parts.push("Also fighting: " + g.addsStatus.join(", "));
     if (g.dying) parts.push(`DOWN: death saves ${g.deathSuccesses} up, ${Math.min(3, g.deathFailures)} down`);
     if (g.playerConditions.size) parts.push("You: " + g.playerConditionText);
     if (g.monsterConditions.size) parts.push("Target: " + g.monsterConditionText);

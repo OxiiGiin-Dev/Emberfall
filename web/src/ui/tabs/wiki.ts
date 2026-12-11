@@ -9,7 +9,9 @@ import { describeMechanic } from "../../core/bosses";
 import { DotInfo, DotKind, SpellBurns } from "../../core/dots";
 import { MonsterAbilityKind } from "../../core/combat";
 import { RareDropTable } from "../../core/balance";
+import { PassiveStats } from "../../core/feats";
 import { DemandBonus, DemandNames, MarkUp, Markets } from "../../core/market";
+import { FactionRewards } from "../../core/endgame";
 import {
   Companions, ConditionRules, DamageTypeNames, ElementalGear, EncounterChance, Encounters, FactionRanks, Factions, MaxInspiration, MinEncounterTrip,
   RepGoldPerRank, RepPerDungeon, RepPerQuest, RepPerSlayerTask, RepXpPerRank,
@@ -311,6 +313,9 @@ export class WikiTab implements Tab {
       table(["Encounter", "Check", "Success", "Failure"], Encounters.map(e => [e.name, AbilityInfo.name(e.ability), e.success, e.failure])),
       h("Factions"),
       table(["Faction", "Region", "Ranks"], Factions.map(f => [f.name, c.regions.get(f.regionId)?.name ?? f.regionId, FactionRanks.map(r => `${r.name} ${fmt(r.at)}`).join(", ")])),
+      table(["Faction", "Rank", "Item", "Gold", "Effect"], FactionRewards.map(r => [Factions.find(f => f.id === r.factionId)!.name, FactionRanks[r.rank].name,
+        c.items.get(r.itemId)!.name, fmt(r.price), (c.items.get(r.itemId)!.mods ?? []).map(m => PassiveStats.describe(m.stat, m.value)).join(", ")])),
+      p("Buy them from the faction's quartermaster in its region (Tavern tab). They're magic, so they need attunement."),
       p(`Reputation comes from kills (more for higher levels, elites and bosses), work, quests (+${RepPerQuest}), slayer tasks (+${RepPerSlayerTask}), dungeon clears (+${RepPerDungeon}) and road encounters in the region. Each rank gives +${RepGoldPerRank * 100}% gold and +${RepXpPerRank * 100}% XP while you're there.`),
       h("Inspiration"),
       p(`You hold up to ${MaxInspiration}. Earn it from quests, challenges, dungeon clears and the wounded pilgrim. It's spent by itself to reroll a failed death save, saving throw, road check or identify check: choose which on the Tavern tab.`),

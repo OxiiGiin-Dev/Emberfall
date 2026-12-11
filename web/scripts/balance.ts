@@ -248,6 +248,12 @@ function prayerAndStance(): void {
 function house(t: number): void {
   prayerAndStance();
   // House: buy and upgrade when affordable; build rooms and builds whenever possible.
+  // Buy missing building materials at a market that has them.
+  const hp = g.houseProblem() ?? "";
+  if (g.market && hp.startsWith("Needs") && !hp.includes("gold") && !hp.includes("level")) for (const x of g.market.stock) {
+    const def = g.def(x.itemId);
+    if (def && hp.toLowerCase().includes(def.name.toLowerCase()) && g.gold > g.marketBuyPrice(g.market.regionId, x.itemId) * 10) track("house", () => g.buyFromMarket(x.itemId, 5));
+  }
   if (!g.houseProblem()) { g.upgradeHouse(); note(t, `house: ${g.houseTierDef!.name}`); }
   for (const r of ["parlour", "workshop", "chapel", "kitchen", "storeroom", "training_yard", "study", "garden", "trophy_hall"]) if (!g.roomProblem(r)) { g.buildRoom(r); note(t, `room: ${r}`); }
   g.houseRooms.forEach((r, i) => { for (const h of g.roomDef(r.room)!.hotspots) if (!g.buildProblem(i, h.id)) g.build(i, h.id); });

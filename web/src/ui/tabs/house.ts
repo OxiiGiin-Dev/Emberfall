@@ -58,7 +58,9 @@ export class HouseTab implements Tab {
     const parts: (string | HTMLElement)[] = [];
     const item = (m: ItemAmount) => {
       const have = g.bank.count(m.itemId);
-      return el("span", have >= m.count ? "good" : "bad", `${m.count} ${g.def(m.itemId)?.name.toLowerCase() ?? m.itemId} (${fmt(have)})`);
+      const span = el("span", have >= m.count ? "good" : "bad", `${m.count} ${g.def(m.itemId)?.name.toLowerCase() ?? m.itemId} (${fmt(have)})`);
+      if (have < m.count) span.title = "How to get it: " + g.sourcesOf(m.itemId).join("; ");
+      return span;
     };
     parts.push(el("span", g.skills.level(SkillId.Construction) >= c.level ? "good" : "bad", `Construction ${c.level}`));
     if (c.gold > 0) parts.push(el("span", g.gold >= c.gold ? "good" : "bad", `${fmt(c.gold)} gold`));
@@ -66,6 +68,11 @@ export class HouseTab implements Tab {
     if (c.xp > 0) parts.push(el("span", "muted", `${fmt(c.xp)} XP`));
     const box = el("div", "build-cost");
     parts.forEach((p, i) => box.append(...(i ? [" · ", p] : [p])));
+    const missing = c.materials.filter(m => g.bank.count(m.itemId) < m.count);
+    for (const m of missing.slice(0, 3)) {
+      const src = g.sourcesOf(m.itemId);
+      if (src.length) box.append(el("div", "muted objective-hint", `${g.def(m.itemId)?.name}: ${src.join("; ")}`));
+    }
     return box;
   }
 

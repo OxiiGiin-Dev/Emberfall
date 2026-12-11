@@ -1,5 +1,7 @@
 import { AllEquipSlots, slotLabel } from "../../core/basics";
+import { PassiveStats } from "../../core/feats";
 import { CompanionSupply, companionWage } from "../../core/market";
+import { FactionRewards } from "../../core/endgame";
 import { Companions, FactionRanks, Factions, InspireUses, MaxInspiration, RepGoldPerRank, RepXpPerRank, factionRank, partySize } from "../../core/dnd";
 import type { EmberfallGame } from "../../core/game";
 import type { App, Tab } from "../app";
@@ -23,7 +25,7 @@ export class TavernTab implements Tab {
     const g = this.app.game;
     const key = [Math.floor(g.gold / 100), g.combatLevel, g.character.level, g.inspiration, [...g.inspireOn].join(),
       g.companions.map(c => `${c.id}:${c.level}:${JSON.stringify(c.pack)}:${g.companionProblem(c)}`).join(), g.autoSupply, g.autoRevive, g.pendingRevive, g.companions.map(c => c.down).join(), g.companionsUnpaid, [...g.reputation].map(([k, v]) => `${k}:${Math.floor(v)}`).join(),
-      g.attunedWorn.join(), g.equipment.version, g.lastEncounter, g.region.id, g.isTraveling, g.prayerPoints >= 40].join("|");
+      g.attunedWorn.join(), g.equipment.version, g.lastEncounter, g.region.id, FactionRewards.map(r => g.factionRewardProblem(r) ?? "").join(), g.isTraveling, g.prayerPoints >= 40].join("|");
     if (key === this.key) return;
     this.key = key;
     this.root.replaceChildren(this.partyPanel(g), this.inspirationPanel(g), this.attunementPanel(g), this.factionsPanel(g));
@@ -120,10 +122,18 @@ export class TavernTab implements Tab {
           el("div", "card-title", `${f.name}: ${FactionRanks[rank].name}`),
           el("div", "muted", `${f.description} (${region?.name})`),
           bar.root,
-          el("div", "io", rank > 0 ? `In ${region?.name}: +${Math.round(rank * RepGoldPerRank * 100)}% gold, +${(rank * RepXpPerRank * 100).toFixed(1)}% XP` : "No bonus yet."))));
+          el("div", "io", rank > 0 ? `In ${region?.name}: +${Math.round(rank * RepGoldPerRank * 100)}% gold, +${(rank * RepXpPerRank * 100).toFixed(1)}% XP` : "No bonus yet."),
+          ...FactionRewards.filter(r => r.factionId === f.id).map(r => {
+            const def = g.def(r.itemId)!;
+            const problem = g.factionRewardProblem(r);
+            const b = button(`${def.name} (${FactionRanks[r.rank].name}, ${fmt(r.price)} gold)`, () => g.buyFactionReward(r.itemId), "btn-small");
+            b.disabled = !!problem;
+            b.title = `${def.description} ${(def.mods ?? []).map(m => PassiveStats.describe(m.stat, m.value)).join(", ")}${problem ? ` (${problem})` : ""}`;
+            return el("div", "quartermaster", b, el("span", "muted", (def.mods ?? []).map(m => PassiveStats.describe(m.stat, m.value)).join(", ")));
+          }))));
     }
     return el("div", "panel", el("div", "panel-title", "Reputation"),
-      el("div", "muted", "Each region has a faction. Win their favour by killing monsters, working, questing, finishing slayer tasks and clearing dungeons there, and by helping on the road. Every rank gives more gold and XP while you're in their region."),
+      el("div", "muted", "Each region has a faction, and its quartermaster (in that region) sells gear to friends of the faction. Win their favour by killing monsters, working, questing, finishing slayer tasks and clearing dungeons there, and by helping on the road. Every rank gives more gold and XP while you're in their region."),
       grid);
   }
 }

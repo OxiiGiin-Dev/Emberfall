@@ -47,6 +47,8 @@ const MonsterAffinity: Record<string, Affinity> = {
   duskmire_witch: { weak: [D.Radiant], resist: [D.Necrotic] }, old_mother_gloam: { weak: [D.Radiant], resist: [D.Necrotic, D.Poison] },
   hedge_spider: { weak: [D.Fire], resist: [D.Poison] }, mother_webweaver: { weak: [D.Fire], resist: [D.Poison] },
   glass_colossus: { weak: [D.Lightning], resist: [D.Fire, D.Poison, D.Necrotic] },
+  ember_wraith: { weak: [D.Radiant, D.Cold], resist: [D.Fire, D.Necrotic, D.Poison] }, obsidian_titan: { weak: [D.Lightning], resist: [D.Fire, D.Poison] },
+  flame_seraph: { weak: [D.Cold], resist: [D.Fire, D.Radiant] }, ashbound_champion: { weak: [D.Cold], resist: [D.Fire] },
 };
 
 export function affinityOf(m: MonsterDef): Affinity {
@@ -120,6 +122,11 @@ export const MonsterConditions: Record<string, ConditionAttack> = {
   wyrm_cultist: ca("Word of the wyrm", C.Frightened, 0.15, A.Wisdom, 19, 6),
   ignaros: ca("Herald's command", C.Charmed, 0.15, A.Wisdom, 20, 3),
   cinder_wyrm: ca("Frightful presence", C.Frightened, 0.25, A.Wisdom, 21, 6),
+  ember_wraith: ca("Wail of cinders", C.Frightened, 0.15, A.Wisdom, 20, 6),
+  obsidian_titan: ca("Ground slam", C.Prone, 0.2, A.Strength, 21, 3),
+  flame_seraph: ca("Blinding radiance", C.Blinded, 0.2, A.Constitution, 21, 4),
+  ashbound_champion: ca("Chain of ash", C.Restrained, 0.15, A.Strength, 21, 4),
+  first_flame: ca("Dread of the First Flame", C.Frightened, 0.25, A.Wisdom, 22, 6),
 };
 
 export function conditionAttackOf(m: MonsterDef): ConditionAttack | null {
@@ -278,3 +285,23 @@ export const InspireUses: readonly { id: InspireUse; name: string }[] = [
   { id: "checks", name: "Failed road encounter checks" },
   { id: "identify", name: "Failed identify checks" },
 ];
+
+// ------------------------------------------------------------------ groups of creatures
+
+/** Kinds of creature that come in packs (others rarely do). */
+export const PackFamilies = new Set(["Vermin", "Beast", "Goblinoid", "Humanoid", "Undead"]);
+/** Chance a fight is a pack of 2 or 3 (social kinds), or of 2 (everything else). Not below level 5, never in dungeons. */
+export const PackChance = { social2: 0.25, social3: 0.08, other2: 0.1 };
+
+/** Bosses bring minions; you deal with them first. */
+export const BossMinions: Record<string, string[]> = {
+  grimtooth: ["goblin_skulker", "goblin_skulker"], mother_webweaver: ["hedge_spider", "hedge_spider"], redcap: ["bandit_cutthroat", "bandit_archer"],
+  thornmother: ["briar_stalker"], old_mother_gloam: ["drowned_sailor", "drowned_sailor"], skarn: ["hill_ogre"], vyrnax: ["highland_griffon"],
+  malgrith: ["bone_knight", "bone_knight"], ignaros: ["wyrm_cultist", "wyrm_cultist"], cinder_wyrm: ["magma_drake"],
+  first_flame: ["wyrmspawn"],
+};
+
+/** Spells that hit every creature in the fight. */
+export const AreaSpells = new Set(["thunderburst", "firestorm", "starfall"]);
+/** A two-handed melee weapon cleaves into the next creature for this share of the damage. */
+export const CleaveShare = 0.5;

@@ -31,7 +31,7 @@ export const Markets: readonly MarketDef[] = [
       s("frost_sigil", 500), s("bandage", 300), s("cooked_pike", 200)] },
   { regionId: "greyspire", name: "The Clan Forge", demand: "metal", description: "Mountain smiths with metal to spare, and no patience for haggling.",
     stock: [s("coal", 500), s("iron_ingot", 300), s("cindersteel_ingot", 150), s("iron_pickaxe", 5), s("cindersteel_pickaxe", 3), s("cindersteel_nails", 500),
-      s("stone_block", 100), s("wooden_frame", 30), s("brick_wall", 10), s("cooked_glowfin", 150), s("storm_sigil", 300)] },
+      s("stone_block", 100), s("wooden_frame", 30), s("sturdy_frame", 15), s("brick_wall", 10), s("cooked_glowfin", 150), s("storm_sigil", 300)] },
   { regionId: "ashen_wastes", name: "The Nomad Bazaar", demand: "gems", description: "Caravan traders with gems from places that aren't on any map.",
     stock: [s("uncut_lapis", 30), s("uncut_jade", 15), s("gold_ingot", 50), s("ember_sigil", 500), s("storm_sigil", 300), s("cooked_sailfish", 150),
       s("moonsilver_arrows", 500), s("bandage", 200)] },

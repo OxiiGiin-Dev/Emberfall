@@ -14,6 +14,7 @@ import { addImbuedVariants, addJewelleryAndCapes } from "./jewellery";
 import { addConstruction, constructionGroup } from "./house";
 import { applyBalance } from "./balance";
 import { addDungeons } from "./dungeons";
+import { addLateGame } from "./endgame";
 import { SlayerTrinkets } from "./slayer";
 import { CursedPrefix, UnidentifiedPrefix, isUniqueText } from "./dnd";
 
@@ -141,6 +142,7 @@ export function addExpansion(c: GameContent): void {
   addMonsters(c);
   addBosses(c);
   addDungeons(c);
+  addLateGame(c);
   addImbuedVariants(c);
   addMonsterDrops(c);
   addElites(c);

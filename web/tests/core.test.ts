@@ -539,7 +539,7 @@ describe("economy, containers and workers", () => {
 
   test("every region has workers, and later ones are faster and dearer", () => {
     const game = newGame();
-    for (const r of content.regions.all) expect(game.workers.filter(w => w.regionId === r.id).length).toBeGreaterThanOrEqual(3);
+    for (const r of content.regions.all) if (r.activities.length) expect(game.workers.filter(w => w.regionId === r.id).length).toBeGreaterThanOrEqual(3);
     const ash = game.getWorker("ashfield", SkillId.Mining)!, ember = game.getWorker("emberdeep", SkillId.Mining)!;
     expect(game.workerWagePerHour(ember)).toBeGreaterThan(game.workerWagePerHour(ash) * 10);
     const coal = content.activities.get("mine_coal")!;
@@ -673,7 +673,7 @@ describe("feats and abilities", () => {
 
 describe("regions and travel", () => {
   test("every region is valid and every gathering spot is somewhere", () => {
-    expect(content.regions.all.length).toBe(6);
+    expect(content.regions.all.length).toBe(7);
     const regional = (s: SkillId) => [SkillId.Thieving, SkillId.Agility, SkillId.Prayer].includes(s);
     for (const r of content.regions.all) for (const id of r.activities) {
       const def = content.activities.get(id)!;
@@ -947,7 +947,7 @@ describe("expansion: skills, failures, elites", () => {
       expect(e.hitpoints).toBeGreaterThan(m.hitpoints * 2);
       expect(e.abilities.length).toBe(m.abilities.length + 1);
     }
-    expect(content.monsters.all.filter(m => m.isBoss && !m.dungeon).length).toBe(12);
+    expect(content.monsters.all.filter(m => m.isBoss && !m.dungeon).length).toBe(13);
   });
 
   test("failure chances fall as you level, to nothing", () => {
@@ -2155,6 +2155,72 @@ describe("tabletop rules", () => {
     game.bank.add("cooked_pike", 10);
     expect(game.sellAtMarket("cooked_pike", 10)).toBe(10 * game.marketSellPrice("ashfield", pike));
     expect(game.gold).toBe(before + 10 * game.marketSellPrice("ashfield", pike));
+  });
+
+  test("fights can be groups: packs, boss minions, area spells and cleaves", () => {
+    const game = fighter(16, 40);
+    wield(game, "iron_greatsword");
+    const lines = collectLog(game);
+    placeAt(game, "ash_wolf");
+    game.startCombat("ash_wolf");
+    game.tick(1200);
+    expect(lines.some(l => l.startsWith("A group of"))).toBe(true);
+    expect(lines.some(l => l.includes("(at your side) hits you"))).toBe(true);
+    expect(lines.some(l => l.startsWith("Cleave:"))).toBe(true);
+    game.stopCombat(null);
+    expect(game.adds.length).toBe(0);
+    for (const q of content.quests.all) (game as unknown as { quests: Map<string, { status: number; progress: number[] }> }).quests.set(q.id, { status: 3, progress: [] });
+    const skulkers = game.killCount("goblin_skulker");
+    placeAt(game, "grimtooth");
+    game.startCombat("grimtooth");
+    expect(game.adds.length).toBe(2); // a skulker in front; the other skulker and Grimtooth at the side
+    expect(game.combatTarget!.id).toBe("goblin_skulker");
+    game.tick(300);
+    expect(game.killCount("goblin_skulker")).toBeGreaterThan(skulkers);
+  });
+
+  test("area spells hit every creature in the fight", () => {
+    const game = fighter(17, 60);
+    game.skills.addXp(SkillId.Magic, XpTable.xpForLevel(60));
+    wield(game, "sunstone_staff");
+    game.bank.add("storm_sigil", 500);
+    expect(game.selectSpell("thunderburst")).toBe(true);
+    const lines = collectLog(game);
+    for (const q of content.quests.all) (game as unknown as { quests: Map<string, { status: number; progress: number[] }> }).quests.set(q.id, { status: 3, progress: [] });
+    placeAt(game, "grimtooth");
+    game.startCombat("grimtooth");
+    game.tick(60);
+    expect(lines.some(l => l.startsWith("Your Thunderburst also hits"))).toBe(true);
+  });
+
+  test("faction quartermasters sell gear by rank, in their region", async () => {
+    const { FactionRewards } = await import("../src/core/endgame");
+    const game = fighter(18, 60);
+    const ring = FactionRewards.find(r => r.itemId === "hales_signet")!;
+    game.gold = 1_000_000;
+    placeAt(game, "field_rat");
+    expect(game.buyFactionReward("hales_signet")).toBe(false);
+    expect(game.factionRewardProblem(ring)).toContain("Revered");
+    game.reputation.set("ashfield_watch", 6000);
+    expect(game.buyFactionReward("hales_signet")).toBe(true);
+    expect(game.isMagicItem(content.items.get("hales_signet")!)).toBe(true);
+    placeAt(game, "bog_troll");
+    game.reputation.set("mire_wardens", 20000);
+    expect(game.buyFactionReward("hales_signet")).toBe(false); // wrong region
+    expect(FactionRewards.length).toBe(18);
+  });
+
+  test("the Cinder Throne: a level 80 region with a raid boss behind two quests", () => {
+    const throne = content.regions.get("cinder_throne")!;
+    expect(throne.minCharacterLevel).toBe(80);
+    const boss = content.monsters.get("first_flame")!;
+    expect(boss.isBoss).toBe(true);
+    expect(boss.mechanics.length).toBeGreaterThan(2);
+    expect(content.quests.get("the_first_flame")!.requires).toContain("into_the_throne");
+    for (const id of ["crown_of_the_first_flame", "emberwing_mantle", "flamebrand"]) expect(content.items.get("unid_" + id)).toBeTruthy();
+    expect(content.monsters.get("elite_wyrmspawn")).toBeTruthy();
+    const game = fighter(19, 60);
+    expect(game.lockReason(boss)).toContain("Into the Throne");
   });
 
   test("tabletop state survives a save", () => {

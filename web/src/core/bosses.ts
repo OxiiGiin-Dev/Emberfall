@@ -68,6 +68,12 @@ export const BossMechanics: Record<string, BossMechanic[]> = {
     { kind: "special", name: "Hellfire", every: 5, mult: 2.5, save: Ability.Constitution, stun: 0, fire: true },
     { kind: "enrage", after: 720, every: 60, step: 0.1 },
   ],
+  first_flame: [
+    { kind: "special", name: "Inferno", every: 4, mult: 3, save: Ability.Constitution, stun: 0, fire: true },
+    { kind: "guard", name: "Wings of flame", thresholds: [0.7, 0.4], shield: 0.08 },
+    { kind: "phase", name: "Rekindled", below: 0.3, ac: 2, damageMult: 1.2, burn: 0.005 },
+    { kind: "enrage", after: 900, every: 60, step: 0.1 },
+  ],
   gnasher: [
     { kind: "special", name: "Belly flop", every: 6, mult: 2, save: Ability.Strength, stun: 2, fire: false },
   ],
