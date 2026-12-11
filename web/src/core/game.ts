@@ -13,6 +13,7 @@ import { GameContent, migrateItemId } from "./content";
 import { ActiveSkillDef, ActiveSkillTrigger, ActiveSkills, FeatDef, FeatInfo, FeatSet, PassiveStat, PassiveStatCount } from "./feats";
 import { BoneLevels, RareDropTable } from "./balance";
 import { BossMechanic } from "./bosses";
+import { Dot, DotInfo, DotKind, SpellBurns, addDot, describeDots, makeDot, nextDotTick, tickDots } from "./dots";
 import { Altar, BuildCost, HouseRegion, HouseTierDef, HouseTiers, RoomDef, Rooms, BuildTierDef, HotspotDef } from "./house";
 import { ImbueCost, ImbueEffects, imbueCost, imbuePower, imbuedId, isImbuable } from "./jewellery";
 import { BlessingDef, BonePrayer, BoneXp, EliteChance, EliteUnlockKills, GatherLimits, GatherWindowSeconds, PatchType, PatchTypes, PotionDef, SeedDef } from "./expansion";
@@ -1389,7 +1390,7 @@ export class EmberfallGame {
     if (f.activeSkillId) {
       this.buffs.delete(f.activeSkillId);
       if (f.activeSkillId === ActiveSkills.BrutalStrike || f.activeSkillId === ActiveSkills.DivineSmite
-        || f.activeSkillId === ActiveSkills.StunningStrike || f.activeSkillId === ActiveSkills.SneakAttack) this.pendingStrikes.delete(f.activeSkillId);
+        || f.activeSkillId === ActiveSkills.StunningStrike || f.activeSkillId === ActiveSkills.SneakAttack || f.activeSkillId === ActiveSkills.Rend) this.pendingStrikes.delete(f.activeSkillId);
     }
     this.clampVitals();
     this.say(`You unlearn ${f.name}. Choose a new feat on the Feats tab.`);
@@ -1811,11 +1812,9 @@ export class EmberfallGame {
   private regenBlocked = 0;
   monsterEnraged = false;
 
-  // Your poison, from monster attacks.
-  private poisonLeft = 0;
-  private poisonTick = 0;
-  private poisonDiceCount = 0;
-  private poisonDiceSides = 0;
+  /** Damage over time on you (from monsters) and on your target (from you). */
+  readonly playerDots: Dot[] = [];
+  readonly monsterDots: Dot[] = [];
 
   /** Strike abilities waiting for your next attack (Brutal Strike, Divine Smite, Stunning Strike, Sneak Attack). */
   private readonly pendingStrikes = new Set<string>();
@@ -1823,7 +1822,55 @@ export class EmberfallGame {
   private monsterStunnedAttacks = 0;
 
   get isPoisoned(): boolean {
-    return this.poisonLeft > 0;
+    return this.playerDots.length > 0;
+  }
+
+  /** "Bleeding x2 6s" and so on, for the fight panel. */
+  get playerDotStatus(): string[] {
+    return describeDots(this.playerDots);
+  }
+
+  get monsterDotStatus(): string[] {
+    return this.monsterAlive ? describeDots(this.monsterDots) : [];
+  }
+
+  private get nextDotEvent(): number {
+    return Math.min(nextDotTick(this.playerDots), this.monsterAlive ? nextDotTick(this.monsterDots) : Number.MAX_VALUE);
+  }
+
+  /** A monster's DoT lands on you (after any save). Burning is cut by fire protection as it ticks. */
+  private suffer(dot: Dot): void {
+    addDot(this.playerDots, dot);
+  }
+
+  /** Your DoT lands on the target. Poison allows a save against your DC. */
+  inflictDot(kind: DotKind, name: string, count: number, sides: number, bonus: number, seconds: number, stacks: number, style: CombatStyle): boolean {
+    const t = this.combatTarget;
+    if (!t || !this.monsterAlive) return false;
+    if (kind === DotKind.Poison) {
+      const dc = 8 + EmberfallGame.proficiency(this.styleLevel(style === CombatStyle.None ? CombatStyle.Melee : style)) + Math.max(this.mod(Ability.Dexterity), this.mod(Ability.Intelligence));
+      const save = this.rng.next(1, 21) + t.saveBonus;
+      if (save >= dc) {
+        this.log(`The ${t.name} shrugs off the poison (${save} vs DC ${dc}).`);
+        return false;
+      }
+    }
+    const d = addDot(this.monsterDots, makeDot(kind, name, count, sides, bonus, seconds, stacks, style));
+    this.log(`${name}: the ${t.name} is ${DotInfo.state(kind)}${d.stacks > 1 ? ` (x${d.stacks})` : ""}.`);
+    return true;
+  }
+
+  private tickDotsOn(seconds: number): void {
+    if (this.playerDots.length) tickDots(this.playerDots, seconds, this.rng, (d, dmg) => {
+      if (!this.inCombat) return;
+      const amount = Math.max(1, Math.round(dmg * (d.kind === DotKind.Burn ? this.fireProtection : 1)));
+      this.takeDamage(amount, `${DotInfo.name(d.kind)} (${d.name}): you take ${amount}.`, d.name.toLowerCase());
+    });
+    if (this.monsterAlive && this.monsterDots.length) tickDots(this.monsterDots, seconds, this.rng, (d, dmg) => {
+      if (!this.inCombat || !this.monsterAlive) return;
+      this.log(`${DotInfo.name(d.kind)} (${d.name}): the ${this.combatTarget!.name} takes ${dmg}.`);
+      this.dealDamage(d.style === CombatStyle.None ? CombatStyle.Melee : d.style, dmg, false);
+    });
   }
 
   /** CombatStyle.None is the unarmed stance (Strike, Kick or Block). */
@@ -1915,7 +1962,8 @@ export class EmberfallGame {
   private resetVitals(): void {
     this.playerHp = this.maxHitpoints;
     this.mana = this.maxMana;
-    this.poisonLeft = 0;
+    this.playerDots.length = 0;
+    this.monsterDots.length = 0;
   }
 
   /** Keeps HP and mana inside their maximums after gear or passives change. */
@@ -1953,7 +2001,8 @@ export class EmberfallGame {
     this.huntTarget = null;
     this.monsterAlive = false;
     this.playerHp = this.maxHitpoints;
-    this.poisonLeft = 0;
+    this.playerDots.length = 0;
+    this.monsterDots.length = 0;
     this.curseStacks = 0;
     this.bossAirborne = 0;
     this.bossGuard = 0;
@@ -1991,6 +2040,7 @@ export class EmberfallGame {
     this.regenBlocked = 0;
     this.monsterStunnedAttacks = 0;
     this.resetBoss(t);
+    this.monsterDots.length = 0;
     const breath = t.findAbility(MonsterAbilityKind.Breath);
     this.breathTimer = breath ? breath.seconds : Number.MAX_VALUE;
     if (t.isBoss) this.log(`${t.name} appears!`);
@@ -2021,24 +2071,24 @@ export class EmberfallGame {
 
       if (!this.monsterAlive) {
         let wait = Math.min(remaining, this.respawnTimer);
-        if (this.isPoisoned) wait = Math.min(wait, this.poisonTick);
+        if (this.isPoisoned) wait = Math.min(wait, nextDotTick(this.playerDots));
         this.respawnTimer -= wait;
         remaining -= wait;
         this.regenerate(wait);
-        this.tickPoison(wait);
+        this.tickDotsOn(wait);
         if (this.inCombat && this.respawnTimer <= 0) this.spawnMonster();
         continue;
       }
 
       let step = Math.min(remaining, this.playerTimer, this.monsterTimer, this.breathTimer);
-      if (this.isPoisoned) step = Math.min(step, this.poisonTick);
-      step = Math.max(0, Math.min(step, this.nextActiveSkillEvent(), this.nextBossEvent()));
+      step = Math.max(0, Math.min(step, this.nextActiveSkillEvent(), this.nextBossEvent(), this.nextDotEvent));
       this.playerTimer -= step;
       this.monsterTimer -= step;
       this.breathTimer -= step;
       remaining -= step;
       this.regenerate(step);
-      this.tickPoison(step);
+      this.tickDotsOn(step);
+      if (!this.inCombat || !this.monsterAlive) continue;
       this.drainPrayer(step, "combat");
       this.tickBoss(step);
       if (!this.inCombat || !this.monsterAlive) continue;
@@ -2091,16 +2141,6 @@ export class EmberfallGame {
     const heal = Math.floor(this.monsterRegen);
     this.monsterRegen -= heal;
     this.monsterHp = Math.min(t.hitpoints, this.monsterHp + heal);
-  }
-
-  private tickPoison(seconds: number): void {
-    if (!this.isPoisoned) return;
-    this.poisonLeft -= seconds;
-    this.poisonTick -= seconds;
-    if (this.poisonTick > 0) return;
-    this.poisonTick += EmberfallGame.PoisonTickSeconds;
-    const dmg = Math.max(1, Dice.roll(this.rng, this.poisonDiceCount, this.poisonDiceSides));
-    this.takeDamage(dmg, `Poison burns you for ${dmg}.`, "the poison");
   }
 
   /** A saving throw: d20 + ability modifier + Defense proficiency vs DC. Natural 20 always saves. */
@@ -2205,8 +2245,22 @@ export class EmberfallGame {
     const detail = extras.length > 0 ? `, ${extras.join(", ")}` : "";
     this.log(`${prefix}${r.crit ? "CRITICAL! " : ""}You hit the ${t.name} for ${damage} (${vs}${detail}).`);
     const stunning = strikes && melee && this.pendingStrikes.delete(ActiveSkills.StunningStrike);
+    const rend = strikes && melee && this.pendingStrikes.delete(ActiveSkills.Rend);
     this.dealDamage(style, damage);
     if (stunning && this.monsterAlive) this.tryStun(t);
+    this.weaponDots(style, brutal, rend);
+  }
+
+  /** Bleeding from Brutal Strike and Rend; poison from Envenom and weapon poison. */
+  private weaponDots(style: CombatStyle, brutal: boolean, rend: boolean): void {
+    if (!this.monsterAlive) return;
+    const strength = Math.floor(this.skills.level(SkillId.Strength) / 20);
+    if (rend) this.inflictDot(DotKind.Bleed, "Rend", 1, 6, strength, 10, 2, style);
+    else if (brutal) this.inflictDot(DotKind.Bleed, "Brutal Strike", 1, 4, 0, 8, 1, style);
+    if (!this.monsterAlive) return;
+    const level = Math.floor(this.styleLevel(style) / 15);
+    if (this.isActive(ActiveSkills.Envenom) && this.rng.nextDouble() < 0.5) this.inflictDot(DotKind.Poison, "Envenom", 2, 4, level, 12, 1, style);
+    else if (this.potionBuffs.has("weapon_poison") && this.rng.nextDouble() < 0.25) this.inflictDot(DotKind.Poison, "Weapon poison", 1, 6, level, 10, 1, style);
   }
 
   /** Stunning Strike: the monster saves (d20 + its save bonus) against DC 8 + Attack proficiency + WIS modifier. */
@@ -2323,6 +2377,9 @@ export class EmberfallGame {
     }
     this.log(`Your ${spell.name} hits the ${t.name} for ${total}${detail}.`);
     this.dealDamage(CombatStyle.Magic, total, spell.hits > 1);
+    const burn = SpellBurns[spell.id];
+    if (burn && this.monsterAlive && this.rng.nextDouble() < burn.chance)
+      this.inflictDot(DotKind.Burn, spell.name, burn.count, burn.sides, Math.floor(this.skills.level(SkillId.Magic) / 20), burn.seconds, 1, CombatStyle.Magic);
   }
 
   private dealDamage(style: CombatStyle, damage: number, multi = this.multiHit): void {
@@ -2469,17 +2526,14 @@ export class EmberfallGame {
       this.monsterHp = Math.min(m.hitpoints, this.monsterHp + heal);
       this.log(`${drain.name}: the ${m.name} heals ${heal}.`);
     }
-    const poison = m.findAbility(MonsterAbilityKind.Poison);
-    if (poison && this.rng.nextDouble() < poison.chance) {
+    for (const poison of m.abilities) {
+      if (poison.kind !== MonsterAbilityKind.Poison || this.rng.nextDouble() >= poison.chance || !this.inCombat) continue;
       const s = this.playerSave(poison.save, poison.dc);
       const save = `${AbilityInfo.shortName(poison.save)} save ${s.total} vs DC ${poison.dc}`;
       if (s.saved) this.log(`You resist the ${poison.name.toLowerCase()} (${save}).`);
       else {
-        if (!this.isPoisoned) this.poisonTick = EmberfallGame.PoisonTickSeconds;
-        this.poisonLeft = poison.seconds;
-        this.poisonDiceCount = poison.diceCount;
-        this.poisonDiceSides = poison.diceSides;
-        this.log(`${poison.name}: you are poisoned (${save}).`);
+        this.suffer(makeDot(poison.dot, poison.name, poison.diceCount, poison.diceSides, 0, poison.seconds));
+        this.log(`${poison.name}: you are ${DotInfo.state(poison.dot)} (${save}).`);
       }
     }
     const stun = m.findAbility(MonsterAbilityKind.Stun);
@@ -2847,10 +2901,14 @@ export class EmberfallGame {
     if (def.duration > 0) this.buffs.set(def.id, def.duration);
     if (def.mana > 0) this.mana = Math.max(0, this.mana - def.mana);
     switch (def.id) {
+      case ActiveSkills.Immolate:
+        this.inflictDot(DotKind.Burn, "Immolate", 2, 6, Math.floor(this.skills.level(SkillId.Magic) / 10), 12, 1, CombatStyle.Magic);
+        break;
       case ActiveSkills.BrutalStrike:
       case ActiveSkills.DivineSmite:
       case ActiveSkills.StunningStrike:
       case ActiveSkills.SneakAttack:
+      case ActiveSkills.Rend:
         this.pendingStrikes.add(def.id);
         this.log(`You ready ${def.name}.`);
         break;

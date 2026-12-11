@@ -1,4 +1,5 @@
 import { Ability, AbilityInfo, CombatStyle, ItemAmount, Rng, SkillId, SkillInfo } from "./basics";
+import { DotInfo, DotKind } from "./dots";
 
 export { CombatStyle };
 
@@ -133,6 +134,8 @@ export class MonsterAbility {
   /** Regenerate: HP per second. Enrage: HP share it triggers at. Drain: share healed. Multiattack: attacks. */
   value = 0;
   stopStyle = CombatStyle.None;
+  /** Poison-kind abilities: which damage over time they cause (poison, bleeding or burning). */
+  dot = DotKind.Poison;
 
   constructor(init?: Partial<MonsterAbility>) {
     if (init) Object.assign(this, init);
@@ -143,7 +146,7 @@ export class MonsterAbility {
     const save = AbilityInfo.shortName(this.save);
     switch (this.kind) {
       case MonsterAbilityKind.Poison:
-        return `${this.name}: ${pct(this.chance)} of hits poison you (${Dice.text(this.diceCount, this.diceSides)} every 2s for ${this.seconds}s). ${save} save DC ${this.dc} resists.`;
+        return `${this.name}: ${pct(this.chance)} of hits leave you ${DotInfo.state(this.dot)} (${Dice.text(this.diceCount, this.diceSides)} every 2s for ${this.seconds}s${this.dot === DotKind.Bleed ? ", stacks" : ""}). ${save} save DC ${this.dc} resists.`;
       case MonsterAbilityKind.Regenerate:
         return `${this.name}: heals ${this.value} HP a second` +
           (this.stopStyle !== CombatStyle.None ? `. ${CombatStyles.name(this.stopStyle)} damage stops it for ${this.seconds}s.` : ".");

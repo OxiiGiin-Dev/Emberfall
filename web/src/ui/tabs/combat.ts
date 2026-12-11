@@ -273,7 +273,8 @@ export class CombatTab implements Tab {
     this.blessings.frame();
     const parts: string[] = [];
     if (m && m.eliteOf) parts.push("ELITE");
-    if (g.isPoisoned) parts.push("Poisoned");
+    for (const d of g.playerDotStatus) parts.push("You: " + d);
+    for (const d of g.monsterDotStatus) parts.push("Target: " + d);
     for (const p of g.runningPotions) parts.push(`${p.def.name} ${formatDuration(p.left)}`);
     for (const id of ActiveSkills.ids) {
       const left = g.buffLeft(id);

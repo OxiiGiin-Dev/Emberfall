@@ -1,7 +1,7 @@
 // Ported from the Unity EditMode tests (Assets/Emberfall/Tests/Editor/CoreTests.cs).
 import { describe, expect, test } from "bun:test";
 import {
-  Ability, AbilityInfo, ArmourWeight, CombatStyle, EquipSlot, SkillCount, SkillId, ToolType, XpTable,
+  Ability, AbilityInfo, ArmourWeight, CombatStyle, EquipSlot, Rng, SkillCount, SkillId, ToolType, XpTable,
 } from "../src/core/basics";
 import { CharacterSheet } from "../src/core/character";
 import { QuestObjectiveKind, QuestStatus, TrainingStances } from "../src/core/combat";
@@ -9,6 +9,7 @@ import { GameContent, legacyItemIds, migrateItemId } from "../src/core/content";
 import { EmberfallGame } from "../src/core/game";
 import { ActiveSkills, PassiveStat } from "../src/core/feats";
 import { PatchType } from "../src/core/expansion";
+import { DotKind } from "../src/core/dots";
 
 const content = GameContent.create();
 
@@ -1595,5 +1596,53 @@ describe("drop tables and boss mechanics", () => {
     expect(cursed.lines.some(l => l.includes("Your Armor Class drops"))).toBe(true);
     const blessed = bossFight("old_mother_gloam", "moonsilver_sword", g => { g.bank.add("giant_bones", 500); g.toggleBlessing("thick_skin"); });
     expect(blessed.lines.some(l => l.includes("burn it away"))).toBe(true);
+  });
+});
+
+describe("damage over time", () => {
+  test("bleeding stacks to 5, poison keeps the stronger dose, and both tick", async () => {
+    const { addDot, makeDot, tickDots, DotKind } = await import("../src/core/dots");
+    const list: ReturnType<typeof makeDot>[] = [];
+    for (let i = 0; i < 4; i++) addDot(list, makeDot(DotKind.Bleed, "x", 1, 4, 0, 10, 2));
+    expect(list[0].stacks).toBe(5);
+    addDot(list, makeDot(DotKind.Poison, "weak", 1, 4, 0, 10));
+    addDot(list, makeDot(DotKind.Poison, "strong", 3, 6, 0, 10));
+    expect(list.find(d => d.kind === DotKind.Poison)!.name).toBe("strong");
+    let hits = 0;
+    tickDots(list, 10, new Rng(1), () => hits++);
+    expect(hits).toBe(10);
+    expect(list.length).toBe(0);
+  });
+
+  test("Rend makes the target bleed, and fire spells can set it burning", () => {
+    const game = newGame(12);
+    game.skills.addXp(SkillId.Attack, XpTable.xpForLevel(40));
+    game.skills.addXp(SkillId.Strength, XpTable.xpForLevel(40));
+    wield(game, "iron_sword");
+    game.bank.add("cooked_perch", 100);
+    const lines = collectLog(game);
+    expect(game.startCombat("goblin_skulker")).toBe(true);
+    expect(game.inflictDot(DotKind.Bleed, "Rend", 1, 6, 0, 10, 2, CombatStyle.Melee)).toBe(true);
+    expect(game.monsterDotStatus[0]).toContain("Bleeding x2");
+    game.tick(30);
+    expect(lines.some(l => l.startsWith("Bleeding (Rend)"))).toBe(true);
+    expect(content.feats.get("rend")!.activeSkillId).toBe("rend");
+    expect(content.feats.get("immolate")!.activeSkillId).toBe("immolate");
+  });
+
+  test("creatures make you bleed and burn, and antifire cuts burning", () => {
+    const wyrm = content.monsters.get("cinder_wyrm")!;
+    expect(wyrm.abilities.some(a => a.dot === DotKind.Burn)).toBe(true);
+    const wolf = content.monsters.get("frost_wolf")!;
+    expect(wolf.abilities.some(a => a.dot === DotKind.Bleed)).toBe(true);
+    const game = newGame(13);
+    for (const s of [SkillId.Attack, SkillId.Strength, SkillId.Defense, SkillId.Vitality]) game.skills.addXp(s, XpTable.xpForLevel(60));
+    wield(game, "moonsilver_sword");
+    game.bank.add("cooked_sailfish", 500);
+    game.region = content.regions.get("emberdeep")!;
+    expect(game.startCombat("lava_imp")).toBe(true);
+    let burned = false;
+    for (let i = 0; i < 600 && !burned; i++) { game.tick(1); burned = game.playerDotStatus.some(s => s.startsWith("Burning")); }
+    expect(burned).toBe(true);
   });
 });

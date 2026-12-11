@@ -591,6 +591,7 @@ function addHerblore(c: GameContent): void {
     P("prayer_restore", "Prayer restore", 46, "duskcap", "elk_antler", 110, "combat", [], { prayer: 0.25, duration: 0 }),
     P("artisans_brew", "Artisan's brew", 52, "wyrmwort", "elk_antler", 125, "skilling", [mod(S.ProductionSpeed, 0.15), mod(S.SaveMaterials, 0.05)]),
     P("fortune_elixir", "Fortune elixir", 60, "wyrmwort", "hopper_horn", 140, "combat", [mod(S.DropChance, 0.2), mod(S.GoldFind, 0.15), mod(S.RareFind, 0.25)]),
+    P("weapon_poison", "Weapon poison", 38, "redroot", "toad_venom", 90, "combat", []),
     P("antifire_draught", "Antifire draught", 56, "wyrmwort", "drake_scale", 130, "combat", [mod(S.DamageReduction, 0.02)]),
     P("giants_strength", "Giant's strength", 66, "embermoss", "salamander_scale", 155, "combat", [mod(S.MeleeDamage, 4), mod(S.AccuracyAll, 2)]),
     P("greater_healing", "Draught of greater healing", 72, "embermoss", "toad_venom", 165, "combat", [], { heals: 150, duration: 0 }),
@@ -611,7 +612,8 @@ function addHerblore(c: GameContent): void {
     c.activity("brew_" + p.id, "Brew " + p.name.toLowerCase(), SkillId.Herblore, p.level, 2.6, p.xp, inputs, [a(p.id, 1)]);
     c.potions.push(p);
   }
-  c.items.get("antifire_draught")!.description += " Also halves dragonfire and other fire attacks." 
+  c.items.get("antifire_draught")!.description += " Also halves dragonfire and other fire attacks.";
+  c.items.get("weapon_poison")!.description = "Coat your blade or arrowheads: for 5 minutes in combat, a quarter of your weapon hits poison the target (1d6 every 2s for 10s)." 
 }
 
 function describeMod(m: PassiveMod): string {

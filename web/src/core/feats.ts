@@ -138,13 +138,16 @@ export const ActiveSkills = {
   HealingWord: "healing_word",
   SpiritualWeapon: "spiritual_weapon",
   FaerieFire: "faerie_fire",
+  Rend: "rend",
+  Envenom: "envenom",
+  Immolate: "immolate",
 
   get ids(): string[] {
     return [
       "second_wind", "lay_on_hands", "healing_word",
       "rage", "reckless_attack", "bless", "war_cry", "faerie_fire", "hunters_mark", "hex", "shield", "shadowstep",
       "uncanny_dodge", "mana_shield", "misty_step", "spiritual_weapon",
-      "action_surge", "power_strike", "divine_smite", "stunning_strike", "sneak_attack", "volley",
+      "action_surge", "power_strike", "divine_smite", "stunning_strike", "sneak_attack", "volley", "rend", "envenom", "immolate",
       "artisans_focus", "bountiful_harvest",
     ];
   },
@@ -178,6 +181,9 @@ export const ActiveSkills = {
       case "divine_smite": return s("Divine Smite", 12, "Your next melee hit deals an extra 2d8 radiant damage (+1d8 per 30 Attack levels). Costs 5 mana.", { style: CombatStyle.Melee, mana: 5 });
       case "stunning_strike": return s("Stunning Strike", 20, "Your next melee hit forces a save (DC 8 + Attack proficiency + WIS modifier). On a failure the monster loses its next 2 attacks.", { style: CombatStyle.Melee });
       case "sneak_attack": return s("Sneak Attack", 8, "Your next weapon hit deals an extra 1d6, plus 1d6 per 15 levels in that weapon's skill.", { weaponOnly: true });
+      case "rend": return s("Rend", 15, "Your next melee hit tears a wound: 2 stacks of bleeding (1d6 + 1 per 20 Strength levels each, every 2s for 10s).", { style: CombatStyle.Melee });
+      case "envenom": return s("Envenom", 40, "For 20 seconds half your weapon hits poison the target (2d4 + 1 per 15 levels every 2s for 12s; it can save).", { duration: 20, weaponOnly: true });
+      case "immolate": return s("Immolate", 20, "Set your target ablaze: 2d6 + 1 per 10 Magic levels fire damage every 2s for 12s. Costs 4 mana.", { style: CombatStyle.Magic, mana: 4 });
       case "volley": return s("Volley", 14, "Loose three extra arrows at once, each with its own attack roll.", { style: CombatStyle.Ranged });
       // skilling
       case "artisans_focus": return s("Artisan's Focus", 180, "+50% production speed for 30 seconds.", { duration: 30, trigger: ActiveSkillTrigger.Production });
@@ -289,10 +295,12 @@ export class FeatDatabase {
     f("tavern_brawler", "Tavern Brawler", C.Martial, "You learned to fight where the ale flows.", {}, [[S.Strength, 1], [S.Constitution, 1]]);
     f("athlete", "Athlete", C.Martial, "Strong and quick on your feet.", {}, [[S.Strength, 1], [S.Agility, 1]]);
     f("veteran", "Veteran", C.Martial, "Every fight teaches you something.", { characterLevel: 20 }, [[S.CombatXpPct, 0.1]]);
+    f("rend", "Rend", C.Martial, "Every cut is meant to bleed.", { abilities: [[STR, 13]], skills: [[SkillId.Attack, 20]] }, [], ActiveSkills.Rend);
     f("stunning_strike", "Stunning Strike", C.Martial, "A monk's precise blow.", { abilities: [[WIS, 13]], skills: [[SkillId.Attack, 30]] }, [], ActiveSkills.StunningStrike);
 
     // Skirmish and archery
     f("sneak_attack", "Sneak Attack", C.Skirmish, "Strike where it hurts.", { abilities: [[DEX, 13]] }, [], ActiveSkills.SneakAttack);
+    f("envenom", "Envenom", C.Skirmish, "A drop of something nasty on every edge.", { abilities: [[DEX, 13]], skills: [[SkillId.Herblore, 20]] }, [], ActiveSkills.Envenom);
     f("volley", "Volley", C.Skirmish, "Fill the air with arrows.", { skills: [[SkillId.Archery, 20]] }, [], ActiveSkills.Volley);
     f("hunters_mark", "Hunter's Mark", C.Skirmish, "Your quarry can't hide.", { abilities: [[WIS, 11]] }, [], ActiveSkills.HuntersMark);
     f("sharpshooter", "Sharpshooter", C.Skirmish, "Long shots that hit hard.", { abilities: [[DEX, 13]], skills: [[SkillId.Archery, 20]] }, [[S.ArcheryDamage, 3], [S.AccuracyAll, -1]]);
@@ -305,6 +313,7 @@ export class FeatDatabase {
 
     // Spellcasting
     f("shield", "Shield", C.Spellcasting, "An invisible barrier of force.", { skills: [[SkillId.Magic, 10]] }, [], ActiveSkills.Shield);
+    f("immolate", "Immolate", C.Spellcasting, "Fire that clings.", { abilities: [[INT, 13]], skills: [[SkillId.Magic, 25]] }, [], ActiveSkills.Immolate);
     f("misty_step", "Misty Step", C.Spellcasting, "Vanish in silver mist.", { skills: [[SkillId.Magic, 25]] }, [], ActiveSkills.MistyStep);
     f("arcane_ward", "Arcane Ward", C.Spellcasting, "Your magic shields your body.", { abilities: [[INT, 13]], skills: [[SkillId.Magic, 20]] }, [], ActiveSkills.ArcaneWard);
     f("hex", "Hex", C.Spellcasting, "A warlock's curse.", { abilities: [[CHA, 12]] }, [], ActiveSkills.Hex);

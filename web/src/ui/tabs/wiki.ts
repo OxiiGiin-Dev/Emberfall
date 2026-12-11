@@ -6,6 +6,8 @@ import { formatDuration } from "../../core/game";
 import { ImbueEffects, imbueCost } from "../../core/jewellery";
 import { Altar, HouseTiers, Rooms } from "../../core/house";
 import { describeMechanic } from "../../core/bosses";
+import { DotInfo, DotKind, SpellBurns } from "../../core/dots";
+import { MonsterAbilityKind } from "../../core/combat";
 import { RareDropTable } from "../../core/balance";
 import { describeHouseBonus } from "./house";
 import { Bank } from "../../core/containers";
@@ -235,6 +237,22 @@ export class WikiTab implements Tab {
       h("Boss mechanics"),
       p("The higher bosses each have a mechanic to plan around before the fight: which style to bring, which blessings, which potions and how much food."),
       list(c.monsters.all.filter(m => m.mechanics.length).map(m => `${m.name}: ${m.mechanics.map(x => describeMechanic(x)).join(" ")}`)),
+    ]);
+    this.add("Combat", "dots", "Damage over time", () => [
+      p("Some attacks keep hurting after they land. Damage over time ticks every 2 seconds, on you and on monsters."),
+      list([DotKind.Poison, DotKind.Bleed, DotKind.Burn].map(k => DotInfo.describe(k))),
+      h("Yours"),
+      list([
+        "Rend (feat): your next melee hit gives 2 stacks of bleeding.",
+        "Brutal Strike: also opens a bleeding wound.",
+        "Envenom (feat): for 20 seconds half your weapon hits poison the target.",
+        "Weapon poison (Herblore 38): for 5 minutes a quarter of your weapon hits poison the target.",
+        "Immolate (feat): sets the target ablaze.",
+        ...Object.entries(SpellBurns).map(([id, b]) => `${c.spells.get(id)?.name ?? id}: ${Math.round(b.chance * 100)}% chance to set the target burning (${b.count}d${b.sides} for ${b.seconds}s).`),
+        "Monsters get a saving throw against your poison (your DC is 8 + proficiency + your better of DEX and INT). Bleeding and burning always land.",
+      ]),
+      h("Theirs"),
+      table(["Creature", "Attack", "Effect"], c.monsters.all.filter(m => !m.eliteOf).flatMap(m => m.abilities.filter(a => a.kind === MonsterAbilityKind.Poison).map(a => [m.name, a.name, a.describe()]))),
     ]);
     this.add("Combat", "drops", "Drops", () => [
       p("Drops work like RuneScape's. Every kill gives its 100% drops: bones or ashes, and for many creatures something more (hides from beasts, scales from drakes and serpents, ore from constructs, ashes from spirits). Then one roll on the creature's main table, which may give nothing; elites always get something and bosses get two rolls. Tertiary drops (seeds, uniques and other rare things) are rolled on their own. Creatures of level 20 or more also have a small chance at the rare drop table: 1 in 64, 1 in 16 for elites and 1 in 4 for bosses. Luck and drop-chance bonuses improve every roll."),
