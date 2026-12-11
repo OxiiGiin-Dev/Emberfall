@@ -15,6 +15,7 @@ import { addConstruction, constructionGroup } from "./house";
 import { applyBalance } from "./balance";
 import { addDungeons } from "./dungeons";
 import { addLateGame } from "./endgame";
+import { Charms, Familiars, pouchId } from "./summoning";
 import { SlayerTrinkets } from "./slayer";
 import { CursedPrefix, UnidentifiedPrefix, isUniqueText } from "./dnd";
 
@@ -145,11 +146,12 @@ export function addExpansion(c: GameContent): void {
   addLateGame(c);
   addImbuedVariants(c);
   addMonsterDrops(c);
+  addSummoning(c);
   addElites(c);
   addSlayerTrinkets(c);
   addMagicItemVariants(c);
-  c.items.add(new ItemDef({ id: "bandage", name: "Bandage", icon: "Bnd", type: ItemType.Material, stackable: true, value: 4,
-    description: "Clean linen strips. Sister Ilsa uses one each time she heals. Sold at most markets." }));
+  c.items.add(new ItemDef({ id: "bandage", name: "Bandage", icon: "Bnd", type: ItemType.Food, stackable: true, value: 4, heals: 12,
+    description: "Clean linen strips. Heals 12; used automatically like food." }));
   applyFailRates(c);
   addGuilds(c);
   assignGroups(c);
@@ -971,5 +973,29 @@ function addMagicItemVariants(c: GameContent): void {
       attack: Math.round(d.attack * 1.25), defense: Math.round(d.defense * 1.25), value: Math.floor(d.value / 2),
       description: `${d.description} CURSED: stronger than usual (+25% attack and defence, +1 to its ability bonuses) but -3 Luck, and once worn it can't be taken off until the curse is lifted (Remove curse, 40 prayer points).`,
     }));
+  }
+}
+
+/** Summoning: charms dropped by monsters, spirit shards, pouches and the infusing recipes. */
+function addSummoning(c: GameContent): void {
+  for (const ch of Charms) c.items.add(new ItemDef({ id: ch.id, name: ch.name, icon: "Chm", type: ItemType.Material, stackable: true, value: ch.value,
+    description: `A charm that holds a spirit's spark. Dropped by monsters from level ${ch.minLevel}; used to infuse Summoning pouches.` }));
+  c.items.add(new ItemDef({ id: "spirit_shard", name: "Spirit shard", icon: "Shd", type: ItemType.Material, stackable: true, value: 2,
+    description: "A sliver of crystallised spirit. Sold at markets; every Summoning pouch needs some." }));
+  for (const f of Familiars) {
+    c.items.add(new ItemDef({ id: pouchId(f.id), name: `${f.name} pouch`, icon: "Pch", type: ItemType.Material, stackable: true,
+      value: Math.round(f.shards * 2 + f.xp), description: `Summons a ${f.name.toLowerCase()} for ${f.minutes} minutes (Summoning ${f.level}). ${f.description}` }));
+    c.activity("infuse_" + f.id, `Infuse ${f.name.toLowerCase()} pouch`, SkillId.Summoning, f.level, 2.4, f.xp,
+      [a(f.charm, 1), a("spirit_shard", f.shards), a(f.secondary, 1)], [a(pouchId(f.id), 1)]);
+    c.activities.get("infuse_" + f.id)!.group = f.role === "skill" ? "Skilling familiars" : "Combat familiars";
+  }
+  // Charms drop from every normal monster: the rarer the charm, the deeper you have to go.
+  for (const m of c.monsters.all) {
+    if (m.isBoss || m.eliteOf) continue;
+    for (const ch of Charms) if (m.level >= ch.minLevel) {
+      const d = drop(ch.id, 1, m.level >= ch.minLevel + 30 ? 2 : 1, ch.chance);
+      d.table = "tertiary";
+      m.drops.push(d);
+    }
   }
 }

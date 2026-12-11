@@ -282,7 +282,8 @@ export class CombatTab implements Tab {
     if (g.playerConditions.size) parts.push("You: " + g.playerConditionText);
     if (g.monsterConditions.size) parts.push("Target: " + g.monsterConditionText);
     if (m && m.isBoss && g.inCombat) parts.push(`Legendary resistance ${g.legendaryLeft}`);
-    for (const c of g.companions) if (g.inCombat) parts.push(`${g.companionDef(c.id)!.name.split(" ")[0]} ${c.down ? "knocked out" : `${c.hp}/${g.companionMaxHp(c)} HP`}`);
+    const fam = g.familiar, famDef = g.familiarDef(fam?.id);
+    if (fam && famDef && g.inCombat && famDef.role !== "skill") parts.push(`${famDef.name} ${fam.down ? "knocked out" : `${fam.hp} HP`}`);
     for (const d of g.playerDotStatus) parts.push("You: " + d);
     for (const d of g.monsterDotStatus) parts.push("Target: " + d);
     for (const p of g.runningPotions) parts.push(`${p.def.name} ${formatDuration(p.left)}`);

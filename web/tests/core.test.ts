@@ -926,9 +926,9 @@ describe("quests and bosses", () => {
 });
 
 describe("expansion: skills, failures, elites", () => {
-  test("there are 23 skills and every new one has training", () => {
-    expect(SkillCount).toBe(23);
-    for (const s of [SkillId.Thieving, SkillId.Agility, SkillId.Hunter, SkillId.Herblore, SkillId.Firemaking, SkillId.Sigilcraft, SkillId.Prayer, SkillId.Construction])
+  test("there are 24 skills and every new one has training", () => {
+    expect(SkillCount).toBe(24);
+    for (const s of [SkillId.Thieving, SkillId.Agility, SkillId.Hunter, SkillId.Herblore, SkillId.Firemaking, SkillId.Sigilcraft, SkillId.Prayer, SkillId.Construction, SkillId.Summoning])
       expect(content.activities.forSkill(s).length).toBeGreaterThanOrEqual(5);
     expect(content.seeds.length).toBeGreaterThan(20);
     for (const a of content.activities.all) {
@@ -1973,7 +1973,7 @@ describe("tabletop rules", () => {
     expect(game.advantageOnTarget).toBe(true);
   });
 
-  test("going down means death saves, and the cleric gets you back up", () => {
+  test("going down means death saves, and a phoenix familiar gets you back up", () => {
     const game = fighter(6, 10);
     wield(game, "bronze_sword");
     game.bank.remove("cooked_pike", 2000);
@@ -1987,14 +1987,14 @@ describe("tabletop rules", () => {
     const healed = fighter(6, 10);
     wield(healed, "bronze_sword");
     healed.bank.remove("cooked_pike", 2000);
-    healed.gold = 10000;
-    healed.bank.add("bandage", 100);
-    expect(healed.hireCompanion("acolyte")).toBe(true);
+    healed.skills.addXp(SkillId.Summoning, XpTable.xpForLevel(90));
+    healed.bank.add("phoenix_hatchling_pouch", 5);
+    expect(healed.summon("phoenix_hatchling")).toBe(true);
     const log2 = collectLog(healed);
     placeAt(healed, "hill_ogre");
     healed.startCombat("hill_ogre");
     healed.tick(900);
-    expect(log2.some(l => l.includes("Healing Word"))).toBe(true);
+    expect(log2.some(l => l.includes("bursts into healing flame"))).toBe(true);
   });
 
   test("attunement: three magic items at once, the rest stay asleep", () => {
@@ -2045,21 +2045,50 @@ describe("tabletop rules", () => {
     expect(lines.some(l => l.startsWith("Legendary action:"))).toBe(true);
   });
 
-  test("companions join the fight and level up", () => {
+  test("summoning: infuse pouches, summon a familiar, it fights and runs out", () => {
     const game = fighter(10, 30);
     wield(game, "iron_sword");
-    game.gold = 20000;
-    game.bank.add("bronze_arrows", 500);
-    expect(game.hireCompanion("archer")).toBe(true);
-    expect(game.hireCompanion("sellsword")).toBe(true);
-    expect(game.hireCompanion("apprentice")).toBe(false); // party of 2 at combat 30-59
+    game.bank.add("ember_charm", 5);
+    game.bank.add("spirit_shard", 100);
+    game.bank.add("bones", 5);
+    game.skills.addXp(SkillId.Summoning, XpTable.xpForLevel(4));
+    expect(game.goAndStartActivity("infuse_burrow_rat")).toBe(true);
+    game.tick(30);
+    game.stopActivity(null);
+    expect(game.bank.count("burrow_rat_pouch")).toBeGreaterThan(0);
+    expect(game.skills.getXp(SkillId.Summoning)).toBeGreaterThan(0);
+    expect(game.summon("thornclaw_lynx")).toBe(false); // Summoning 40
+    game.setAutoResummon(false);
+    expect(game.summon("burrow_rat")).toBe(true);
     const lines = collectLog(game);
     placeAt(game, "goblin_skulker");
     game.startCombat("goblin_skulker");
     game.tick(300);
-    expect(lines.some(l => l.startsWith("Fenn the archer hits"))).toBe(true);
-    expect(game.companions[0].level).toBeGreaterThan(1);
+    expect(lines.some(l => l.startsWith("Your burrow rat hits"))).toBe(true);
+    game.stopCombat(null);
+    game.tick(12 * 60);
+    expect(game.familiar).toBeNull();
   });
+
+  test("skilling familiars speed up their skill and add extra items; tanks take hits", () => {
+    const game = fighter(20, 40);
+    game.skills.addXp(SkillId.Summoning, XpTable.xpForLevel(50));
+    const before = game.skillSpeed(SkillId.Mining);
+    game.bank.add("rockburrow_mole_pouch", 1);
+    expect(game.summon("rockburrow_mole")).toBe(true);
+    expect(game.skillSpeed(SkillId.Mining)).toBeCloseTo(before + 0.1);
+    expect(game.familiarSkillHelp(SkillId.Fishing).speed).toBe(0);
+    game.bank.add("ironshell_tortoise_pouch", 1);
+    expect(game.summon("ironshell_tortoise")).toBe(true);
+    wield(game, "iron_sword");
+    const lines = collectLog(game);
+    placeAt(game, "ash_wolf");
+    game.startCombat("ash_wolf");
+    game.tick(300);
+    expect(lines.some(l => l.includes("your ironshell tortoise"))).toBe(true);
+    expect(content.monsters.get("field_rat")!.drops.some(d => d.itemId === "ember_charm")).toBe(true);
+  });
+
 
   test("road encounters, reputation and inspiration", () => {
     const game = fighter(11, 30);
@@ -2082,59 +2111,31 @@ describe("tabletop rules", () => {
     expect(game.inspiration).toBe(3);
   });
 
-  test("companions draw wages, use up supplies, and stop when unpaid", () => {
-    const game = fighter(13, 30);
-    wield(game, "iron_sword");
-    game.gold = 3100;
-    game.bank.add("bronze_arrows", 300);
-    game.bank.add("cooked_trout", 50);
-    expect(game.hireCompanion("archer")).toBe(true);
-    const archer = game.companions[0];
-    const wage = game.companionWagePerHour(archer);
-    expect(wage).toBeGreaterThan(0);
-    game.gold = 1000;
-    game.tick(3600);
-    expect(1000 - game.gold).toBeCloseTo(wage, 0);
-    game.gold = 1000;
-    placeAt(game, "goblin_skulker");
-    game.startCombat("goblin_skulker");
-    game.tick(120);
-    expect(game.bank.count("bronze_arrows")).toBeLessThan(300); // the auto-supply pulled arrows into the pack
-    const arrowsLeft = archer.pack.bronze_arrows ?? 0;
-    game.gold = 0;
-    game.tick(60);
-    expect(game.companionsUnpaid).toBe(true);
-    expect(archer.pack.bronze_arrows ?? 0).toBe(arrowsLeft);
-    expect(game.companionProblem(archer)).toBe("Unpaid");
-    game.stopCombat(null);
-    game.dismissCompanion("archer");
-    expect(game.bank.count("bronze_arrows")).toBeGreaterThan(0);
-  });
 
-  test("knocked-out companions stay down until you spend a turn reviving them", () => {
+  test("a knocked-out familiar stays down until you spend a turn reviving it", () => {
     const game = fighter(15, 30);
     wield(game, "iron_sword");
-    game.gold = 100000;
-    game.bank.add("cooked_trout", 100);
-    game.hireCompanion("sellsword");
-    const brakka = game.companions[0];
+    game.skills.addXp(SkillId.Summoning, XpTable.xpForLevel(20));
+    game.bank.add("moss_hound_pouch", 2);
+    game.summon("moss_hound");
     game.setAutoRevive(false);
     const lines = collectLog(game);
     placeAt(game, "goblin_skulker");
     game.startCombat("goblin_skulker");
-    brakka.down = true;
-    brakka.hp = 0;
-    game.tick(300);
-    expect(brakka.down).toBe(true); // nobody gets them up
-    game.reviveCompanion("sellsword");
+    game.familiar!.down = true;
+    game.familiar!.hp = 0;
+    game.tick(120);
+    expect(game.familiar!.down).toBe(true);
+    game.reviveFamiliar();
     game.tick(10);
-    expect(brakka.down).toBe(false);
-    expect(lines.some(l => l.startsWith("You spend your turn getting Brakka"))).toBe(true);
-    brakka.down = true;
+    expect(game.familiar!.down).toBe(false);
+    expect(lines.some(l => l.startsWith("You spend your turn reviving your moss hound"))).toBe(true);
+    game.familiar!.down = true;
     game.setAutoRevive(true);
     game.tick(10);
-    expect(brakka.down).toBe(false);
+    expect(game.familiar!.down).toBe(false);
   });
+
 
   test("markets sell limited stock, restock, and pay extra for their region's goods", () => {
     const game = fighter(14, 30);
@@ -2223,12 +2224,23 @@ describe("tabletop rules", () => {
     expect(game.lockReason(boss)).toContain("Into the Throne");
   });
 
+  test("old saves with companions get their hire costs and packs back", () => {
+    const game = fighter(21, 30);
+    game.gold = 100;
+    const save = JSON.parse(JSON.stringify(game.toSave()));
+    save.tabletop.companions = [{ id: "archer", level: 20, xp: 0, pack: { bronze_arrows: 40 } }, { id: "acolyte", level: 5, xp: 0, pack: {} }];
+    const loaded = new EmberfallGame(content, 1);
+    loaded.load(save);
+    expect(loaded.gold).toBe(100 + 3000 + 4000);
+    expect(loaded.bank.count("bronze_arrows")).toBe(game.bank.count("bronze_arrows") + 40);
+  });
+
   test("tabletop state survives a save", () => {
     const game = fighter(12, 30);
     game.gold = 10000;
-    game.hireCompanion("archer");
-    game.bank.add("bronze_arrows", 50);
-    game.giveToCompanion(game.companions[0], "bronze_arrows", 50);
+    game.skills.addXp(SkillId.Summoning, XpTable.xpForLevel(10));
+    game.bank.add("moss_hound_pouch", 1);
+    game.summon("moss_hound");
     game.gold = 1_000_000;
     placeAt(game, "field_rat");
     game.buyFromMarket("bread", 10);
@@ -2236,11 +2248,10 @@ describe("tabletop rules", () => {
     game.reputation.set("mire_wardens", 777);
     game.setInspireUse("identify", true);
     const copy = roundTrip(game);
-    expect(copy.companions.map(c => c.id)).toEqual(["archer"]);
+    expect(copy.familiar!.id).toBe("moss_hound");
     expect(copy.inspiration).toBe(2);
     expect(copy.repFor("duskmire")).toBe(777);
     expect(copy.inspireOn.has("identify")).toBe(true);
-    expect(copy.companions[0].pack.bronze_arrows).toBe(50);
     expect(copy.marketStockLeft("ashfield", "bread")).toBe(game.marketStockLeft("ashfield", "bread"));
   });
 });

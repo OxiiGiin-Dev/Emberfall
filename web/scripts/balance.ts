@@ -6,7 +6,8 @@ import { GameContent } from "../src/core/content";
 import { EmberfallGame } from "../src/core/game";
 import { HouseTiers } from "../src/core/house";
 import { SlayerMasters, SlayerRewards, SlayerTrinkets } from "../src/core/slayer";
-import { Companions, FactionRanks, Factions, factionRank } from "../src/core/dnd";
+import { FactionRanks, Factions, factionRank } from "../src/core/dnd";
+import { Familiars, pouchId } from "../src/core/summoning";
 
 const HOURS = Number(process.argv[2] ?? 20);
 const SEED = Number(process.argv[3] ?? 42);
@@ -31,7 +32,7 @@ g.onMessage.on(m => {
   if (m.startsWith("Slayer task complete")) tt.slayerTasks++;
   if (m.includes(" now see you as ")) tt.rankUps++;
 });
-const combatLog = { down: 0, saves: 0, stood: 0, healingWord: 0, conditions: 0, legendaryRes: 0, companionHits: 0, weak: 0, resisted: 0 };
+const combatLog = { down: 0, saves: 0, stood: 0, healingWord: 0, conditions: 0, legendaryRes: 0, companionHits: 0, weak: 0, resisted: 0, summons: 0 };
 g.onCombatLog.on(l => {
   if (l.startsWith("You fall unconscious")) combatLog.down++;
   if (l.startsWith("Death save:")) combatLog.saves++;
@@ -39,7 +40,7 @@ g.onCombatLog.on(l => {
   if (l.includes("Healing Word")) combatLog.healingWord++;
   if (/: you are (frightened|poisoned|blinded|prone|restrained|charmed)/.test(l)) combatLog.conditions++;
   if (l.startsWith("Legendary Resistance")) combatLog.legendaryRes++;
-  if (/^(Brakka|Fenn|Orrin) .* hits/.test(l)) combatLog.companionHits++;
+  if (/^Your .* (hits|heals)/.test(l)) combatLog.companionHits++;
   if (l.includes("(weak)")) combatLog.weak++;
   if (l.includes("(resisted)")) combatLog.resisted++;
 });
@@ -74,7 +75,7 @@ g.setAutoEat(0.5);
 // ---------------------------------------------------------------- helpers
 const gatherSkills = [SkillId.Mining, SkillId.Woodcutting, SkillId.Fishing, SkillId.Hunter];
 const produceSkills = [SkillId.Smithing, SkillId.Cooking, SkillId.Crafting, SkillId.Fletching, SkillId.Firemaking, SkillId.Herblore,
-  SkillId.Sigilcraft, SkillId.Construction, SkillId.Prayer];
+  SkillId.Sigilcraft, SkillId.Construction, SkillId.Prayer, SkillId.Summoning];
 const supportSkills = [SkillId.Thieving, SkillId.Agility];
 
 function reachable(a: ActivityDef): boolean {
@@ -111,6 +112,8 @@ function bestFor(skill: SkillId, want: Set<string> | null = null): ActivityDef |
     if (!feasible(a)) continue;
     let s = (a.xp * (1 - g.failChance(a))) / g.cycleSeconds(a);
     if (want && a.outputs.some(o => want.has(o.itemId))) s *= 3;
+    // Summoning: combat pouches are worth more to us than the XP alone says.
+    if (a.id.startsWith("infuse_") && Familiars.find(f => "infuse_" + f.id === a.id)?.role !== "skill") s *= 2;
     if (s > score) { score = s; best = a; }
   }
   return best;
@@ -203,18 +206,8 @@ function rest(t: number): void {
   }
   for (const r of SlayerRewards) if (!r.repeatable && !g.slayerRewardProblem(r.id)) { g.buySlayerReward(r.id); note(t0, `slayer reward: ${r.name}`); }
   if (!g.slayerHelmProblem() && !g.ownsSlayerPiece("slayer_helm")) { g.assembleSlayerHelm(); note(t0, "Slayer helm"); }
-  // Markets: keep the companions supplied.
-  if (g.market && g.companions.length) {
-    for (const id of ["bandage", "bronze_arrows", "iron_arrows", "arcane_sigil"]) {
-      const needed = (id === "bandage" && g.companions.some(c => c.id === "acolyte")) || (id.endsWith("arrows") && g.companions.some(c => c.id === "archer")) || (id === "arcane_sigil" && g.companions.some(c => c.id === "apprentice"));
-      if (needed && g.bank.count(id) < 100 && g.market.stock.some(x => x.itemId === id)) track("market", () => g.buyFromMarket(id, 200));
-    }
-  }
-  // Companions: hire the cleric first, then the sellsword, archer, wizard, when gold is 5x the cost.
-  for (const id of ["acolyte", "sellsword", "archer", "apprentice"]) {
-    const d = Companions.find(c => c.id === id)!;
-    if (!g.hireCompanionProblem(id) && g.gold > d.cost * 5) { track("companions", () => g.hireCompanion(id)); tt.hires.push(`${(t0 / 3600).toFixed(1)}h ${d.name}`); note(t0, `hired ${d.name}`); }
-  }
+  // Markets: spirit shards for Summoning.
+  if (g.market && g.market.stock.some(x => x.itemId === "spirit_shard") && g.bank.count("spirit_shard") < 500 && g.gold > 5000) track("market", () => g.buyFromMarket("spirit_shard", 1000));
   // Challenges.
   const beforeC = g.gold;
   const claimed = g.claimAllChallenges();
@@ -341,9 +334,21 @@ function startSomething(kind: string): string {
   return "idle";
 }
 
+/** Summon the best familiar we have pouches for: a fighter for combat, a helper for the current skill. */
+function chooseFamiliar(what: string): void {
+  const [kind, id] = [what.split(":")[0], what.split(":").pop() ?? ""];
+  const act = content.activities.get(id);
+  const want = Familiars.filter(f => !g.summonProblem(f.id) && (kind === "combat" ? f.role !== "skill" : !!act && f.role === "skill" && !!f.skills?.includes(act.skill)))
+    .sort((a, b) => ["attacker", "tank", "healer", "skill"].indexOf(a.role) - ["attacker", "tank", "healer", "skill"].indexOf(b.role) || b.level - a.level)[0];
+  const cur = g.familiarDef(g.familiar?.id);
+  const curFits = !!cur && (kind === "combat" ? cur.role !== "skill" : !!act && cur.role === "skill" && !!cur.skills?.includes(act.skill));
+  if (want && !curFits) {
+    if (g.summon(want.id, true)) combatLog.summons++;
+  }
+}
+
 // ---------------------------------------------------------------- main loop
 let t0 = 0;
-let wagesPaid = 0;
 let current = "";
 const total = HOURS * 3600;
 let nextDecision = 0, nextBlock = 0, nextSnapshot = 0;
@@ -358,6 +363,7 @@ while (t0 < total) {
     if (!busy || current === "" || current === "idle") {
       if (g.inCombat) g.stopCombat(null);
       current = startSomething(blockKind);
+      chooseFamiliar(current);
     }
     nextDecision += DECIDE;
   }
@@ -370,7 +376,6 @@ while (t0 < total) {
     pausedBy[k] = (pausedBy[k] ?? 0) + STEP;
   } else if (!g.currentActivity && !g.inCombat) idleSeconds += STEP;
   else timeBy[kind] = (timeBy[kind] ?? 0) + STEP;
-  wagesPaid += g.companionsUnpaid ? 0 : g.companionWagesPerHour * STEP / 3600;
   g.tick(STEP);
   goldBy[kind] = (goldBy[kind] ?? 0) + (g.gold - goldBefore);
   t0 += STEP;
@@ -412,8 +417,7 @@ for (const [k, v] of Object.entries(stallCounts)) out.push(`- ${k}: ${v} times`)
 h("New systems");
 out.push(`- Slayer ${g.skills.level(SkillId.Slayer)}: ${tt.slayerTasks} tasks, ${g.slayerPoints} points and ${g.slayerTokens} tokens left, unlocks ${[...g.slayerUnlocks].join(", ") || "none"}`);
 out.push(`- Slayer gear bought: ${tt.trinkets.join(", ") || "none"}`);
-out.push(`- Companions: ${g.companions.map(c => `${Companions.find(d => d.id === c.id)!.name} lvl ${c.level}`).join(", ") || "none"} (hired: ${tt.hires.join(", ") || "-"}); ${combatLog.companionHits} companion hits`);
-out.push(`- Companion wages paid: ${fmt0(wagesPaid)} gold (${fmt0(g.companionWagesPerHour)}/hour at the end); unpaid at the end: ${g.companionsUnpaid}; packs: ${g.companions.map(c => JSON.stringify(c.pack)).join(" ")}`);
+out.push(`- Summoning ${g.skills.level(SkillId.Summoning)}: ${combatLog.summons} summons chosen by the bot, familiar now ${g.familiarDef(g.familiar?.id)?.name ?? "none"}; ${combatLog.companionHits} familiar hits/heals; pouches left ${Familiars.map(f => `${f.id}:${g.countAnywhere(pouchId(f.id))}`).filter(x => !x.endsWith(":0")).join(" ")}`);
 out.push(`- Death saves: went down ${combatLog.down} times, ${combatLog.saves} saves rolled, got back up ${combatLog.stood} times (${combatLog.healingWord} by Healing Word), defeated ${deaths}`);
 out.push(`- Conditions inflicted on you: ${combatLog.conditions}; legendary resistances: ${combatLog.legendaryRes}; elemental hits weak ${combatLog.weak} / resisted ${combatLog.resisted}`);
 out.push(`- Road encounters: ${tt.encounters} (${tt.encounterWins} won); inspiration now ${g.inspiration}`);

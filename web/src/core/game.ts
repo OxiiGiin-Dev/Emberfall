@@ -17,17 +17,15 @@ import { DungeonDef, Dungeons } from "./dungeons";
 import { PetDef, Pets, SkillPetHours } from "./pets";
 import { TutorialStep, TutorialSteps } from "./tutorial";
 import {
-  AttunementSlots, Companions, CompanionDef, Condition, ConditionNames, CurseChance, CursedPrefix, DamageType, DamageTypeNames, DeathSaveDC, ElementalGear,
+  AttunementSlots, Condition, ConditionNames, CurseChance, CursedPrefix, DamageType, DamageTypeNames, DeathSaveDC, ElementalGear,
   EncounterChance, Encounters, ExtraAttunementLevel, Factions, FactionRanks, IdentifyBaseDC, IdentifyCooldownSeconds, InspireUse, LegendaryActionChance,
   MaxInspiration, MinEncounterTrip, RemoveCursePrayer, RepGoldPerRank, RepPerAction, RepPerDungeon, RepPerEncounter, RepPerQuest, RepPerSlayerTask,
-  RepXpPerRank, SageFeeShare, SellswordGuardChance, CompanionTargetChance, SpellTypes, StabiliseShare, UnidentifiedPrefix, companionMaxHp,
-  conditionAttackOf, factionRank, isUniqueText, legendaryCount, partySize, typeMultiplier, AreaSpells, BossMinions, CleaveShare, PackChance, PackFamilies,
+  RepXpPerRank, SageFeeShare, SpellTypes, StabiliseShare, UnidentifiedPrefix,
+  conditionAttackOf, factionRank, isUniqueText, legendaryCount, typeMultiplier, AreaSpells, BossMinions, CleaveShare, PackChance, PackFamilies,
 } from "./dnd";
 import { FactionReward, FactionRewards } from "./endgame";
-import {
-  CharismaDiscount, CompanionEatAt, CompanionReviveShare, CompanionSupply, DemandBonus, MarkUp, Markets, MaxDiscount, PackTarget, RankDiscount,
-  companionWage, demandOf, marketFor,
-} from "./market";
+import { CharismaDiscount, DemandBonus, MarkUp, Markets, MaxDiscount, RankDiscount, demandOf, marketFor } from "./market";
+import { FamiliarDef, FamiliarReviveShare, FamiliarTargetChance, Familiars, LegacyCompanionRefund, familiarMaxHp, pouchId } from "./summoning";
 import { BossTaskKills, SlayerHelmParts, slayerTokens, MaxSlayerBlocks, SlayerMaster, SlayerMasters, SlayerRewards, SlayerTrinket, SlayerTrinkets, familyOf, slayerLock, slayerRequirement, streakMultiplier, trinketFor } from "./slayer";
 import { Dot, DotInfo, DotKind, SpellBurns, addDot, describeDots, makeDot, nextDotTick, tickDots } from "./dots";
 import { Altar, BuildCost, HouseBonus, HouseRegion, HouseTierDef, HouseTiers, RoomDef, Rooms, BuildTierDef, HotspotDef } from "./house";
@@ -76,9 +74,6 @@ const fmt = (n: number) => Math.round(n).toLocaleString("en-US");
  * The whole game simulation: character, feats, skills, storage, the idle activity loop, travel, combat, quests,
  * containers and workers. DOM-free so it can be unit tested and simulated offline.
  */
-/** A hired companion: level, HP, attack timer, knocked-out timer and their pack of supplies. */
-export interface Companion { id: string; level: number; xp: number; hp: number; timer: number; down: boolean; pack: Record<string, number> }
-
 export class EmberfallGame {
   /** You get a feat when you create your character, then one every this many character levels. */
   static readonly FeatEveryLevels = 5;
@@ -572,7 +567,7 @@ export class EmberfallGame {
     if (!(deltaSeconds > 0)) return;
     this.bonfireLeft = Math.max(0, this.bonfireLeft - deltaSeconds);
     this.identifyCooldown = Math.max(0, this.identifyCooldown - deltaSeconds);
-    this.payCompanions(deltaSeconds);
+    this.tickFamiliar(deltaSeconds);
     this.restockMarkets(deltaSeconds);
     this.tickAltar(deltaSeconds);
     this.tickFarm(deltaSeconds);
@@ -738,6 +733,12 @@ export class EmberfallGame {
     const batches = a.isGathering && this.rng.nextDouble() < this.bonusYieldChance + this.masteryBonusChance(a) ? 2 : 1;
     const container = this.outputContainer(a);
     for (const output of a.outputs) this.store(output.itemId, output.count * batches, container);
+    const help = this.familiarSkillHelp(a.skill).extra;
+    if (help > 0 && a.outputs.length) {
+      let extra = 0;
+      for (let i = 0; i < batches; i++) if (this.rng.nextDouble() < help) extra++;
+      if (extra > 0) this.store(a.outputs[0].itemId, a.outputs[0].count * extra, container);
+    }
     if (a.gold) this.gold += Math.round(this.rng.next(a.gold[0], a.gold[1] + 1) * (1 + this.passive(PassiveStat.GoldFind) + this.repGoldBonus));
     if (!this.isTraveling) this.addRep(this.region.id, RepPerAction * batches);
     for (const x of a.extras) {
@@ -1142,6 +1143,7 @@ export class EmberfallGame {
       if (this.isActive(ActiveSkills.ArtisansFocus)) speed += 0.5;
     }
     speed += this.houseBonus.skillSpeed[skill];
+    speed += this.familiarSkillHelp(skill).speed;
     return Math.max(0.5, speed);
   }
 
@@ -2116,8 +2118,8 @@ export class EmberfallGame {
     this.dying = false;
     this.deathSuccesses = 0;
     this.deathFailures = 0;
-    for (const c of this.companions) { c.down = false; c.hp = this.companionMaxHp(c); }
-    this.pendingRevive = null;
+    if (this.familiar) { this.familiar.down = false; this.familiar.hp = familiarMaxHp(this.familiarDef(this.familiar.id)!); }
+    this.pendingRevive = false;
     this.endCombatBuffs();
     if (reason) this.say(reason);
     this.touch();
@@ -2178,7 +2180,7 @@ export class EmberfallGame {
     this.monsterConditions.clear();
     this.legendaryLeft = legendaryCount(t);
     this.legendaryActions = this.legendaryLeft;
-    for (const c of this.companions) c.timer = Math.max(c.timer, 0.5);
+    if (this.familiar) this.familiar.timer = Math.max(this.familiar.timer, 0.5);
     const breath = t.findAbility(MonsterAbilityKind.Breath);
     this.breathTimer = breath ? breath.seconds : Number.MAX_VALUE;
   }
@@ -2203,7 +2205,7 @@ export class EmberfallGame {
   /** A creature at the side attacks you (or a companion). */
   private addAttack(a: { def: MonsterDef; hp: number; timer: number }): void {
     const m = a.def;
-    if (this.attackCompanion(m)) return;
+    if (this.attackFamiliar(m)) return;
     if (!this.playerConditions.has(Condition.Restrained) && !this.dying && this.rng.nextDouble() < this.evasion) {
       this.log(`You dodge the ${m.name}'s attack.`);
       return;
@@ -2272,12 +2274,12 @@ export class EmberfallGame {
         continue;
       }
 
-      let step = Math.min(remaining, this.playerTimer, this.monsterTimer, this.breathTimer, this.nextCompanionEvent(), this.nextAddEvent());
+      let step = Math.min(remaining, this.playerTimer, this.monsterTimer, this.breathTimer, this.nextFamiliarEvent(), this.nextAddEvent());
       step = Math.max(0, Math.min(step, this.nextActiveSkillEvent(), this.nextBossEvent(), this.nextDotEvent));
       this.playerTimer -= step;
       this.monsterTimer -= step;
       this.breathTimer -= step;
-      for (const c of this.companions) if (!c.down) c.timer -= step;
+      if (this.familiar && !this.familiar.down) this.familiar.timer -= step;
       for (const a of this.adds) if (a.hp > 0) a.timer -= step;
       remaining -= step;
       this.regenerate(step);
@@ -2294,7 +2296,7 @@ export class EmberfallGame {
         this.legendaryAction();
         if (!this.inCombat || !this.monsterAlive) continue;
       }
-      this.companionsAct();
+      this.familiarAct();
       if (!this.inCombat || !this.monsterAlive) continue;
       if (this.breathTimer <= 0) {
         const breath = this.combatTarget!.findAbility(MonsterAbilityKind.Breath)!;
@@ -2394,7 +2396,7 @@ export class EmberfallGame {
       this.deathSave();
       return;
     }
-    if (this.reviveCompanionTurn()) return;
+    if (this.reviveFamiliarTurn()) return;
     if (this.playerConditions.has(Condition.Charmed)) {
       this.log(`You're charmed by the ${this.combatTarget!.name} and can't bring yourself to attack.`);
       return;
@@ -2776,7 +2778,7 @@ export class EmberfallGame {
       this.log(`Misty Step! You vanish and the ${m.name}'s attack hits only mist.`);
       return;
     }
-    if (this.attackCompanion(m)) return;
+    if (this.attackFamiliar(m)) return;
     if (!this.playerConditions.has(Condition.Restrained) && !this.dying && this.rng.nextDouble() < this.evasion) {
       this.log(`You dodge the ${m.name}'s attack.`);
       return;
@@ -3947,15 +3949,14 @@ export class EmberfallGame {
   identifyCooldown = 0;
   inspiration = 0;
   readonly inspireOn = new Set<InspireUse>(["death", "checks"]);
-  readonly companions: Companion[] = [];
-  /** Companions top their packs up from your bank by themselves. */
-  autoSupply = true;
-  /** Spend your turn getting a knocked-out companion back up, without being asked. */
+  /** Your summoned familiar: minutes left, HP, attack timer, knocked out or not. */
+  familiar: { id: string; left: number; hp: number; timer: number; down: boolean } | null = null;
+  /** Summon another familiar from your pouches when one's time runs out. */
+  autoResummon = true;
+  /** Spend your turn getting a knocked-out familiar back up, without being asked. */
   autoRevive = true;
-  /** A companion you asked to revive on your next turn. */
-  pendingRevive: string | null = null;
-  /** True while you can't pay your companions: they won't fight until you can. */
-  companionsUnpaid = false;
+  /** You asked to revive your familiar on your next turn. */
+  pendingRevive = false;
   /** Market stock left, by "region:item". Missing means fully stocked. */
   readonly marketStock = new Map<string, number>();
   readonly reputation = new Map<string, number>();
@@ -3978,11 +3979,10 @@ export class EmberfallGame {
     this.inspireOn.clear();
     this.inspireOn.add("death");
     this.inspireOn.add("checks");
-    this.companions.length = 0;
-    this.autoSupply = true;
+    this.familiar = null;
+    this.autoResummon = true;
     this.autoRevive = true;
-    this.pendingRevive = null;
-    this.companionsUnpaid = false;
+    this.pendingRevive = false;
     this.marketStock.clear();
     this.reputation.clear();
     this.collected.clear();
@@ -4120,7 +4120,7 @@ export class EmberfallGame {
     this.playerDots.length = 0;
     this.playerConditions.clear();
     this.log(`You fall unconscious! Death saving throws: three successes and you get back up, three failures and you're carried off (${source}).`);
-    this.reviveWithCompanion();
+    this.reviveWithFamiliar();
   }
 
   /** On your turn while down: d20 + CON modifier vs 10. A natural 20 gets you straight up; a natural 1 counts twice. */
@@ -4293,285 +4293,44 @@ export class EmberfallGame {
     return true;
   }
 
-  // ------------------------------------------------------------------ companions
+  // ------------------------------------------------------------------ summoning: familiars
 
-  companionDef(id: string): CompanionDef | null {
-    return Companions.find(c => c.id === id) ?? null;
+  familiarDef(id: string | null | undefined): FamiliarDef | null {
+    return Familiars.find(f => f.id === id) ?? null;
   }
 
-  companionMaxHp(c: { id: string; level: number }): number {
-    const d = this.companionDef(c.id);
-    return d ? companionMaxHp(d, c.level) : 1;
-  }
-
-  get partySize(): number {
-    return partySize(this.combatLevel);
-  }
-
-  hireCompanionProblem(id: string): string | null {
-    const d = this.companionDef(id);
-    if (!d) return "Unknown companion.";
-    if (this.companions.some(c => c.id === id)) return "Already in your party.";
-    if (this.companions.length >= this.partySize) return `Your party is full (${this.partySize}; more at combat level 30 and 60).`;
-    if (this.gold < d.cost + companionWage(1)) return `Needs ${fmt(d.cost)} gold, plus an hour's wages.`;
+  summonProblem(id: string): string | null {
+    const d = this.familiarDef(id);
+    if (!d) return "Unknown familiar.";
+    if (this.skills.level(SkillId.Summoning) < d.level) return `Needs Summoning ${d.level}.`;
+    if (this.countAnywhere(pouchId(id)) <= 0) return `You need a ${d.name.toLowerCase()} pouch (infuse one with Summoning).`;
     return null;
   }
 
-  hireCompanion(id: string): boolean {
-    const problem = this.hireCompanionProblem(id);
+  /** Summons a familiar from a pouch, replacing the one you have. */
+  summon(id: string, quiet = false): boolean {
+    const problem = this.summonProblem(id);
     if (problem) {
-      this.say(problem);
+      if (!quiet) this.say(problem);
       return false;
     }
-    const d = this.companionDef(id)!;
-    this.gold -= d.cost;
-    const c: Companion = { id, level: 1, xp: 0, hp: 0, timer: d.every, down: false, pack: {} };
-    c.hp = this.companionMaxHp(c);
-    this.companions.push(c);
-    this.say(`${d.name} joins your party.`);
+    const d = this.familiarDef(id)!;
+    this.consume(pouchId(id), 1);
+    this.familiar = { id, left: d.minutes * 60, hp: familiarMaxHp(d), timer: d.every ?? 3, down: false };
+    this.gainSkillXp(SkillId.Summoning, d.xp / 10);
+    this.say(`You summon a ${d.name.toLowerCase()} (${d.minutes} minutes).`);
     this.touch();
     return true;
   }
 
-  dismissCompanion(id: string): void {
-    const i = this.companions.findIndex(c => c.id === id);
-    if (i >= 0) {
-      this.takeBackSupplies(id);
-      this.say(`${this.companionDef(id)!.name} leaves your party.`);
-      this.companions.splice(i, 1);
-    }
+  dismissFamiliar(): void {
+    if (this.familiar) this.say(`Your ${this.familiarDef(this.familiar.id)!.name.toLowerCase()} fades away.`);
+    this.familiar = null;
     this.touch();
   }
 
-  private nextCompanionEvent(): number {
-    let next = Number.MAX_VALUE;
-    if (this.monsterAlive) for (const c of this.companions) if (!c.down && c.timer < next) next = Math.max(0, c.timer);
-    return next;
-  }
-
-  private companionsAct(): void {
-    for (const c of this.companions) {
-      if (c.down || c.timer > 0 || !this.inCombat || !this.monsterAlive) continue;
-      const d = this.companionDef(c.id)!;
-      c.timer += d.every;
-      if (this.companionsUnpaid) continue;
-      if (this.autoSupply) this.resupply(c);
-      this.companionEat(c);
-      const t = this.combatTarget!;
-      if (c.id === "acolyte") {
-        if (this.dying) this.reviveWithCompanion();
-        else if (this.playerHp < this.maxHitpoints * 0.75 && this.usePack(c, "bandage")) {
-          const heal = Dice.roll(this.rng, 1, 8) + Math.floor(c.level / 5);
-          this.playerHp = Math.min(this.maxHitpoints, this.playerHp + heal);
-          this.log(`${d.name} heals you for ${heal}.`);
-        }
-        continue;
-      }
-      const supply = CompanionSupply[c.id];
-      let arrowTier = 0;
-      if (supply) {
-        const used = supply.itemIds.find(x => (c.pack[x] ?? 0) > 0);
-        if (!used) continue; // out of arrows or sigils: they wait
-        c.pack[used]--;
-        if (c.pack[used] <= 0) delete c.pack[used];
-        arrowTier = this.def(used)?.tier ?? 0;
-      }
-      let dmg: number;
-      let type = DamageType.Physical;
-      if (c.id === "apprentice") {
-        type = DamageType.Fire;
-        dmg = Dice.roll(this.rng, 2, 4) + Math.floor(c.level / 15);
-      } else {
-        const toHit = 2 + Math.floor(c.level / 10);
-        const roll = this.rng.next(1, 21);
-        if (roll === 1 || (roll !== 20 && roll + toHit < this.targetAC)) {
-          this.log(`${d.name} misses the ${t.name}.`);
-          continue;
-        }
-        dmg = Dice.roll(this.rng, 1, c.id === "sellsword" ? 8 : 6) + Math.floor(c.level / 15) + arrowTier;
-        if (roll === 20) dmg *= 2;
-      }
-      const mult = typeMultiplier(t, type);
-      dmg = Math.max(1, Math.round(dmg * mult));
-      this.log(`${d.name} hits the ${t.name} for ${dmg}${type !== DamageType.Physical ? ` ${DamageTypeNames[type].toLowerCase()}${mult > 1 ? " (weak)" : mult < 1 ? " (resisted)" : ""}` : ""}.`);
-      this.dealDamage(CombatStyle.Melee, dmg, false, true);
-    }
-  }
-
-  /** The cleric gets you back on your feet when you go down. */
-  private reviveWithCompanion(): void {
-    const c = this.companions.find(x => x.id === "acolyte" && !x.down);
-    if (!c || !this.dying || this.companionsUnpaid) return;
-    if (this.autoSupply) this.resupply(c);
-    if (!this.usePack(c, "bandage")) return;
-    const heal = Dice.roll(this.rng, 2, 8) + Math.floor(c.level / 3);
-    this.standUp(heal, `${this.companionDef(c.id)!.name} casts Healing Word!`);
-  }
-
-  /** A monster attack may go at a companion instead (the sellsword steps in front more often). Returns true if it did. */
-  private attackCompanion(m: MonsterDef): boolean {
-    const up = this.companions.filter(c => !c.down);
-    if (!up.length) return false;
-    let target = up.find(c => c.id === "sellsword" && this.rng.nextDouble() < SellswordGuardChance) ?? null;
-    if (!target) for (const c of up) if (this.rng.nextDouble() < CompanionTargetChance) { target = c; break; }
-    if (!target) return false;
-    const d = this.companionDef(target.id)!;
-    const ac = 12 + Math.floor(target.level / 8);
-    const roll = this.rng.next(1, 21);
-    if (roll === 1 || (roll !== 20 && roll + m.toHit < ac)) {
-      this.log(`The ${m.name} attacks ${d.name} and misses.`);
-      return true;
-    }
-    const dmg = Math.max(1, Math.round((Dice.roll(this.rng, m.diceCount, m.diceSides) + m.damageBonus) * this.bossDamageMultiplier));
-    target.hp -= dmg;
-    if (target.hp <= 0) {
-      target.hp = 0;
-      target.down = true;
-      this.log(`The ${m.name} hits ${d.name} for ${dmg}. ${d.name} is knocked out! Someone has to spend a turn getting them back up.`);
-    } else {
-      this.log(`The ${m.name} hits ${d.name} for ${dmg}.`);
-      if (this.autoSupply) this.resupply(target);
-      this.companionEat(target);
-    }
-    return true;
-  }
-
-  private afterKillTabletop(m: MonsterDef): void {
-    const r = this.monsterRegion(m);
-    if (r && !this.dungeonRun) this.addRep(r.id, Math.max(0.5, m.level / 20) * (m.isBoss ? 10 : m.eliteOf ? 2 : 1));
-    for (const c of this.companions) {
-      c.xp += m.level * 8 * (m.isBoss ? 5 : 1);
-      const level = Math.min(this.combatLevel, XpTable.levelForXp(c.xp));
-      if (level > c.level) {
-        c.level = level;
-        c.hp = this.companionMaxHp(c);
-        this.say(`${this.companionDef(c.id)!.name} is now level ${level}.`);
-      }
-    }
-  }
-
-  // ------------------------------------------------------------------ companion wages and supplies
-
-  companionWagePerHour(c: Companion): number {
-    return companionWage(c.level) * this.wageMultiplier;
-  }
-
-  get companionWagesPerHour(): number {
-    return this.companions.reduce((t, c) => t + this.companionWagePerHour(c), 0);
-  }
-
-  /** Wages are paid all the time. If the gold runs out, companions stop fighting until you can pay again. */
-  private payCompanions(seconds: number): void {
-    if (!this.companions.length) {
-      this.companionsUnpaid = false;
-      return;
-    }
-    const owed = this.companionWagesPerHour * seconds / 3600;
-    if (this.gold >= owed) {
-      this.gold -= owed;
-      if (this.companionsUnpaid) this.say("Your companions are paid again and back at your side.");
-      this.companionsUnpaid = false;
-    } else {
-      this.gold = 0;
-      if (!this.companionsUnpaid) this.say("You can't pay your companions! They won't fight until you have gold for their wages.");
-      this.companionsUnpaid = true;
-    }
-  }
-
-  /** Food a companion would eat: the biggest heal that doesn't waste much, from what's in their pack. */
-  private packFood(c: Companion): ItemDef | null {
-    let best: ItemDef | null = null;
-    for (const id of Object.keys(c.pack)) {
-      const d = this.def(id);
-      if (d && d.heals > 0 && c.pack[id] > 0 && (!best || d.heals > best.heals)) best = d;
-    }
-    return best;
-  }
-
-  private companionEat(c: Companion): void {
-    const max = this.companionMaxHp(c);
-    while (!c.down && c.hp < max * CompanionEatAt) {
-      const food = this.packFood(c);
-      if (!food) return;
-      this.usePack(c, food.id);
-      c.hp = Math.min(max, c.hp + food.heals);
-      this.log(`${this.companionDef(c.id)!.name} eats ${food.name.toLowerCase()} (+${food.heals} HP).`);
-    }
-  }
-
-  private usePack(c: Companion, itemId: string): boolean {
-    if ((c.pack[itemId] ?? 0) <= 0) return false;
-    if (--c.pack[itemId] <= 0) delete c.pack[itemId];
-    return true;
-  }
-
-  private packCount(c: Companion, ids: (id: string) => boolean): number {
-    return Object.entries(c.pack).reduce((t, [id, n]) => t + (ids(id) ? n : 0), 0);
-  }
-
-  /** Tops a companion's pack up from the bank: food (the cheapest that heals at least a fifth of their HP) and their supply. */
-  resupply(c: Companion): void {
-    const max = this.companionMaxHp(c);
-    const foodHave = this.packCount(c, id => (this.def(id)?.heals ?? 0) > 0);
-    if (foodHave < 5) {
-      let pick: ItemDef | null = null;
-      for (let i = 0; i < this.bank.usedSlots; i++) {
-        const d = this.def(this.bank.get(i).itemId);
-        if (!d || d.heals <= 0 || d.type !== ItemType.Food) continue;
-        const good = d.heals >= max * 0.2;
-        const pickGood = !!pick && pick.heals >= max * 0.2;
-        if (!pick || (good && !pickGood) || (good === pickGood && (good ? d.value < pick.value : d.heals > pick.heals))) pick = d;
-      }
-      if (pick) this.giveToCompanion(c, pick.id, PackTarget.food - foodHave);
-    }
-    const supply = CompanionSupply[c.id];
-    if (supply && this.packCount(c, id => supply.itemIds.includes(id)) < 10) {
-      const id = [...supply.itemIds].reverse().find(x => this.bank.count(x) > 0)
-        ?? supply.itemIds.find(x => this.bank.count(x) > 0);
-      if (id) this.giveToCompanion(c, id, PackTarget.supply - this.packCount(c, x => supply.itemIds.includes(x)));
-    }
-  }
-
-  /** Moves items from your bank into a companion's pack. */
-  giveToCompanion(c: Companion, itemId: string, count: number): number {
-    const n = Math.min(count, this.bank.count(itemId));
-    if (n <= 0) return 0;
-    this.bank.remove(itemId, n);
-    c.pack[itemId] = (c.pack[itemId] ?? 0) + n;
-    this.touch();
-    return n;
-  }
-
-  /** Puts everything in a companion's pack back in your bank. */
-  takeBackSupplies(id: string): void {
-    const c = this.companions.find(x => x.id === id);
-    if (!c) return;
-    for (const [itemId, n] of Object.entries(c.pack)) {
-      const put = this.bank.addUpTo(itemId, n);
-      if (put >= n) delete c.pack[itemId];
-      else c.pack[itemId] = n - put;
-    }
-    this.touch();
-  }
-
-  /** On your turn: if a companion is down (and you asked, or auto-revive is on), you spend the turn getting them up instead of attacking. */
-  private reviveCompanionTurn(): boolean {
-    const asked = this.pendingRevive ? this.companions.find(c => c.id === this.pendingRevive && c.down) : undefined;
-    const target = asked ?? (this.autoRevive ? this.companions.find(c => c.down) : undefined);
-    this.pendingRevive = null;
-    if (!target) return false;
-    target.down = false;
-    target.hp = Math.max(1, Math.ceil(this.companionMaxHp(target) * CompanionReviveShare));
-    target.timer = Math.max(target.timer, this.companionDef(target.id)!.every);
-    this.log(`You spend your turn getting ${this.companionDef(target.id)!.name} back on their feet (${target.hp} HP).`);
-    if (this.autoSupply) this.resupply(target);
-    this.companionEat(target);
-    return true;
-  }
-
-  /** Asks you to revive a knocked-out companion on your next turn. */
-  reviveCompanion(id: string): void {
-    if (this.companions.some(c => c.id === id && c.down)) this.pendingRevive = id;
+  setAutoResummon(on: boolean): void {
+    this.autoResummon = on;
     this.touch();
   }
 
@@ -4580,19 +4339,120 @@ export class EmberfallGame {
     this.touch();
   }
 
-  setAutoSupply(on: boolean): void {
-    this.autoSupply = on;
+  /** A familiar's time runs down all the time; when it runs out, another is summoned from your pouches if you like. */
+  private tickFamiliar(seconds: number): void {
+    const f = this.familiar;
+    if (!f) return;
+    f.left -= seconds;
+    if (f.left > 0) return;
+    const d = this.familiarDef(f.id)!;
+    this.familiar = null;
+    if (this.autoResummon && this.summon(d.id, true)) return;
+    this.say(`Your ${d.name.toLowerCase()} returns to the spirit realm.`);
     this.touch();
   }
 
-  /** What's stopping a companion from fighting right now, or null. */
-  companionProblem(c: Companion): string | null {
-    if (this.companionsUnpaid) return "Unpaid";
-    if (c.down) return "Knocked out";
-    const supply = CompanionSupply[c.id];
-    if (supply && !supply.itemIds.some(id => (c.pack[id] ?? 0) > 0)) return `Out of ${supply.name}`;
-    if (!this.packFood(c)) return "No food (can't heal)";
-    return null;
+  /** The active skilling familiar's help for a skill: speed bonus and extra-item chance. */
+  familiarSkillHelp(skill: SkillId): { speed: number; extra: number } {
+    const d = this.familiarDef(this.familiar?.id);
+    if (!d || d.role !== "skill" || !d.skills?.includes(skill)) return { speed: 0, extra: 0 };
+    return { speed: d.speed ?? 0, extra: d.extra ?? 0 };
+  }
+
+  private get combatFamiliar(): { f: NonNullable<EmberfallGame["familiar"]>; d: FamiliarDef } | null {
+    const f = this.familiar;
+    const d = this.familiarDef(f?.id);
+    return f && d && d.role !== "skill" ? { f, d } : null;
+  }
+
+  private nextFamiliarEvent(): number {
+    const c = this.combatFamiliar;
+    return c && !c.f.down && this.monsterAlive ? Math.max(0, c.f.timer) : Number.MAX_VALUE;
+  }
+
+  private familiarAct(): void {
+    const c = this.combatFamiliar;
+    if (!c || c.f.down || c.f.timer > 0 || !this.inCombat || !this.monsterAlive) return;
+    const { f, d } = c;
+    f.timer += d.every ?? 3;
+    const t = this.combatTarget!;
+    if (d.role === "healer") {
+      if (this.dying) this.reviveWithFamiliar();
+      else if (this.playerHp < this.maxHitpoints * 0.75) {
+        const heal = Dice.roll(this.rng, d.heal![0], d.heal![1]) + Math.floor(d.level / 5);
+        this.playerHp = Math.min(this.maxHitpoints, this.playerHp + heal);
+        this.log(`Your ${d.name.toLowerCase()} heals you for ${heal}.`);
+      }
+      return;
+    }
+    const toHit = 2 + Math.floor(this.skills.level(SkillId.Summoning) / 8);
+    const roll = this.rng.next(1, 21);
+    if (!d.fire && (roll === 1 || (roll !== 20 && roll + toHit < this.targetAC))) {
+      this.log(`Your ${d.name.toLowerCase()} misses the ${t.name}.`);
+      return;
+    }
+    let dmg = Dice.roll(this.rng, d.dice![0], d.dice![1]) + Math.floor(this.skills.level(SkillId.Summoning) / 12);
+    if (roll === 20) dmg *= 2;
+    const type = d.fire ? DamageType.Fire : DamageType.Physical;
+    const mult = typeMultiplier(t, type);
+    dmg = Math.max(1, Math.round(dmg * mult));
+    this.log(`Your ${d.name.toLowerCase()} hits the ${t.name} for ${dmg}${d.fire ? ` fire${mult > 1 ? " (weak)" : mult < 1 ? " (resisted)" : ""}` : ""}.`);
+    this.dealDamage(CombatStyle.Melee, dmg, false, true);
+  }
+
+  /** A phoenix gets you back up when you go down. */
+  private reviveWithFamiliar(): void {
+    const c = this.combatFamiliar;
+    if (!c || c.f.down || !c.d.revives || !this.dying) return;
+    const heal = Dice.roll(this.rng, 3, 8) + Math.floor(c.d.level / 4);
+    this.standUp(heal, `Your ${c.d.name.toLowerCase()} bursts into healing flame!`);
+  }
+
+  /** A monster attack may go at your familiar instead (tanks step in front on purpose). Returns true if it did. */
+  private attackFamiliar(m: MonsterDef): boolean {
+    const c = this.combatFamiliar;
+    if (!c || c.f.down) return false;
+    const chance = c.d.guard ?? FamiliarTargetChance;
+    if (this.rng.nextDouble() >= chance) return false;
+    const { f, d } = c;
+    const ac = 12 + Math.floor(this.skills.level(SkillId.Summoning) / 6);
+    const roll = this.rng.next(1, 21);
+    if (roll === 1 || (roll !== 20 && roll + m.toHit < ac)) {
+      this.log(`The ${m.name} attacks your ${d.name.toLowerCase()} and misses.`);
+      return true;
+    }
+    const dmg = Math.max(1, Math.round((Dice.roll(this.rng, m.diceCount, m.diceSides) + m.damageBonus) * this.bossDamageMultiplier));
+    f.hp -= dmg;
+    if (f.hp <= 0) {
+      f.hp = 0;
+      f.down = true;
+      this.log(`The ${m.name} hits your ${d.name.toLowerCase()} for ${dmg}. It's knocked out! Spend a turn to get it back up.`);
+    } else this.log(`The ${m.name} hits your ${d.name.toLowerCase()} for ${dmg}.`);
+    return true;
+  }
+
+  /** On your turn: if your familiar is down (and auto-revive is on, or you asked), you spend the turn reviving it. */
+  private reviveFamiliarTurn(): boolean {
+    const c = this.combatFamiliar;
+    const asked = this.pendingRevive;
+    this.pendingRevive = false;
+    if (!c || !c.f.down || (!this.autoRevive && !asked)) return false;
+    c.f.down = false;
+    c.f.hp = Math.max(1, Math.ceil(familiarMaxHp(c.d) * FamiliarReviveShare));
+    c.f.timer = Math.max(c.f.timer, c.d.every ?? 3);
+    this.log(`You spend your turn reviving your ${c.d.name.toLowerCase()} (${c.f.hp} HP).`);
+    return true;
+  }
+
+  /** Asks you to revive your knocked-out familiar on your next turn. */
+  reviveFamiliar(): void {
+    if (this.familiar?.down) this.pendingRevive = true;
+    this.touch();
+  }
+
+  private afterKillTabletop(m: MonsterDef): void {
+    const r = this.monsterRegion(m);
+    if (r && !this.dungeonRun) this.addRep(r.id, Math.max(0.5, m.level / 20) * (m.isBoss ? 10 : m.eliteOf ? 2 : 1));
   }
 
   // ------------------------------------------------------------------ where things come from
@@ -5570,8 +5430,8 @@ export class EmberfallGame {
     };
     save.tabletop = {
       attuned: [...this.attuned], inspiration: this.inspiration, inspireOn: [...this.inspireOn], identifyCooldown: this.identifyCooldown,
-      companions: this.companions.map(c => ({ id: c.id, level: c.level, xp: c.xp, pack: { ...c.pack } })),
-      autoSupply: this.autoSupply,
+      familiar: this.familiar ? { ...this.familiar } : null,
+      autoResummon: this.autoResummon,
       autoRevive: this.autoRevive,
       market: [...this.marketStock].map(([k, v]) => ({ k, v })),
       reputation: [...this.reputation].map(([id, v]) => ({ id, v })),
@@ -5704,18 +5564,18 @@ export class EmberfallGame {
       this.inspireOn.clear();
       for (const u of tt.inspireOn ?? []) if (["death", "saves", "checks", "identify"].includes(u)) this.inspireOn.add(u as InspireUse);
       this.identifyCooldown = Math.max(0, tt.identifyCooldown ?? 0);
-      this.autoSupply = tt.autoSupply ?? true;
+      this.autoResummon = tt.autoResummon ?? true;
       this.autoRevive = tt.autoRevive ?? true;
+      const fam = tt.familiar;
+      const famDef = this.familiarDef(fam?.id);
+      if (fam && famDef) this.familiar = { id: fam.id, left: Math.max(0, fam.left), hp: clamp(fam.hp, 0, familiarMaxHp(famDef)), timer: famDef.every ?? 3, down: false };
       for (const x of tt.market ?? []) if (Markets.some(m => x.k.startsWith(m.regionId + ":"))) this.marketStock.set(x.k, Math.max(0, x.v));
+      // Companions were replaced by Summoning: refund their hire cost and give their packs back.
       for (const c of tt.companions ?? []) {
-        const d = this.companionDef(c.id);
-        if (!d || this.companions.some(x => x.id === c.id)) continue;
-        const pack: Record<string, number> = {};
-        for (const [id, n] of Object.entries(c.pack ?? {})) if (this.def(id) && n > 0) pack[id] = Math.floor(n);
-        const x: Companion = { id: c.id, level: clamp(Math.floor(c.level), 1, 99), xp: Math.max(0, c.xp), hp: 0, timer: d.every, down: false, pack };
-        x.hp = this.companionMaxHp(x);
-        this.companions.push(x);
+        this.gold += LegacyCompanionRefund[c.id] ?? 0;
+        for (const [id, n] of Object.entries(c.pack ?? {})) if (this.def(id) && n > 0) this.bank.addUpTo(id, Math.floor(n));
       }
+      if (tt.companions?.length) this.say("Companions have left Emberfall: their hire costs are refunded and their packs are in your bank. Try Summoning instead.");
       for (const r of tt.reputation ?? []) if (Factions.some(f => f.id === r.id)) this.reputation.set(r.id, Math.max(0, r.v));
       for (const id of tt.collected ?? []) if (this.def(id)) this.collected.add(id);
     }

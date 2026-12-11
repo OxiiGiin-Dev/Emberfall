@@ -1,5 +1,5 @@
 // Tabletop rules layered on combat and travel: damage types, conditions, death saves, attunement,
-// unidentified and cursed items, legendary bosses, hired companions, road encounters, factions and inspiration.
+// unidentified and cursed items, legendary bosses, road encounters, factions and inspiration.
 import { Ability } from "./basics";
 import type { MonsterDef } from "./combat";
 import { familyOf } from "./slayer";
@@ -169,44 +169,6 @@ export const IdentifyCooldownSeconds = 60;
 /** A sage identifies for certain, for this share of the item's value in gold. */
 export const SageFeeShare = 0.1;
 export const RemoveCursePrayer = 40;
-
-// ------------------------------------------------------------------ hired companions
-
-export interface CompanionDef {
-  id: string;
-  name: string;
-  role: string;
-  cost: number;
-  description: string;
-  /** Seconds between actions. */
-  every: number;
-  baseHp: number;
-  hpPerLevel: number;
-}
-
-export const Companions: readonly CompanionDef[] = [
-  { id: "sellsword", name: "Brakka the sellsword", role: "Fighter", cost: 2000, every: 4, baseHp: 30, hpPerLevel: 6,
-    description: "Hits for 1d8 + level/15 every 4s, and steps in front of a quarter of the attacks aimed at you." },
-  { id: "acolyte", name: "Sister Ilsa", role: "Cleric", cost: 4000, every: 6, baseHp: 20, hpPerLevel: 4,
-    description: "Every 6s heals you 1d8 + level/5 when you're under 75% HP, and gets you back on your feet when you go down." },
-  { id: "archer", name: "Fenn the archer", role: "Ranger", cost: 3000, every: 4, baseHp: 20, hpPerLevel: 4,
-    description: "Shoots for 1d6 + level/15 every 4s." },
-  { id: "apprentice", name: "Orrin the apprentice", role: "Wizard", cost: 5000, every: 5, baseHp: 15, hpPerLevel: 3,
-    description: "Hurls a firebolt for 2d4 + level/15 fire damage every 5s (it never misses)." },
-];
-
-/** How many companions you can bring: 1, 2 from combat level 30, 3 from 60. */
-export function partySize(combatLevel: number): number {
-  return combatLevel >= 60 ? 3 : combatLevel >= 30 ? 2 : 1;
-}
-
-export function companionMaxHp(def: CompanionDef, level: number): number {
-  return def.baseHp + def.hpPerLevel * level;
-}
-
-/** Share of monster attacks that go at a companion instead of you (the sellsword takes more). */
-export const CompanionTargetChance = 0.1;
-export const SellswordGuardChance = 0.25;
 
 // ------------------------------------------------------------------ road encounters
 

@@ -12,8 +12,9 @@ import { RareDropTable } from "../../core/balance";
 import { PassiveStats } from "../../core/feats";
 import { DemandBonus, DemandNames, MarkUp, Markets } from "../../core/market";
 import { FactionRewards } from "../../core/endgame";
+import { Familiars } from "../../core/summoning";
 import {
-  Companions, ConditionRules, DamageTypeNames, ElementalGear, EncounterChance, Encounters, FactionRanks, Factions, MaxInspiration, MinEncounterTrip,
+  ConditionRules, DamageTypeNames, ElementalGear, EncounterChance, Encounters, FactionRanks, Factions, MaxInspiration, MinEncounterTrip,
   RepGoldPerRank, RepPerDungeon, RepPerQuest, RepPerSlayerTask, RepXpPerRank,
 } from "../../core/dnd";
 import { Dungeons } from "../../core/dungeons";
@@ -304,10 +305,6 @@ export class WikiTab implements Tab {
       p("Bosses have legendary resistance (1, 2 from level 40, 3 from level 70): when they fail a save against your spells or Stunning Strike, they can choose to succeed. They also get the same number of legendary actions each round, spent between your turns: a quick swipe, or their signature condition."),
       h("Attunement, unidentified and cursed items"),
       p("Magic items (boss and dungeon uniques and imbued jewellery) only work while you're attuned to them: 3 at once, 4 from character level 50 (Tavern tab or the item's menu). Uniques drop unidentified: study one from the bank (d20 + INT modifier + Magic proficiency vs 10 + its tier; a minute's wait after a failure) or pay a sage 10% of its value. 15% are cursed: +25% attack and defence and +1 to their ability bonuses, but -3 Luck, and they won't come off until you spend 40 prayer points to remove the curse."),
-      h("Companions"),
-      table(["Companion", "Role", "Cost", "What they do"], Companions.map(x => [x.name, x.role, `${fmt(x.cost)} gold`, x.description])),
-      p("Hire them in the Tavern: 1 at a time, 2 from combat level 30, 3 from 60. They level up from your kills (up to your combat level). Monsters attack them sometimes (the sellsword a quarter of the time); a knocked-out companion stays down until you spend one of your turns reviving them (they get up with a quarter of their HP; this happens by itself unless you turn auto-revive off on the Tavern tab). Everyone recovers when you stop fighting."),
-      p("Companions draw wages every hour (20 + 5 per level, less with Charisma), fighting or not; if you can't pay, they stand aside. Each carries a pack: food they eat below half HP, plus arrows for the archer (better arrows hit harder), arcane sigils for the wizard and bandages for the cleric (one per heal). Packs top themselves up from your bank unless you turn that off on the Tavern tab."),
       h("Road encounters"),
       p(`Trips of ${MinEncounterTrip}s or more have a ${Math.round(EncounterChance * 100)}% chance of an encounter on the way, settled by an ability check (d20 + ability modifier + 2 + your character level / 20, vs 12 + the destination's level / 3). Successes also earn the destination faction's favour.`),
       table(["Encounter", "Check", "Success", "Failure"], Encounters.map(e => [e.name, AbilityInfo.name(e.ability), e.success, e.failure])),
@@ -319,6 +316,11 @@ export class WikiTab implements Tab {
       p(`Reputation comes from kills (more for higher levels, elites and bosses), work, quests (+${RepPerQuest}), slayer tasks (+${RepPerSlayerTask}), dungeon clears (+${RepPerDungeon}) and road encounters in the region. Each rank gives +${RepGoldPerRank * 100}% gold and +${RepXpPerRank * 100}% XP while you're there.`),
       h("Inspiration"),
       p(`You hold up to ${MaxInspiration}. Earn it from quests, challenges, dungeon clears and the wounded pilgrim. It's spent by itself to reroll a failed death save, saving throw, road check or identify check: choose which on the Tavern tab.`),
+    ]);
+    this.add("Skills", "summoning", "Summoning", () => [
+      p("Summoning has two halves. Infuse pouches on the Skills tab (that's where the XP comes from): each takes a charm, some spirit shards and one ingredient. Charms drop from monsters (ember from any level, moss from 8, frost from 30, shadow from 55); spirit shards are sold at most markets. Then summon a familiar from a pouch on the Summoning tab."),
+      p("You can have one familiar at a time. Its time runs down whether you're fighting or not; when it's up, another is summoned from your pouches if you leave that on. Combat familiars fight, tank or heal; skilling familiars speed up their skills and sometimes add an extra item. A knocked-out combat familiar stays down until you spend one of your turns reviving it (it gets up with a quarter of its HP)."),
+      table(["Familiar", "Level", "Kind", "Pouch", "Lasts", "What it does"], Familiars.map(f => [f.name, f.level, f.role, `${c.items.get(f.charm)?.name}, ${f.shards} shards, ${c.items.get(f.secondary)?.name}`, `${f.minutes} min`, f.description])),
     ]);
     this.add("Economy", "markets", "Markets", () => [
       p(`Every region's town has a market (Market tab). It sells a stock of everyday goods at ${MarkUp}x their value, which sells out and comes back over an hour. The local faction's favour (5% a rank) and your Charisma (2% per point of modifier) knock up to 30% off. You can sell anything there; each market pays +${Math.round(DemandBonus * 100)}% for the goods its region wants.`),

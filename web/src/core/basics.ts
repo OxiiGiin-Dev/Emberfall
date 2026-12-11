@@ -156,6 +156,7 @@ export enum SkillId {
   Prayer = 20,
   Construction = 21,
   Slayer = 22,
+  Summoning = 23,
 }
 
 export enum SkillCategory {
@@ -165,13 +166,13 @@ export enum SkillCategory {
   Support,
 }
 
-export const SkillCount = 23;
+export const SkillCount = 24;
 
 export const AllSkills: readonly SkillId[] = [
   SkillId.Attack, SkillId.Strength, SkillId.Defense, SkillId.Archery, SkillId.Magic, SkillId.Vitality,
   SkillId.Mining, SkillId.Woodcutting, SkillId.Fishing, SkillId.Hunter, SkillId.Farming,
   SkillId.Smithing, SkillId.Fletching, SkillId.Cooking, SkillId.Crafting, SkillId.Herblore, SkillId.Firemaking, SkillId.Sigilcraft, SkillId.Construction,
-  SkillId.Thieving, SkillId.Agility, SkillId.Prayer, SkillId.Slayer,
+  SkillId.Thieving, SkillId.Agility, SkillId.Prayer, SkillId.Slayer, SkillId.Summoning,
 ];
 
 export const SkillInfo = {
@@ -228,6 +229,7 @@ export const SkillInfo = {
       case SkillId.Prayer: return Ability.Charisma;
       case SkillId.Construction: return Ability.Strength;
       case SkillId.Slayer: return Ability.Perception;
+      case SkillId.Summoning: return Ability.Charisma;
     }
   },
 
@@ -247,6 +249,7 @@ export const SkillInfo = {
       case SkillId.Herblore: return "Brew potions from herbs, vials and hunter ingredients: combat tonics, skilling brews, healing and prayer restores.";
       case SkillId.Firemaking: return "Burn logs. Each fire also warms you: +3% XP for 10 minutes.";
       case SkillId.Sigilcraft: return "Inscribe sigilstone into spell sigils (every spell uses one per cast), weave sigil mantles, and imbue jewellery at the altar.";
+      case SkillId.Summoning: return "Infuse pouches from charms (dropped by monsters), spirit shards (sold at markets) and an ingredient, then summon familiars that fight beside you or help with a skill (Summoning tab).";
       case SkillId.Slayer: return "Take monster tasks from a slayer master and earn Slayer XP for every kill on task, plus points for each finished task to spend on rewards (Slayer tab).";
       case SkillId.Construction: return "Saw planks, cut stone and assemble frames, walls and fittings, then use them to turn a rundown shack into a home. Every room you furnish gives a permanent bonus (House tab).";
       case SkillId.Prayer: return "Bury or offer the bones monsters drop. Prayer unlocks blessings for combat and skilling, and more blessing slots every 20 levels.";
