@@ -68,6 +68,20 @@ export const BossMechanics: Record<string, BossMechanic[]> = {
     { kind: "special", name: "Hellfire", every: 5, mult: 2.5, save: Ability.Constitution, stun: 0, fire: true },
     { kind: "enrage", after: 720, every: 60, step: 0.1 },
   ],
+  gnasher: [
+    { kind: "special", name: "Belly flop", every: 6, mult: 2, save: Ability.Strength, stun: 2, fire: false },
+  ],
+  drowned_abbot: [
+    { kind: "curse", name: "Sermon of despair", every: 20, maxStacks: 5 },
+  ],
+  thane_frostmaw: [
+    { kind: "special", name: "Glacial slam", every: 5, mult: 2.5, save: Ability.Constitution, stun: 3, fire: false },
+    { kind: "phase", name: "Blizzard", below: 0.4, ac: 3, damageMult: 1.15, burn: 0 },
+  ],
+  ember_matron: [
+    { kind: "special", name: "Matron's pyre", every: 4, mult: 3, save: Ability.Dexterity, stun: 0, fire: true },
+    { kind: "enrage", after: 600, every: 60, step: 0.1 },
+  ],
   cinder_wyrm: [
     { kind: "special", name: "Dragonfire", every: 4, mult: 4, save: Ability.Constitution, stun: 0, fire: true },
     { kind: "phase", name: "Molten scales", below: 0.3, ac: 5, damageMult: 1.2, burn: 0.01 },

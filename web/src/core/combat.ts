@@ -192,6 +192,8 @@ export class MonsterDef {
   eliteOf: string | null = null;
   /** Normal monsters: the id of their elite version. */
   eliteId: string | null = null;
+  /** Dungeon bosses: the dungeon they guard (only fought there). */
+  dungeon = "";
   /** Boss mechanics (attack rotations, flight, guards and so on). */
   mechanics: import("./bosses").BossMechanic[] = [];
 

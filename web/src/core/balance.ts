@@ -55,6 +55,8 @@ const CreatureDots: Record<string, [string, DotKind, number, number, number, num
   malgrith: [["Ash burns", DotKind.Burn, 0.3, 3, 6, 8, Ability.Constitution]],
   ignaros: [["Soulfire", DotKind.Burn, 0.35, 3, 8, 8, Ability.Constitution]],
   cinder_wyrm: [["Wyrmflame", DotKind.Burn, 0.4, 4, 6, 10, Ability.Constitution]],
+  ember_matron: [["Matron's cinders", DotKind.Burn, 0.35, 3, 8, 8, Ability.Constitution]],
+  thane_frostmaw: [["Frostbite", DotKind.Bleed, 0.25, 2, 6, 8, Ability.Constitution]],
 };
 
 /** Sorts every drop into the 100%, main or tertiary table. */

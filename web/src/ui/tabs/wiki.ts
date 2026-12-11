@@ -9,6 +9,7 @@ import { describeMechanic } from "../../core/bosses";
 import { DotInfo, DotKind, SpellBurns } from "../../core/dots";
 import { MonsterAbilityKind } from "../../core/combat";
 import { RareDropTable } from "../../core/balance";
+import { Dungeons } from "../../core/dungeons";
 import { MaxSlayerBlocks, SlayerMasters, SlayerRewards } from "../../core/slayer";
 import { describeHouseBonus } from "./house";
 import { Bank } from "../../core/containers";
@@ -238,6 +239,14 @@ export class WikiTab implements Tab {
       h("Boss mechanics"),
       p("The higher bosses each have a mechanic to plan around before the fight: which style to bring, which blessings, which potions and how much food."),
       list(c.monsters.all.filter(m => m.mechanics.length).map(m => `${m.name}: ${m.mechanics.map(x => describeMechanic(x)).join(" ")}`)),
+    ]);
+    this.add("Combat", "dungeons", "Dungeons", () => [
+      p("A dungeon is a run of rooms fought back to back, ending in a boss that's only found there. There's no rest between rooms, so bring food, potions and prayer. Clear it for a chest of gold and loot, with a small chance of the dungeon's unique. Die or leave and the run ends. With auto on, you go straight back in after each clear."),
+      table(["Dungeon", "Region", "Combat", "Rooms", "Boss", "Unique"], Dungeons.map(d => {
+        const boss = c.monsters.get(d.rooms[d.rooms.length - 1])!;
+        return [d.name, c.regions.get(d.regionId)?.name ?? d.regionId, d.combatLevel, d.rooms.length, `${boss.name} (${boss.level})`,
+          `${name(d.unique)} (${Math.round(d.uniqueChance * 100)}%)`];
+      })),
     ]);
     this.add("Combat", "slayer", "Slayer", () => [
       p("Take a task from a slayer master on the Slayer tab: kill a number of one monster (its elites count too). Every kill on task gives Slayer XP equal to the monster's HP. Finishing a task pays points; every 10th task in a row pays 5x, every 50th 15x and every 100th 25x. With auto on, you take the next task from the same master and head straight for it."),

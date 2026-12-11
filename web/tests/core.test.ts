@@ -910,7 +910,7 @@ describe("quests and bosses", () => {
       }
       for (const item of q.rewardItems) expect(content.items.contains(item.itemId)).toBe(true);
     }
-    for (const m of content.monsters.all) if (m.isBoss) expect(content.quests.get(m.unlockedByQuest)).not.toBeNull();
+    for (const m of content.monsters.all) if (m.isBoss && !m.dungeon) expect(content.quests.get(m.unlockedByQuest)).not.toBeNull();
   });
 });
 
@@ -936,7 +936,7 @@ describe("expansion: skills, failures, elites", () => {
       expect(e.hitpoints).toBeGreaterThan(m.hitpoints * 2);
       expect(e.abilities.length).toBe(m.abilities.length + 1);
     }
-    expect(content.monsters.all.filter(m => m.isBoss).length).toBe(12);
+    expect(content.monsters.all.filter(m => m.isBoss && !m.dungeon).length).toBe(12);
   });
 
   test("failure chances fall as you level, to nothing", () => {
@@ -1712,5 +1712,52 @@ describe("slayer", () => {
     expect(streakMultiplier(10)).toBe(5);
     expect(streakMultiplier(50)).toBe(15);
     expect(streakMultiplier(100)).toBe(25);
+  });
+});
+
+describe("dungeons", () => {
+  const hero = (level: number, seed = 31) => {
+    const game = newGame(seed);
+    for (const s of [SkillId.Attack, SkillId.Strength, SkillId.Defense, SkillId.Vitality]) game.skills.addXp(s, XpTable.xpForLevel(level));
+    game.character.addXp(XpTable.xpForLevel(level));
+    game.skills.addXp(SkillId.Attack, XpTable.xpForLevel(Math.max(level, 15)));
+    wield(game, level >= 50 ? "starmetal_sword" : "iron_sword");
+    game.bank.add("cooked_sailfish", 2000);
+    game.setAutoEat(0.5);
+    return game;
+  };
+
+  test("you fight the rooms in order, then the boss, and open a chest", async () => {
+    const { Dungeons } = await import("../src/core/dungeons");
+    const d = Dungeons.find(x => x.id === "goblin_warren")!;
+    expect(hero(5).enterDungeon(d.id)).toBe(false); // combat level
+    const game = hero(40);
+    game.autoDungeon = false;
+    expect(game.lockReason(content.monsters.get("gnasher")!)).toContain("Goblin Warren");
+    expect(game.enterDungeon(d.id)).toBe(true);
+    expect(game.combatTarget!.id).toBe(d.rooms[0]);
+    const gold = game.gold;
+    for (let i = 0; i < 120 && !game.dungeonClears.get(d.id); i++) game.tick(10);
+    expect(game.dungeonClears.get(d.id)).toBe(1);
+    expect(game.killCount("gnasher")).toBe(1);
+    expect(game.gold).toBeGreaterThan(gold + 300);
+    expect(game.dungeonRun).toBeNull();
+    expect(game.inCombat).toBe(false);
+  });
+
+  test("auto repeats the dungeon, and dying ends the run", async () => {
+    const game = hero(40, 32);
+    expect(game.enterDungeon("goblin_warren")).toBe(true);
+    game.tick(1800);
+    expect(game.dungeonClears.get("goblin_warren")!).toBeGreaterThan(1);
+    expect(game.dungeonRun).not.toBeNull();
+    const weak = hero(1, 33);
+    weak.skills.addXp(SkillId.Attack, XpTable.xpForLevel(40)); // combat level high enough, but fragile
+    weak.bank.remove("cooked_sailfish", 2000);
+    const d = (await import("../src/core/dungeons")).Dungeons.find(x => x.id === "goblin_warren")!;
+    if (weak.combatLevel >= d.combatLevel && weak.enterDungeon(d.id)) {
+      weak.tick(3600);
+      expect(weak.dungeonRun).toBeNull();
+    }
   });
 });

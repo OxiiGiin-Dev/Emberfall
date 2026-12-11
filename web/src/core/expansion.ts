@@ -13,6 +13,7 @@ import { PassiveMod, PassiveStat, PassiveStats } from "./feats";
 import { addImbuedVariants, addJewelleryAndCapes } from "./jewellery";
 import { addConstruction, constructionGroup } from "./house";
 import { applyBalance } from "./balance";
+import { addDungeons } from "./dungeons";
 
 // ---------------------------------------------------------------------------- definitions
 
@@ -137,6 +138,7 @@ export function addExpansion(c: GameContent): void {
   addConstruction(c);
   addMonsters(c);
   addBosses(c);
+  addDungeons(c);
   addImbuedVariants(c);
   addMonsterDrops(c);
   addElites(c);

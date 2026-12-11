@@ -13,6 +13,7 @@ import { GameContent, migrateItemId } from "./content";
 import { ActiveSkillDef, ActiveSkillTrigger, ActiveSkills, FeatDef, FeatInfo, FeatSet, PassiveStat, PassiveStatCount } from "./feats";
 import { BoneLevels, RareDropTable } from "./balance";
 import { BossMechanic } from "./bosses";
+import { DungeonDef, Dungeons } from "./dungeons";
 import { MaxSlayerBlocks, SlayerMaster, SlayerMasters, SlayerRewards, slayerRequirement, streakMultiplier } from "./slayer";
 import { Dot, DotInfo, DotKind, SpellBurns, addDot, describeDots, makeDot, nextDotTick, tickDots } from "./dots";
 import { Altar, BuildCost, HouseRegion, HouseTierDef, HouseTiers, RoomDef, Rooms, BuildTierDef, HotspotDef } from "./house";
@@ -96,7 +97,7 @@ export class EmberfallGame {
   travelLeft = 0;
   travelTotal = 0;
   /** What to start when you arrive. */
-  private afterTravel: { kind: "activity" | "combat" | "guild"; id: string } | null = null;
+  private afterTravel: { kind: "activity" | "combat" | "guild" | "dungeon"; id: string } | null = null;
 
   /** Attempts and failures since you started your current activity. */
   sessionAttempts = 0;
@@ -190,6 +191,9 @@ export class EmberfallGame {
     this.altarGraceTier = 0;
     this.autoAltar = true;
     this.recalcHouse(false);
+    this.dungeonRun = null;
+    this.dungeonClears.clear();
+    this.autoDungeon = true;
     this.slayerTask = null;
     this.slayerPoints = 0;
     this.slayerStreak = 0;
@@ -1439,7 +1443,7 @@ export class EmberfallGame {
   }
 
   /** Sets off for a region. Optionally starts an activity or a fight on arrival. */
-  travelTo(regionId: string, after: { kind: "activity" | "combat" | "guild"; id: string } | null = null): boolean {
+  travelTo(regionId: string, after: { kind: "activity" | "combat" | "guild" | "dungeon"; id: string } | null = null): boolean {
     const r = this.content.regions.get(regionId);
     if (!r) return false;
     if (!this.character.creationComplete) {
@@ -1500,9 +1504,10 @@ export class EmberfallGame {
     return leftover;
   }
 
-  private startAfterTravel(after: { kind: "activity" | "combat" | "guild"; id: string }): void {
+  private startAfterTravel(after: { kind: "activity" | "combat" | "guild" | "dungeon"; id: string }): void {
     if (after.kind === "activity") this.startActivity(after.id);
     else if (after.kind === "guild") this.enterGuild(after.id);
+    else if (after.kind === "dungeon") this.enterDungeon(after.id);
     else this.startCombat(after.id);
   }
 
@@ -1964,6 +1969,8 @@ export class EmberfallGame {
       const base = this.content.monsters.get(m.eliteOf);
       return `Defeat ${EliteUnlockKills} of the ${base ? base.name.toLowerCase() : m.eliteOf} to hunt its elite (${kills}/${EliteUnlockKills}). Elites also turn up at random.`;
     }
+    if (m && m.dungeon && this.dungeonRun?.id !== m.dungeon)
+      return `Only found at the bottom of ${Dungeons.find(d => d.id === m.dungeon)?.name ?? "a dungeon"} (Dungeons tab).`;
     if (!m || !m.unlockedByQuest) return null;
     if (this.questState(m.unlockedByQuest) === QuestStatus.Complete) return null;
     const q = this.content.quests.get(m.unlockedByQuest);
@@ -2016,6 +2023,11 @@ export class EmberfallGame {
 
   stopCombat(reason: string | null): void {
     if (!this.inCombat) return;
+    if (this.dungeonRun) {
+      const d = this.dungeonDef(this.dungeonRun.id);
+      this.dungeonRun = null;
+      if (d) this.say(`You leave ${d.name} without reaching the end.`);
+    }
     this.combatTarget = null;
     this.huntTarget = null;
     this.monsterAlive = false;
@@ -2047,7 +2059,7 @@ export class EmberfallGame {
     const hunt = this.huntTarget ?? this.combatTarget!;
     let t = hunt;
     const eliteChance = EliteChance * (this.slayerUnlocks.has("elite_hunter") && this.isOnTask(hunt) ? 3 : 1);
-    if (!hunt.eliteOf && hunt.eliteId && this.rng.nextDouble() < eliteChance) {
+    if (!this.dungeonRun && !hunt.eliteOf && hunt.eliteId && this.rng.nextDouble() < eliteChance) {
       t = this.content.monsters.get(hunt.eliteId) ?? hunt;
       if (t !== hunt) this.log(`An ${t.name.toLowerCase()} appears!`);
     }
@@ -2496,6 +2508,7 @@ export class EmberfallGame {
     this.log(`The ${m.name} is defeated! Loot: ${loot.join(", ")}.`);
     if (m.isBoss) this.say(`${m.name} is defeated! Loot: ${loot.join(", ")}.`);
     if (onTask) this.slayerKill(m);
+    if (this.dungeonRun) this.nextDungeonRoom();
     this.checkQuestProgress();
   }
 
@@ -3460,6 +3473,96 @@ export class EmberfallGame {
     if (this.autoAltar && this.activeBlessings.size > 0 && this.altarTier > 0) this.prayAtAltar(true);
   }
 
+  // ================================================================== dungeons
+
+  /** The dungeon you're in: which one, and which room you're on. */
+  dungeonRun: { id: string; room: number } | null = null;
+  readonly dungeonClears = new Map<string, number>();
+  /** Go straight back in after a clear. */
+  autoDungeon = true;
+
+  dungeonDef(id: string): DungeonDef | null {
+    return Dungeons.find(d => d.id === id) ?? null;
+  }
+
+  dungeonProblem(d: DungeonDef): string | null {
+    if (this.combatLevel < d.combatLevel) return `${d.name} needs combat level ${d.combatLevel}.`;
+    const r = this.content.regions.get(d.regionId);
+    if (r && this.regionProblem(r)) return this.regionProblem(r);
+    return this.fightProblem();
+  }
+
+  /** Enters a dungeon (travelling there first if needed). */
+  enterDungeon(id: string): boolean {
+    const d = this.dungeonDef(id);
+    if (!d) return false;
+    const problem = this.dungeonProblem(d);
+    if (problem) {
+      this.say(problem);
+      return false;
+    }
+    if (this.region.id !== d.regionId || this.isTraveling) return this.travelTo(d.regionId, { kind: "dungeon", id });
+    this.stopCombat(null);
+    this.dungeonRun = { id, room: 0 };
+    const first = d.rooms[0];
+    if (!this.startCombat(first)) {
+      this.dungeonRun = null;
+      return false;
+    }
+    this.say(`You descend into ${d.name}. ${d.rooms.length} rooms to the bottom.`);
+    return true;
+  }
+
+  setAutoDungeon(on: boolean): void {
+    this.autoDungeon = on;
+    this.touch();
+  }
+
+  private nextDungeonRoom(): void {
+    const run = this.dungeonRun!;
+    const d = this.dungeonDef(run.id)!;
+    run.room++;
+    if (run.room < d.rooms.length) {
+      this.huntTarget = this.content.monsters.get(d.rooms[run.room]) ?? this.huntTarget;
+      return;
+    }
+    this.openDungeonChest(d);
+    if (this.autoDungeon) {
+      run.room = 0;
+      this.huntTarget = this.content.monsters.get(d.rooms[0]) ?? this.huntTarget;
+      this.log(`You head back down into ${d.name}.`);
+    } else {
+      this.dungeonRun = null;
+      this.stopCombat(null);
+    }
+  }
+
+  private openDungeonChest(d: DungeonDef): void {
+    this.dungeonClears.set(d.id, (this.dungeonClears.get(d.id) ?? 0) + 1);
+    const luck = Math.max(0.5, 1 + 0.1 * this.mod(Ability.Luck) + this.passive(PassiveStat.DropChance));
+    const gold = Math.round(this.rng.next(d.gold[0], d.gold[1] + 1) * (1 + this.passive(PassiveStat.GoldFind)));
+    this.gold += gold;
+    const got = [`${fmt(gold)} gold`];
+    const total = d.loot.reduce((t, e) => t + e.weight, 0);
+    for (let i = 0; i < d.rolls; i++) {
+      let pick = this.rng.nextDouble() * total;
+      for (const e of d.loot) {
+        pick -= e.weight;
+        if (pick < 0) {
+          const n = this.rng.next(e.min, e.max + 1);
+          this.store(e.itemId, n, null);
+          got.push(`${n} x ${this.def(e.itemId)?.name ?? e.itemId}`);
+          break;
+        }
+      }
+    }
+    if (this.rng.nextDouble() < d.uniqueChance * luck) {
+      this.store(d.unique, 1, null);
+      got.push(`${this.def(d.unique)?.name} (unique!)`);
+    }
+    this.say(`${d.name} cleared (${this.dungeonClears.get(d.id)})! The chest holds: ${got.join(", ")}.`);
+  }
+
   // ================================================================== slayer
 
   slayerTask: { masterId: string; monsterId: string; left: number; total: number } | null = null;
@@ -3485,7 +3588,7 @@ export class EmberfallGame {
   slayerOptions(master: SlayerMaster): MonsterDef[] {
     const lvl = this.skills.level(SkillId.Slayer);
     return this.content.monsters.all.filter(m => {
-      if (m.eliteOf || this.slayerBlocks.has(m.id)) return false;
+      if (m.eliteOf || m.dungeon || this.slayerBlocks.has(m.id)) return false;
       if (m.isBoss && !(master.id === "ashen_ranger" && this.slayerUnlocks.has("boss_bounties"))) return false;
       if (!m.isBoss && (m.level < master.minLevel || m.level > master.maxLevel)) return false;
       if (slayerRequirement(m) > lvl || this.lockReason(m)) return false;
@@ -4043,6 +4146,7 @@ export class EmberfallGame {
     save.prayerPoints = this.prayerPoints;
     save.blessings = [...this.activeBlessings];
     save.autoOffer = this.autoOffer;
+    save.dungeons = { clears: [...this.dungeonClears].map(([id, n]) => ({ id, n })), auto: this.autoDungeon, run: this.dungeonRun ? { ...this.dungeonRun } : null };
     save.slayer = {
       task: this.slayerTask ? { ...this.slayerTask } : null, points: this.slayerPoints, streak: this.slayerStreak, done: this.slayerTasksDone,
       blocks: [...this.slayerBlocks], unlocks: [...this.slayerUnlocks], auto: this.autoSlayer,
@@ -4140,6 +4244,11 @@ export class EmberfallGame {
     for (const id of save.blessings ?? []) if (this.blessingDef(id) && this.activeBlessings.size < this.blessingSlots) this.activeBlessings.add(id);
     this.autoOffer = save.autoOffer ?? true;
     this.loadHouse(save.house);
+    this.dungeonClears.clear();
+    for (const x of save.dungeons?.clears ?? []) if (this.dungeonDef(x.id)) this.dungeonClears.set(x.id, Math.max(0, Math.floor(x.n)));
+    this.autoDungeon = save.dungeons?.auto ?? true;
+    const run = save.dungeons?.run;
+    this.dungeonRun = run && this.dungeonDef(run.id) ? { id: run.id, room: clamp(Math.floor(run.room), 0, this.dungeonDef(run.id)!.rooms.length - 1) } : null;
     const sl = save.slayer;
     const taskOk = sl?.task && this.content.monsters.get(sl.task.monsterId) && this.slayerMaster(sl.task.masterId);
     this.slayerTask = taskOk ? { ...sl!.task!, left: Math.max(1, Math.floor(sl!.task!.left)) } : null;

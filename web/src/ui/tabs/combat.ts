@@ -64,7 +64,7 @@ export class CombatTab implements Tab {
       const go = button("Travel", () => g.travelTo(region.id), "btn-small");
       this.regionHeads.push({ region, here, go });
       list.appendChild(el("div", "region-head", el("div", "list-heading", region.name), el("span", "muted", `Lv ${region.levels}`), here, go));
-      const monsters = g.content.monsters.all.filter(x => x.area === region.name && !x.eliteOf)
+      const monsters = g.content.monsters.all.filter(x => x.area === region.name && !x.eliteOf && !x.dungeon)
         .sort((x, y) => Number(x.isBoss) - Number(y.isBoss) || x.level - y.level);
       for (const m of monsters) {
         const elite = m.eliteId ? g.content.monsters.get(m.eliteId) : null;
