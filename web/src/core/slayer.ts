@@ -14,17 +14,19 @@ export interface SlayerMaster {
   /** Kills per task. */
   amount: [number, number];
   points: number;
+  /** Slayer tokens per finished task scale with this, the task's size and the creature's level. */
+  tokenRate: number;
   description: string;
 }
 
 export const SlayerMasters: readonly SlayerMaster[] = [
-  { id: "hale", name: "Warden Hale", regionId: "ashfield", combatLevel: 1, slayerLevel: 1, minLevel: 1, maxLevel: 22, amount: [15, 35], points: 2,
+  { id: "hale", name: "Warden Hale", regionId: "ashfield", combatLevel: 1, slayerLevel: 1, minLevel: 1, maxLevel: 22, amount: [15, 35], points: 2, tokenRate: 1,
     description: "The old watch captain keeps a list of every pest on the Ashfield road." },
-  { id: "brannoc", name: "Ser Brannoc", regionId: "cinderwood", combatLevel: 20, slayerLevel: 1, minLevel: 12, maxLevel: 42, amount: [25, 60], points: 6,
+  { id: "brannoc", name: "Ser Brannoc", regionId: "cinderwood", combatLevel: 20, slayerLevel: 1, minLevel: 12, maxLevel: 42, amount: [25, 60], points: 6, tokenRate: 1.5,
     description: "A knight-errant who pays well for culling the Cinderwood." },
-  { id: "vey", name: "Huntress Vey", regionId: "duskmire", combatLevel: 40, slayerLevel: 20, minLevel: 30, maxLevel: 65, amount: [35, 80], points: 12,
+  { id: "vey", name: "Huntress Vey", regionId: "duskmire", combatLevel: 40, slayerLevel: 20, minLevel: 30, maxLevel: 65, amount: [35, 80], points: 12, tokenRate: 2,
     description: "She hunts what hunts the marsh folk, and she's always short of help." },
-  { id: "ashen_ranger", name: "The Ashen Ranger", regionId: "ashen_wastes", combatLevel: 65, slayerLevel: 45, minLevel: 50, maxLevel: 99, amount: [50, 110], points: 20,
+  { id: "ashen_ranger", name: "The Ashen Ranger", regionId: "ashen_wastes", combatLevel: 65, slayerLevel: 45, minLevel: 50, maxLevel: 99, amount: [50, 110], points: 20, tokenRate: 3,
     description: "Nobody knows her name. She only takes on hunters who've proven themselves." },
 ];
 
@@ -63,6 +65,11 @@ export function familyOf(m: MonsterDef): CreatureFamily | null {
 /** How many task kills a boss of the task's kind counts for (the task's own monster always counts 1). */
 export const BossTaskKills = 5;
 
+/** Slayer tokens a finished task pays: more from tougher masters, bigger tasks and higher-level creatures (boss tasks pay ten times a kill). */
+export function slayerTokens(master: SlayerMaster, m: MonsterDef, total: number): number {
+  return Math.max(1, Math.round(total * m.level * master.tokenRate / 20 * (m.isBoss ? 10 : 1)));
+}
+
 // ------------------------------------------------------------------ Slayer locks and the trinket store
 
 /** Creatures only a trained slayer can fight at all, on a task or not. */
@@ -80,7 +87,7 @@ export interface SlayerTrinket {
   id: string;
   name: string;
   icon: string;
-  /** Gold per purchase (one, or a pack of `pack` for consumables). */
+  /** Slayer tokens per purchase (one, or a pack of `pack` for consumables). */
   price: number;
   slayerLevel: number;
   /** Used up (one per kill) rather than kept. */
@@ -92,28 +99,28 @@ export interface SlayerTrinket {
 }
 
 export const SlayerTrinkets: readonly SlayerTrinket[] = [
-  { id: "cold_iron_charm", name: "Cold iron charm", icon: "CIC", price: 3000, slayerLevel: 10, consumed: false, pack: 1, monsters: ["ember_sprite"],
+  { id: "cold_iron_charm", name: "Cold iron charm", icon: "CIC", price: 150, slayerLevel: 10, consumed: false, pack: 1, monsters: ["ember_sprite"],
     description: "Fire spirits can't bear cold iron. Without it, an ember sprite simply flickers out of reach." },
-  { id: "salt_pouch", name: "Pouch of salt", icon: "Slt", price: 250, slayerLevel: 15, consumed: true, pack: 50, monsters: ["mire_leech"],
+  { id: "salt_pouch", name: "Pouch of salt", icon: "Slt", price: 40, slayerLevel: 15, consumed: true, pack: 50, monsters: ["mire_leech"],
     description: "A pinch makes a mire leech let go for good. One is used up on every leech you kill." },
-  { id: "spirit_lantern", name: "Spirit lantern", icon: "SpL", price: 8000, slayerLevel: 22, consumed: false, pack: 1, monsters: ["will_o_wisp"],
+  { id: "spirit_lantern", name: "Spirit lantern", icon: "SpL", price: 300, slayerLevel: 22, consumed: false, pack: 1, monsters: ["will_o_wisp"],
     description: "Its pale flame shows where a wisp really is, not where it wants you to think it is." },
-  { id: "wax_earmuffs", name: "Wax earmuffs", icon: "Ear", price: 12000, slayerLevel: 28, consumed: false, pack: 1, monsters: ["duskmire_witch", "old_mother_gloam"],
+  { id: "wax_earmuffs", name: "Wax earmuffs", icon: "Ear", price: 400, slayerLevel: 28, consumed: false, pack: 1, monsters: ["duskmire_witch", "old_mother_gloam"],
     description: "Keeps out the hexes of the mire witches. Old Mother Gloam's shrieks too." },
-  { id: "cauterising_torch", name: "Cauterising torch", icon: "Tch", price: 20000, slayerLevel: 35, consumed: false, pack: 1, monsters: ["swamp_hydra"],
+  { id: "cauterising_torch", name: "Cauterising torch", icon: "Tch", price: 600, slayerLevel: 35, consumed: false, pack: 1, monsters: ["swamp_hydra"],
     description: "Burn the stumps or the heads grow back. A hydra can't be finished without one." },
-  { id: "unmaking_chisel", name: "Unmaking chisel", icon: "Chs", price: 30000, slayerLevel: 40, consumed: false, pack: 1,
+  { id: "unmaking_chisel", name: "Unmaking chisel", icon: "Chs", price: 800, slayerLevel: 40, consumed: false, pack: 1,
     monsters: ["ironhide_golem", "obsidian_sentinel", "glass_colossus"],
     description: "Chips out the rune that holds a construct together. They keep getting up without it." },
-  { id: "ash_respirator", name: "Ash respirator", icon: "Rsp", price: 35000, slayerLevel: 45, consumed: false, pack: 1, monsters: ["dust_wraith", "ash_ghoul"],
+  { id: "ash_respirator", name: "Ash respirator", icon: "Rsp", price: 1000, slayerLevel: 45, consumed: false, pack: 1, monsters: ["dust_wraith", "ash_ghoul"],
     description: "Wraiths and ghouls of the Wastes choke the unmasked with grave ash." },
-  { id: "holy_water", name: "Holy water", icon: "HW", price: 2000, slayerLevel: 50, consumed: true, pack: 50, monsters: ["bone_knight", "ashen_revenant", "malgrith"],
+  { id: "holy_water", name: "Holy water", icon: "HW", price: 150, slayerLevel: 50, consumed: true, pack: 50, monsters: ["bone_knight", "ashen_revenant", "malgrith"],
     description: "Lays the restless dead to rest for good. One flask is used on every kill." },
-  { id: "polished_buckler", name: "Polished buckler", icon: "Mir", price: 45000, slayerLevel: 50, consumed: false, pack: 1, monsters: ["sand_basilisk"],
+  { id: "polished_buckler", name: "Polished buckler", icon: "Mir", price: 1500, slayerLevel: 50, consumed: false, pack: 1, monsters: ["sand_basilisk"],
     description: "Fight the basilisk in its reflection, never meeting its eyes." },
-  { id: "grounding_rod", name: "Grounding rod", icon: "Rod", price: 50000, slayerLevel: 55, consumed: false, pack: 1, monsters: ["vyrnax"],
+  { id: "grounding_rod", name: "Grounding rod", icon: "Rod", price: 2000, slayerLevel: 55, consumed: false, pack: 1, monsters: ["vyrnax"],
     description: "Draws Vyrnax's lightning into the earth instead of you." },
-  { id: "dragonfire_ward", name: "Dragonfire ward", icon: "DFW", price: 100000, slayerLevel: 60, consumed: false, pack: 1,
+  { id: "dragonfire_ward", name: "Dragonfire ward", icon: "DFW", price: 3000, slayerLevel: 60, consumed: false, pack: 1,
     monsters: ["magma_drake", "elder_magma_drake", "cinder_wyrm", "ignaros"],
     description: "A charm of drake scale and frost-iron. Without it, dragonfire burns straight through any armour." },
 ];

@@ -108,7 +108,7 @@ export interface SaveData {
   pets?: string[];
   tutorial?: { done: string[]; dismissed: boolean };
   dungeons?: { clears: { id: string; n: number }[]; auto: boolean; run: { id: string; room: number } | null };
-  slayer?: { task: { masterId: string; monsterId: string; left: number; total: number } | null; points: number; streak: number; done: number;
+  slayer?: { task: { masterId: string; monsterId: string; left: number; total: number } | null; points: number; tokens?: number; streak: number; done: number;
     blocks: string[]; unlocks: string[]; auto: boolean };
   house?: { tier: number; rooms: { room: string; builds: Record<string, number> }[]; graceLeft: number; graceTier: number; autoAltar: boolean };
   bonfireLeft?: number;

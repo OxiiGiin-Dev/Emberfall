@@ -22,9 +22,9 @@ export class SlayerTab implements Tab {
   refresh(): void {
     const g = this.app.game;
     const t = g.slayerTask;
-    const key = [JSON.stringify(t), g.slayerPoints, g.slayerStreak, g.skills.level(SkillId.Slayer), g.combatLevel, g.autoSlayer,
+    const key = [JSON.stringify(t), g.slayerPoints, g.slayerTokens, g.slayerStreak, g.skills.level(SkillId.Slayer), g.combatLevel, g.autoSlayer,
       [...g.slayerBlocks].join(), [...g.slayerUnlocks].join(), g.inCombat, g.combatTarget?.id, g.isTraveling, g.region.id,
-      Math.floor(g.gold / 1000), SlayerTrinkets.map(x => g.countAnywhere(x.id)).join()].join("|");
+      SlayerTrinkets.map(x => g.countAnywhere(x.id)).join()].join("|");
     if (key === this.key) return;
     this.key = key;
     this.root.replaceChildren(this.taskPanel(g), this.mastersPanel(g), this.storePanel(g), this.rewardsPanel(g));
@@ -43,9 +43,9 @@ export class SlayerTab implements Tab {
     auto.addEventListener("change", () => g.setAutoSlayer(auto.checked));
     const panel = el("div", "panel",
       el("div", "panel-head", el("div", "panel-title", "Slayer task"),
-        el("span", "points-label", `${fmt(g.slayerPoints)} points`), el("span", "muted", `Streak ${g.slayerStreak} · ${fmt(g.slayerTasksDone)} tasks done`)));
+        el("span", "points-label", `${fmt(g.slayerPoints)} points · ${fmt(g.slayerTokens)} tokens`), el("span", "muted", `Streak ${g.slayerStreak} · ${fmt(g.slayerTasksDone)} tasks done`)));
     if (!t) {
-      panel.append(el("div", "muted", "No task. Pick a slayer master below. Every kill on task gives Slayer XP equal to the monster's HP; each finished task pays points, with big bonuses every 10th task in a row."));
+      panel.append(el("div", "muted", "No task. Pick a slayer master below. Every kill on task gives Slayer XP equal to the monster's HP; each finished task pays points (big bonuses every 10th task in a row) and slayer tokens for the store, more from tougher masters and creatures."));
     } else {
       const m = g.content.monsters.get(t.monsterId)!;
       const master = g.slayerMaster(t.masterId)!;
@@ -63,8 +63,7 @@ export class SlayerTab implements Tab {
             ? `${kind}: any ${kind.toLowerCase()} boss you kill counts for ${BossTaskKills} toward this task.` : ""));
         })(),
         el("div", "muted", (() => {
-          const r = g.slayerCompletionReward(t);
-          return `Finishing pays ${master.points} points (more on streaks), ${fmt(r.xp)} bonus Slayer XP and ${fmt(r.gold)} gold, on top of the Slayer XP from each kill.`;
+          return `Finishing pays ${master.points} points (more on streaks) and ${fmt(g.slayerTaskTokens(t))} slayer tokens for the store.`;
         })()),
         el("div", "button-row", fight, el("label", "muted", auto, " When a task is done, take the next from the same master and go fight it")));
     }
@@ -98,7 +97,7 @@ export class SlayerTab implements Tab {
       const have = g.countAnywhere(t.id);
       const problem = g.slayerTrinketProblem(t);
       const owned = !t.consumed && have > 0;
-      const b = button(owned ? "Owned" : `Buy${t.pack > 1 ? " " + t.pack : ""} (${fmt(t.price)} gold)`, () => g.buySlayerTrinket(t.id), "btn-small");
+      const b = button(owned ? "Owned" : `Buy${t.pack > 1 ? " " + t.pack : ""} (${fmt(t.price)} tokens)`, () => g.buySlayerTrinket(t.id), "btn-small");
       b.disabled = !!problem;
       const foes = t.monsters.map(id => g.content.monsters.get(id)).filter(m => m).map(m => {
         const lock = slayerLock(m!);
@@ -110,8 +109,8 @@ export class SlayerTab implements Tab {
           el("div", "io", `Slayer ${t.slayerLevel}${t.consumed ? ` · one used per kill · you have ${fmt(have)}` : ""}`)),
         el("div", "card-buttons", b)));
     }
-    return el("div", "panel", el("div", "panel-title", "Slayer store"), grid,
-      el("div", "hint", "Some creatures can only be fought by a trained slayer, and some need the right trinket in your bank, on a task or not. Trinkets aren't needed in dungeons."));
+    return el("div", "panel", el("div", "panel-head", el("div", "panel-title", "Slayer store"), el("span", "points-label", `${fmt(g.slayerTokens)} tokens`)), grid,
+      el("div", "hint", "Some creatures can only be fought by a trained slayer, and some need the right trinket in your bank, on a task or not. Trinkets aren't needed in dungeons. Tokens come from finishing tasks: more from tougher masters, bigger tasks and higher-level creatures."));
   }
 
   private rewardsPanel(g: EmberfallGame): HTMLElement {

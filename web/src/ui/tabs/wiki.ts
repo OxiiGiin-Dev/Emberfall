@@ -265,10 +265,11 @@ export class WikiTab implements Tab {
       })),
     ]);
     this.add("Combat", "slayer", "Slayer", () => [
-      p("Take a task from a slayer master on the Slayer tab: kill a number of one monster (its elites count too, and so do bosses of the same kind). Every kill on task gives Slayer XP equal to the monster's HP. Finishing a task pays a bonus of a quarter of that again in Slayer XP, a purse of gold (25 per master point, triple for bosses) and points; every 10th task in a row pays 5x, every 50th 15x and every 100th 25x. With auto on, you take the next task from the same master and head straight for it."),
+      p("Take a task from a slayer master on the Slayer tab: kill a number of one monster (its elites count too, and so do bosses of the same kind). Every kill on task gives Slayer XP equal to the monster's HP. Finishing a task pays slayer tokens (spent at the slayer store) and points; every 10th task in a row pays 5x, every 50th 15x and every 100th 25x. With auto on, you take the next task from the same master and head straight for it."),
       p("Masters only assign monsters up to 20 levels above your Slayer level, in regions you can enter, and not ones still locked behind a quest. Bosses come from the Ashen Ranger once you've bought Boss bounties."),
-      table(["Master", "Region", "Needs", "Monster levels", "Kills", "Points"], SlayerMasters.map(m => [m.name, c.regions.get(m.regionId)?.name ?? m.regionId,
-        `combat ${m.combatLevel}${m.slayerLevel > 1 ? `, Slayer ${m.slayerLevel}` : ""}`, `${m.minLevel}-${m.maxLevel}`, `${m.amount[0]}-${m.amount[1]}`, m.points])),
+      p("Tokens per task = kills x creature level x the master's rate / 20 (boss tasks x10)."),
+      table(["Master", "Region", "Needs", "Monster levels", "Kills", "Points", "Token rate"], SlayerMasters.map(m => [m.name, c.regions.get(m.regionId)?.name ?? m.regionId,
+        `combat ${m.combatLevel}${m.slayerLevel > 1 ? `, Slayer ${m.slayerLevel}` : ""}`, `${m.minLevel}-${m.maxLevel}`, `${m.amount[0]}-${m.amount[1]}`, m.points, `x${m.tokenRate}`])),
       table(["Reward", "Points", "Slayer", "What it does"], SlayerRewards.map(r => [r.name, r.cost, r.slayerLevel, r.description])),
       p(`You can block up to ${MaxSlayerBlocks} monsters at once and unblock them for free.`),
       h("Creature kinds"),
@@ -279,7 +280,7 @@ export class WikiTab implements Tab {
       table(["Creature", "Slayer", "Trinket"], c.monsters.all.filter(m => !m.eliteOf && (slayerLock(m) || SlayerTrinkets.some(t => t.monsters.includes(m.id))))
         .sort((a, b) => slayerLock(a) - slayerLock(b) || a.level - b.level)
         .map(m => [m.name, slayerLock(m) || "-", SlayerTrinkets.find(t => t.monsters.includes(m.id))?.name ?? "-"])),
-      table(["Trinket", "Price", "Slayer", "Notes"], SlayerTrinkets.map(t => [t.name, `${fmt(t.price)} gold${t.pack > 1 ? ` for ${t.pack}` : ""}`, t.slayerLevel, t.consumed ? "Used up per kill" : "Kept"])),
+      table(["Trinket", "Price", "Slayer", "Notes"], SlayerTrinkets.map(t => [t.name, `${fmt(t.price)} tokens${t.pack > 1 ? ` for ${t.pack}` : ""}`, t.slayerLevel, t.consumed ? "Used up per kill" : "Kept"])),
     ]);
     this.add("Combat", "dots", "Damage over time", () => [
       p("Some attacks keep hurting after they land. Damage over time ticks every 2 seconds, on you and on monsters."),

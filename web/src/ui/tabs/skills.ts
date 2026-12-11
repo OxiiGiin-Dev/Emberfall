@@ -135,7 +135,7 @@ export class SkillsTab implements Tab {
         clear(this.list);
         this.activityRows = [];
         this.builtFor = s;
-        this.list.append(el("div", "muted", "Slayer trains by killing monsters on a task from a slayer master: XP equal to each monster's HP, and points for every finished task."),
+        this.list.append(el("div", "muted", "Slayer trains by killing monsters on a task from a slayer master: XP equal to each monster's HP, and points and slayer tokens for every finished task."),
           el("div", "button-row", button("Open the Slayer tab", () => this.app.show("slayer"), "btn-primary")));
       }
       return;

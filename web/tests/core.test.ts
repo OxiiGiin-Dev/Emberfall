@@ -1691,8 +1691,10 @@ describe("slayer", () => {
     expect(game.slayerFightProblem(content.monsters.get("mire_leech")!)).toContain("Slayer 15");
     game.skills.addXp(SkillId.Slayer, XpTable.xpForLevel(15));
     expect(game.slayerFightProblem(content.monsters.get("mire_leech")!)).toContain("pouch of salt");
-    game.gold = 1000;
+    expect(game.buySlayerTrinket("salt_pouch")).toBe(false); // no tokens
+    game.slayerTokens = 1000;
     expect(game.buySlayerTrinket("salt_pouch")).toBe(true);
+    expect(game.slayerTokens).toBe(960);
     expect(game.bank.count("salt_pouch")).toBe(50);
     expect(game.buySlayerTrinket("spirit_lantern")).toBe(false); // Slayer 22
     expect(game.startCombat("mire_leech")).toBe(true);
@@ -1719,13 +1721,15 @@ describe("slayer", () => {
     const game = ready(22);
     game.takeSlayerTask("hale");
     game.slayerTask!.left = 1;
-    const bonus = game.slayerCompletionReward(game.slayerTask!);
-    expect(bonus.xp).toBeGreaterThan(0);
+    const tokens = game.slayerTaskTokens(game.slayerTask!);
+    expect(tokens).toBeGreaterThan(0);
+    const gold = game.gold;
     game.fightSlayerTask();
     for (let i = 0; i < 60 && game.slayerTasksDone === 0; i++) game.tick(5);
     expect(game.slayerTasksDone).toBe(1);
     expect(game.slayerPoints).toBe(2);
-    expect(game.gold).toBeGreaterThanOrEqual(50); // the completion purse
+    expect(game.slayerTokens).toBe(tokens);
+    expect(game.gold - gold).toBeLessThan(200); // just the kill's own gold, no purse
     expect(game.slayerTask).not.toBeNull();
     game.tick(120);
     expect(game.inCombat || game.isTraveling).toBe(true);
@@ -1735,6 +1739,7 @@ describe("slayer", () => {
     const game = ready(23);
     game.takeSlayerTask("hale");
     game.slayerPoints = 1000;
+    game.slayerTokens = 345;
     const blocked = game.slayerTask!.monsterId;
     expect(game.buySlayerReward("block")).toBe(true);
     expect(game.slayerBlocks.has(blocked)).toBe(true);
@@ -1747,6 +1752,7 @@ describe("slayer", () => {
     expect(game.bank.count("slayers_mask")).toBe(1);
     const copy = roundTrip(game, 4);
     expect(copy.slayerPoints).toBe(game.slayerPoints);
+    expect(copy.slayerTokens).toBe(game.slayerTokens);
     expect(copy.slayerBlocks.has(blocked)).toBe(true);
     expect(copy.slayerUnlocks.has("coin_purse")).toBe(true);
     expect(copy.slayerTask!.monsterId).toBe(game.slayerTask!.monsterId);

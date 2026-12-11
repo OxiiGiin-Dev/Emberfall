@@ -16,7 +16,7 @@ import { BossMechanic } from "./bosses";
 import { DungeonDef, Dungeons } from "./dungeons";
 import { PetDef, Pets, SkillPetHours } from "./pets";
 import { TutorialStep, TutorialSteps } from "./tutorial";
-import { BossTaskKills, MaxSlayerBlocks, SlayerMaster, SlayerMasters, SlayerRewards, SlayerTrinket, SlayerTrinkets, familyOf, slayerLock, slayerRequirement, streakMultiplier, trinketFor } from "./slayer";
+import { BossTaskKills, slayerTokens, MaxSlayerBlocks, SlayerMaster, SlayerMasters, SlayerRewards, SlayerTrinket, SlayerTrinkets, familyOf, slayerLock, slayerRequirement, streakMultiplier, trinketFor } from "./slayer";
 import { Dot, DotInfo, DotKind, SpellBurns, addDot, describeDots, makeDot, nextDotTick, tickDots } from "./dots";
 import { Altar, BuildCost, HouseBonus, HouseRegion, HouseTierDef, HouseTiers, RoomDef, Rooms, BuildTierDef, HotspotDef } from "./house";
 import { ImbueCost, ImbueEffects, imbueCost, imbuePower, imbuedId, isImbuable } from "./jewellery";
@@ -202,6 +202,7 @@ export class EmberfallGame {
     this.tutorialDismissed = false;
     this.slayerTask = null;
     this.slayerPoints = 0;
+    this.slayerTokens = 0;
     this.slayerStreak = 0;
     this.slayerTasksDone = 0;
     this.slayerBlocks.clear();
@@ -3728,6 +3729,8 @@ export class EmberfallGame {
 
   slayerTask: { masterId: string; monsterId: string; left: number; total: number } | null = null;
   slayerPoints = 0;
+  /** Spent at the slayer store. */
+  slayerTokens = 0;
   slayerStreak = 0;
   slayerTasksDone = 0;
   readonly slayerBlocks = new Set<string>();
@@ -3767,7 +3770,7 @@ export class EmberfallGame {
   slayerTrinketProblem(t: SlayerTrinket): string | null {
     if (this.skills.level(SkillId.Slayer) < t.slayerLevel) return `Needs Slayer ${t.slayerLevel}.`;
     if (!t.consumed && this.countAnywhere(t.id) > 0) return "You already have one.";
-    if (this.gold < t.price) return `Needs ${fmt(t.price)} gold.`;
+    if (this.slayerTokens < t.price) return `Needs ${fmt(t.price)} slayer tokens (you have ${fmt(this.slayerTokens)}).`;
     if (!this.bank.canAdd(t.id)) return "Your bank is full.";
     return null;
   }
@@ -3781,7 +3784,7 @@ export class EmberfallGame {
       this.say(problem);
       return false;
     }
-    this.gold -= t.price;
+    this.slayerTokens -= t.price;
     this.bank.add(t.id, t.pack);
     this.say(`Bought ${t.pack > 1 ? t.pack + " x " : "a "}${t.name.toLowerCase()}.`);
     this.touch();
@@ -3853,20 +3856,19 @@ export class EmberfallGame {
     this.slayerTasksDone++;
     const points = Math.round(master.points * streakMultiplier(this.slayerStreak) * (this.slayerUnlocks.has("bigger_bounties") ? 1.5 : 1));
     this.slayerPoints += points;
-    const reward = this.slayerCompletionReward(task);
-    this.gainSkillXp(SkillId.Slayer, reward.xp);
-    this.gold += reward.gold;
+    const tokens = this.slayerTaskTokens(task);
+    this.slayerTokens += tokens;
     this.slayerTask = null;
-    this.say(`Slayer task complete! +${points} points, +${fmt(reward.xp * this.xpMultiplier)} bonus Slayer XP and ${fmt(reward.gold)} gold (streak ${this.slayerStreak}).`);
+    this.say(`Slayer task complete! +${points} points and ${fmt(tokens)} slayer tokens (streak ${this.slayerStreak}).`);
     this.rollPet({ kind: "slayer" }, 0);
     if (this.autoSlayer && this.takeSlayerTask(master.id, true)) this.pendingSlayerFight = true;
   }
 
-  /** What finishing a task pays besides points: a quarter of the task's kill XP as bonus Slayer XP, and a gold purse. */
-  slayerCompletionReward(task: { masterId: string; monsterId: string; total: number }): { xp: number; gold: number } {
+  /** Slayer tokens a task pays when it's finished (for the slayer store). */
+  slayerTaskTokens(task: { masterId: string; monsterId: string; total: number }): number {
     const m = this.content.monsters.get(task.monsterId);
     const master = this.slayerMaster(task.masterId);
-    return { xp: Math.round(task.total * (m?.hitpoints ?? 0) * 0.25), gold: (master?.points ?? 0) * 25 * (m?.isBoss ? 3 : 1) };
+    return m && master ? slayerTokens(master, m, task.total) : 0;
   }
 
   slayerRewardProblem(id: string): string | null {
@@ -4371,7 +4373,7 @@ export class EmberfallGame {
     save.mastery = [...this.masteryXp].map(([id, xp]) => ({ id, xp }));
     save.dungeons = { clears: [...this.dungeonClears].map(([id, n]) => ({ id, n })), auto: this.autoDungeon, run: this.dungeonRun ? { ...this.dungeonRun } : null };
     save.slayer = {
-      task: this.slayerTask ? { ...this.slayerTask } : null, points: this.slayerPoints, streak: this.slayerStreak, done: this.slayerTasksDone,
+      task: this.slayerTask ? { ...this.slayerTask } : null, points: this.slayerPoints, tokens: this.slayerTokens, streak: this.slayerStreak, done: this.slayerTasksDone,
       blocks: [...this.slayerBlocks], unlocks: [...this.slayerUnlocks], auto: this.autoSlayer,
     };
     save.house = {
@@ -4485,6 +4487,7 @@ export class EmberfallGame {
     const taskOk = sl?.task && this.content.monsters.get(sl.task.monsterId) && this.slayerMaster(sl.task.masterId);
     this.slayerTask = taskOk ? { ...sl!.task!, left: Math.max(1, Math.floor(sl!.task!.left)) } : null;
     this.slayerPoints = Math.max(0, Math.floor(sl?.points ?? 0));
+    this.slayerTokens = Math.max(0, Math.floor(sl?.tokens ?? 0));
     this.slayerStreak = Math.max(0, Math.floor(sl?.streak ?? 0));
     this.slayerTasksDone = Math.max(0, Math.floor(sl?.done ?? 0));
     this.slayerBlocks.clear();
