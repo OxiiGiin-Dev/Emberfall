@@ -20,10 +20,11 @@ import {
   AttunementSlots, Condition, ConditionNames, CurseChance, CursedPrefix, DamageType, DamageTypeNames, DeathSaveDC, ElementalGear,
   EncounterChance, Encounters, ExtraAttunementLevel, Factions, FactionRanks, IdentifyBaseDC, IdentifyCooldownSeconds, InspireUse, LegendaryActionChance,
   MaxInspiration, MinEncounterTrip, RemoveCursePrayer, RepGoldPerRank, RepPerAction, RepPerDungeon, RepPerEncounter, RepPerQuest, RepPerSlayerTask,
-  RepXpPerRank, SageFeeShare, SpellTypes, StabiliseShare, UnidentifiedPrefix,
-  conditionAttackOf, factionRank, isUniqueText, legendaryCount, typeMultiplier, AreaSpells, BossMinions, CleaveShare, PackChance, PackFamilies,
+  RepXpPerRank, SageFeeShare, StabiliseShare, UnidentifiedPrefix,
+  conditionAttackOf, factionRank, isUniqueText, legendaryCount, typeMultiplier, BossMinions, CleaveShare, PackChance, PackFamilies,
 } from "./dnd";
 import { FactionReward, FactionRewards } from "./endgame";
+import { ControlRetrySeconds, MirrorImageChance, MirrorImages, SpellExtras } from "./spellbook";
 import { AncestryChangeFactor, Ancestries, AncestryDef, ClassChangeCostPerLevel, ClassChangeMinimum, ClassDef, Classes } from "./classes";
 import { CharismaDiscount, DemandBonus, MarkUp, Markets, MaxDiscount, RankDiscount, demandOf, marketFor } from "./market";
 import { DangerBonusPerLevel, MaxDangerBonus, MaxStreakBonus, StreakBonusPerKill } from "./dnd";
@@ -1009,7 +1010,7 @@ export class EmberfallGame {
   }
 
   get manaRegen(): number {
-    return Math.max(0.2, 0.5 + 0.06 * this.skills.level(SkillId.Magic) + 0.25 * this.mod(Ability.Wisdom) + this.passive(PassiveStat.ManaRegen));
+    return Math.max(0.2, 0.5 + 0.05 * this.skills.level(SkillId.Magic) + 0.25 * this.mod(Ability.Wisdom) + this.passive(PassiveStat.ManaRegen));
   }
 
   /** Heaviest armour category worn. */
@@ -1041,7 +1042,8 @@ export class EmberfallGame {
       + Math.floor(this.skills.level(SkillId.Defense) / 10) + this.passiveInt(PassiveStat.ArmorClass)
       + (this.isActive(ActiveSkills.Shield) ? 5 : 0) + (this.unarmedStance === 2 ? 2 : 0) - this.curseStacks
       // Mage Armour: casting without heavy armour on.
-      + (this.style === CombatStyle.Magic && this.heaviestArmour !== ArmourWeight.Heavy ? 3 : 0);
+      + (this.style === CombatStyle.Magic && this.heaviestArmour !== ArmourWeight.Heavy ? 3 : 0)
+      + (this.spellBuffUp("shield_of_faith") ? 2 : 0);
   }
 
   /** Saving throw bonus: ability modifier + Defense proficiency. */
@@ -1112,7 +1114,8 @@ export class EmberfallGame {
   }
 
   get damageReduction(): number {
-    return clamp(0.01 * this.mod(Ability.Constitution) + this.passive(PassiveStat.DamageReduction) + (this.unarmedStance === 2 ? 0.1 : 0), 0, 0.5);
+    return clamp(0.01 * this.mod(Ability.Constitution) + this.passive(PassiveStat.DamageReduction) + (this.unarmedStance === 2 ? 0.1 : 0)
+      + (this.spellBuffUp("stoneskin") ? 0.15 : 0), 0, 0.6);
   }
 
   get evasion(): number {
@@ -1121,7 +1124,7 @@ export class EmberfallGame {
   }
 
   get attackSpeed(): number {
-    return Math.max(0.5, 1 + 0.03 * this.mod(Ability.Agility) + this.passive(PassiveStat.AttackSpeed));
+    return Math.max(0.5, 1 + 0.03 * this.mod(Ability.Agility) + this.passive(PassiveStat.AttackSpeed) + (this.spellBuffUp("haste") ? 0.3 : 0));
   }
 
   /** How many d20 faces crit: 1 (20 only), +1 per Perception modifier, up to 5 (16-20). */
@@ -2130,6 +2133,9 @@ export class EmberfallGame {
     this.monsterConditions.clear();
     this.adds.length = 0;
     this.relentlessUsed = false;
+    this.spellBuffs.clear();
+    this.supportRetry.clear();
+    this.mirrorImages = 0;
     this.bankLootBag(true);
     this.killStreak = 0;
     this.dying = false;
@@ -2223,6 +2229,7 @@ export class EmberfallGame {
   private addAttack(a: { def: MonsterDef; hp: number; timer: number }): void {
     const m = a.def;
     if (this.attackFamiliar(m)) return;
+    if (this.mirrorImageTakes(m)) return;
     if (!this.playerConditions.has(Condition.Restrained) && !this.dying && this.rng.nextDouble() < this.evasion) {
       this.log(`You dodge the ${m.name}'s attack.`);
       return;
@@ -2426,6 +2433,7 @@ export class EmberfallGame {
       this.log(`You're charmed by the ${this.combatTarget!.name} and can't bring yourself to attack.`);
       return;
     }
+    if (this.castSupportSpell()) return;
     const style = this.style;
     if (style === CombatStyle.Ranged && !this.spendArrow()) {
       this.stopCombat("You've run out of arrows. You retreat.");
@@ -2571,7 +2579,7 @@ export class EmberfallGame {
 
   /** The spell you'll cast: your chosen one if you know it and can afford it, otherwise Ember Bolt. Null when you can't afford even that. */
   get activeSpell(): SpellDef | null {
-    const cantrip = this.content.spells.cantrip;
+    const cantrip = this.bestCantrip;
     let chosen = this.content.spells.get(this.selectedSpellId);
     if (!chosen || this.skills.level(SkillId.Magic) < chosen.level) chosen = cantrip;
     if (chosen && this.mana < chosen.mana) chosen = cantrip;
@@ -2580,9 +2588,19 @@ export class EmberfallGame {
     return chosen;
   }
 
+  /** The cantrip you fall back on without mana or sigils: the highest you know that you can cast. */
+  get bestCantrip(): SpellDef | null {
+    const magic = this.skills.level(SkillId.Magic);
+    let best = this.content.spells.cantrip;
+    for (const s of this.content.spells.all)
+      if (s.isCantrip && !s.support && s.level <= magic && (!best || s.level > best.level) && (!s.sigil || this.countAnywhere(s.sigil) > 0)) best = s;
+    return best;
+  }
+
   selectSpell(spellId: string): boolean {
     const s = this.content.spells.get(spellId);
     if (!s) return false;
+    if (s.support) return this.setSupportSpell(0, s.id);
     if (this.skills.level(SkillId.Magic) < s.level) {
       this.say(`${s.name} needs Magic level ${s.level}.`);
       return false;
@@ -2603,20 +2621,27 @@ export class EmberfallGame {
     }
 
     const attackBonus = this.toHit(CombatStyle.Magic) + this.buffAttackBonus();
-    const flat = this.damageBonus(CombatStyle.Magic);
+    // Cantrips add only half your spell damage bonus (they are free, after all).
+    const flat = spell.isCantrip ? Math.floor(this.damageBonus(CombatStyle.Magic) / 2) : this.damageBonus(CombatStyle.Magic);
     let total = 0;
     const parts: string[] = [];
+    const extra = SpellExtras[spell.id];
+    // Cantrips gain a die at Magic 30, 60 and 90.
+    const dice = spell.diceCount + (spell.isCantrip ? Math.floor(this.skills.level(SkillId.Magic) / 30) : 0);
     for (let i = 0; i < spell.hits; i++) {
-      let dmg = Dice.roll(this.rng, spell.diceCount, spell.diceSides) + spell.perHitBonus + (i === 0 ? flat : 0);
+      let dmg = Dice.roll(this.rng, dice, spell.diceSides) + spell.perHitBonus + (i === 0 ? flat : 0);
       let crit = false;
-      if (spell.saveForHalf) {
+      if (spell.saveForHalf || spell.saveNegates) {
         const s = this.monsterSave(this.spellSaveDC);
         if (s.saved) {
-          dmg = Math.trunc(dmg / 2);
+          dmg = spell.saveNegates ? 0 : Math.trunc(dmg / 2);
           parts.push(`saved (${s.text})`);
         } else {
           parts.push(`failed save (${s.text})`);
-          if (spell.id === "thunderburst" && i === 0) this.monsterConditions.set(Condition.Prone, 4);
+          if (extra?.inflicts && i === 0 && this.monsterAlive) {
+            this.monsterConditions.set(extra.inflicts.condition, extra.inflicts.seconds);
+            parts.push(ConditionNames[extra.inflicts.condition].toLowerCase());
+          }
         }
       } else if (!spell.autoHit) {
         const r = this.rollAttack(attackBonus, this.targetAC);
@@ -2630,6 +2655,11 @@ export class EmberfallGame {
           this.monsterConditions.set(Condition.Restrained, 3);
           parts.push("frozen in place");
         }
+        if (extra?.inflicts && i === 0 && (!extra.inflicts.save || !this.monsterSave(this.spellSaveDC).saved)) {
+          this.monsterConditions.set(extra.inflicts.condition, extra.inflicts.seconds);
+          parts.push(ConditionNames[extra.inflicts.condition].toLowerCase());
+        }
+        if (spell.id === "shocking_grasp") this.monsterTimer += 0.5;
       }
       if (crit) dmg = Math.round(dmg * this.critDamage);
       total += Math.max(0, dmg);
@@ -2640,7 +2670,7 @@ export class EmberfallGame {
       parts.push(`hex +${d}`);
     }
 
-    const type = SpellTypes[spell.id] ?? DamageType.Physical;
+    const type = extra?.type ?? DamageType.Physical;
     const typeMult = typeMultiplier(t, type);
     if (typeMult !== 1 && total > 0) parts.push(`${DamageTypeNames[type].toLowerCase()}: ${typeMult > 1 ? "weak" : "resisted"}`);
     total = Math.round(total * this.styleMultiplier(CombatStyle.Magic) * this.damageMultiplier * typeMult);
@@ -2650,7 +2680,12 @@ export class EmberfallGame {
       return;
     }
     this.log(`Your ${spell.name} hits the ${t.name} for ${total}${detail}.`);
-    if (AreaSpells.has(spell.id) && typeMult > 0) this.splash(Math.round(total / typeMult), type, `Your ${spell.name}`);
+    if (extra?.area && typeMult > 0) this.splash(Math.round(total / typeMult), type, `Your ${spell.name}`);
+    if (extra?.drain) {
+      const heal = Math.max(1, Math.round(Math.min(total, this.monsterHp) * extra.drain));
+      this.playerHp = Math.min(this.maxHitpoints, this.playerHp + heal);
+      this.log(`${spell.name}: you drain ${heal} HP.`);
+    }
     this.dealDamage(CombatStyle.Magic, total, spell.hits > 1);
     const burn = SpellBurns[spell.id];
     if (burn && this.monsterAlive && this.rng.nextDouble() < burn.chance)
@@ -2807,6 +2842,7 @@ export class EmberfallGame {
       return;
     }
     if (this.attackFamiliar(m)) return;
+    if (this.mirrorImageTakes(m)) return;
     if (!this.playerConditions.has(Condition.Restrained) && !this.dying && this.rng.nextDouble() < this.evasion) {
       this.log(`You dodge the ${m.name}'s attack.`);
       return;
@@ -3144,7 +3180,12 @@ export class EmberfallGame {
   /** True if one of your feats grants this ability. */
   hasActiveSkill(id: string): boolean {
     const f = this.content.feats.forActiveSkill(id);
-    return !!f && this.feats.hasFeat(f.id);
+    return (!!f && this.feats.hasFeat(f.id)) || this.classGrants(id);
+  }
+
+  /** A class action: your class has reached the feature that grants this active skill. */
+  classGrants(id: string): boolean {
+    return !!this.classDef?.features.some(f => f.actives?.includes(id) && this.character.level >= f.level);
   }
 
   get unlockedActiveSkills(): ActiveSkillDef[] {
@@ -4030,6 +4071,7 @@ export class EmberfallGame {
     this.retreatWhenOutOfFood = true;
     this.classId = "";
     this.ancestryId = "";
+    this.supportSpells.length = 0;
     this.lootLostTotal = 0;
     Object.assign(this.counters, { defeats: 0, lootBanks: 0, summons: 0, marketDeals: 0, encounters: 0 });
     this.autoResummon = true;
@@ -4058,7 +4100,7 @@ export class EmberfallGame {
 
   /** The damage type your current attacks add (for display). */
   get attackDamageType(): DamageType {
-    if (this.style === CombatStyle.Magic) return SpellTypes[this.activeSpell?.id ?? ""] ?? DamageType.Physical;
+    if (this.style === CombatStyle.Magic) return SpellExtras[this.activeSpell?.id ?? ""]?.type ?? DamageType.Physical;
     const id = this.style === CombatStyle.Ranged ? this.equipment.get(EquipSlot.Ammo) : this.equipment.get(EquipSlot.MainHand);
     return id && ElementalGear[id] ? ElementalGear[id][0] : DamageType.Physical;
   }
@@ -4066,6 +4108,11 @@ export class EmberfallGame {
   // ------------------------------------------------------------------ conditions
 
   private tickConditions(seconds: number): void {
+    for (const map of [this.spellBuffs, this.supportRetry])
+      for (const [k, left] of map) {
+        if (left - seconds <= 0) map.delete(k);
+        else map.set(k, left - seconds);
+      }
     for (const map of [this.playerConditions, this.monsterConditions])
       for (const [c, left] of map) {
         if (left - seconds <= 0) map.delete(c);
@@ -4347,6 +4394,114 @@ export class EmberfallGame {
     this.attuneVersion++;
     this.say(`The curse lifts from your ${this.def(clean)?.name.toLowerCase()}.`);
     this.touch();
+    return true;
+  }
+
+  // ------------------------------------------------------------------ support spells
+
+  /** Support spells in your slots, cast by themselves when useful (1 slot, 2 from Magic 50). */
+  readonly supportSpells: string[] = [];
+  readonly spellBuffs = new Map<string, number>();
+  private readonly supportRetry = new Map<string, number>();
+  mirrorImages = 0;
+
+  get supportSlots(): number {
+    return this.skills.level(SkillId.Magic) >= 50 ? 2 : 1;
+  }
+
+  spellBuffUp(id: string): boolean {
+    return (this.spellBuffs.get(id) ?? 0) > 0;
+  }
+
+  /** Puts a support spell in a slot (null empties it). */
+  setSupportSpell(slot: number, id: string | null): boolean {
+    if (slot < 0 || slot >= this.supportSlots) return false;
+    if (id) {
+      const s = this.content.spells.get(id);
+      if (!s || !s.support) return false;
+      if (this.skills.level(SkillId.Magic) < s.level) {
+        this.say(`${s.name} needs Magic level ${s.level}.`);
+        return false;
+      }
+      const other = this.supportSpells.indexOf(id);
+      if (other >= 0) this.supportSpells.splice(other, 1);
+    }
+    while (this.supportSpells.length < slot) this.supportSpells.push("");
+    if (id) this.supportSpells[slot] = id;
+    else this.supportSpells.splice(slot, 1);
+    while (this.supportSpells.length && !this.supportSpells[this.supportSpells.length - 1]) this.supportSpells.pop();
+    this.touch();
+    return true;
+  }
+
+  /** Why a support spell wouldn't be cast right now (or null if it would). */
+  private supportBlocked(id: string): boolean {
+    const s = this.content.spells.get(id);
+    const x = SpellExtras[id];
+    if (!s || !x || this.skills.level(SkillId.Magic) < s.level || this.mana < s.mana) return true;
+    if (s.sigil && this.countAnywhere(s.sigil) <= 0) return true;
+    const t = this.combatTarget;
+    switch (x.use) {
+      case "heal": return this.playerHp >= this.maxHitpoints * (x.below ?? 0.5);
+      case "buff": return id === "mirror_image" ? this.mirrorImages > 0 : this.spellBuffUp(id);
+      case "control": {
+        if (!t || this.supportRetry.has(id) || this.monsterStunnedAttacks > 0) return true;
+        if (x.control!.maxLevel && t.level >= x.control!.maxLevel) return true;
+        return !!x.control!.condition && this.monsterConditions.has(x.control!.condition);
+      }
+    }
+    return true;
+  }
+
+  /** On your turn: cast the first support spell that's useful right now. Returns true if your turn went on it. */
+  private castSupportSpell(): boolean {
+    for (const id of this.supportSpells.slice(0, this.supportSlots)) {
+      if (!id || this.supportBlocked(id)) continue;
+      const s = this.content.spells.get(id)!;
+      const x = SpellExtras[id]!;
+      this.mana -= s.mana;
+      if (s.sigil) {
+        if (this.rng.nextDouble() < this.ammoSaveChance(CombatStyle.Magic)) this.ammoSaved++;
+        else this.consume(s.sigil, 1);
+      }
+      const t = this.combatTarget!;
+      switch (x.use) {
+        case "heal": {
+          const heal = x.healShare ? Math.round(this.maxHitpoints * x.healShare)
+            : Dice.roll(this.rng, Math.max(1, Math.floor(this.skills.level(SkillId.Magic) / 10)) * (x.healDicePer10 ?? 1), 8) + Math.max(0, this.mod(Ability.Wisdom));
+          this.playerHp = Math.min(this.maxHitpoints, this.playerHp + heal);
+          this.log(`You cast ${s.name} and heal ${heal} HP.`);
+          break;
+        }
+        case "buff":
+          if (id === "mirror_image") this.mirrorImages = MirrorImages;
+          this.spellBuffs.set(id, x.seconds ?? 20);
+          this.log(`You cast ${s.name}.`);
+          break;
+        case "control": {
+          this.supportRetry.set(id, ControlRetrySeconds);
+          const c = x.control!;
+          const save = this.monsterSave(this.spellSaveDC);
+          if (save.saved) {
+            this.log(`You cast ${s.name}, but the ${t.name} resists (${save.text}).`);
+            break;
+          }
+          if (c.stun) this.monsterStunnedAttacks = Math.max(this.monsterStunnedAttacks, c.stun);
+          if (c.condition !== undefined) this.monsterConditions.set(c.condition, c.seconds ?? 6);
+          this.log(`You cast ${s.name}: the ${t.name} ${c.stun ? `is held for ${c.stun} attacks` : `is ${ConditionNames[c.condition!].toLowerCase()}`} (${save.text}).`);
+          break;
+        }
+      }
+      return true;
+    }
+    return false;
+  }
+
+  /** Mirror Image: an attack may strike one of your illusory copies instead. */
+  private mirrorImageTakes(m: MonsterDef): boolean {
+    if (this.mirrorImages <= 0 || !this.spellBuffUp("mirror_image") || this.rng.nextDouble() >= MirrorImageChance) return false;
+    this.mirrorImages--;
+    this.log(`The ${m.name} strikes one of your mirror images, which vanishes (${this.mirrorImages} left).`);
     return true;
   }
 
@@ -5638,7 +5793,7 @@ export class EmberfallGame {
       autoResummon: this.autoResummon,
       lootBag: [...this.lootBag].map(([id, n]) => ({ id, n })), lootBagGold: this.lootBagGold, killStreak: this.killStreak, bankEvery: this.bankEvery,
       lootLost: this.lootLostTotal, retreatNoFood: this.retreatWhenOutOfFood, counters: { ...this.counters },
-      classId: this.classId, ancestryId: this.ancestryId,
+      classId: this.classId, ancestryId: this.ancestryId, supportSpells: [...this.supportSpells],
       autoRevive: this.autoRevive,
       market: [...this.marketStock].map(([k, v]) => ({ k, v })),
       reputation: [...this.reputation].map(([id, v]) => ({ id, v })),
@@ -5780,6 +5935,8 @@ export class EmberfallGame {
       this.retreatWhenOutOfFood = tt.retreatNoFood ?? true;
       this.classId = Classes.some(c => c.id === tt.classId) ? tt.classId! : "";
       this.ancestryId = Ancestries.some(a => a.id === tt.ancestryId) ? tt.ancestryId! : "";
+      this.supportSpells.length = 0;
+      for (const id of tt.supportSpells ?? []) if (this.content.spells.get(id)?.support) this.supportSpells.push(id);
       this.recalcHouse(false);
       Object.assign(this.counters, { defeats: 0, lootBanks: 0, summons: 0, marketDeals: 0, encounters: 0 }, tt.counters ?? {});
       this.autoRevive = tt.autoRevive ?? true;

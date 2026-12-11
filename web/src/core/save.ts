@@ -115,7 +115,7 @@ export interface SaveData {
     companions?: { id: string; level: number; xp: number; pack?: Record<string, number> }[]; reputation: { id: string; v: number }[];
     familiar?: { id: string; left: number; hp: number; timer: number; down: boolean } | null; autoResummon?: boolean;
     lootBag?: { id: string; n: number }[]; lootBagGold?: number; killStreak?: number; bankEvery?: number; lootLost?: number; retreatNoFood?: boolean;
-    classId?: string; ancestryId?: string;
+    classId?: string; ancestryId?: string; supportSpells?: string[];
     counters?: { defeats: number; lootBanks: number; summons: number; marketDeals: number; encounters: number };
     collected?: string[]; autoSupply?: boolean; autoRevive?: boolean; market?: { k: string; v: number }[];
   };

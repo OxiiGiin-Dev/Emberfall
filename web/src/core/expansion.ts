@@ -15,6 +15,7 @@ import { addConstruction, constructionGroup } from "./house";
 import { applyBalance } from "./balance";
 import { addDungeons } from "./dungeons";
 import { addLateGame } from "./endgame";
+import { addSpellbook } from "./spellbook";
 import { Charms, Familiars, pouchId } from "./summoning";
 import { SlayerTrinkets } from "./slayer";
 import { CursedPrefix, UnidentifiedPrefix, isUniqueText } from "./dnd";
@@ -135,6 +136,7 @@ export function addExpansion(c: GameContent): void {
   addCookingAndCrafting(c);
   addFiremaking(c);
   addSigilcraft(c);
+  addSpellbook(c);
   addHerblore(c);
   addPrayer(c);
   addSmithing(c);

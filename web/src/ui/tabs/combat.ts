@@ -56,6 +56,9 @@ export class CombatTab implements Tab {
   private readonly skillViews: { id: string; use: HTMLButtonElement; auto: HTMLInputElement; root: HTMLElement }[] = [];
   private readonly spellRow = el("div", "button-row wrap");
   private readonly spellButtons = new Map<string, HTMLButtonElement>();
+  private readonly supportRow = el("div", "button-row wrap");
+  private readonly supportInfo = el("div", "muted");
+  private readonly supportSelects: HTMLSelectElement[] = [];
   private readonly feed = el("div", "feed");
   private readonly potionRow = el("div", "button-row wrap");
   private potionKey: string | null = null;
@@ -118,7 +121,20 @@ export class CombatTab implements Tab {
       eat.appendChild(b);
     }
 
-    for (const spell of g.content.spells.all) {
+    const sorted = [...g.content.spells.all].sort((a, b) => a.level - b.level);
+    for (let slot = 0; slot < 2; slot++) {
+      const sel = document.createElement("select");
+      sel.appendChild(new Option(slot === 0 ? "Support slot: empty" : "2nd slot: empty", ""));
+      for (const s of sorted.filter(x => x.support)) {
+        const o = new Option(`${s.name} (Magic ${s.level}, ${s.mana}mp)`, s.id);
+        o.title = s.description;
+        sel.appendChild(o);
+      }
+      sel.onchange = () => { g.setSupportSpell(slot, sel.value || null); };
+      this.supportSelects.push(sel);
+      this.supportRow.appendChild(sel);
+    }
+    for (const spell of sorted.filter(x => !x.support)) {
       const b = button(spell.name, () => g.selectSpell(spell.id), "btn-small");
       b.title = `Magic ${spell.level}. ${spell.damageText()}. ${spell.description}`;
       this.spellButtons.set(spell.id, b);
@@ -133,10 +149,11 @@ export class CombatTab implements Tab {
         el("div", "fighter", this.monsterName, this.monsterHp.root, this.monsterSwing.root, this.monsterInfo)),
       eat, this.lootRow, this.status,
       el("div", "section-title", "Training stance"), this.stanceRow, this.stanceInfo,
-      el("div", "section-title", "Abilities (from your feats)"), this.skillRow,
+      el("div", "section-title", "Abilities (class actions and feats)"), this.skillRow,
       el("div", "section-title", "Potions"), this.potionRow,
       this.blessings.root,
       el("div", "section-title", "Spells (wield a staff to cast; each cast uses a sigil)"), this.spellRow, this.ammoInfo,
+      el("div", "section-title", "Support spells (cast by themselves when useful; they use your turn)"), this.supportRow, this.supportInfo,
       el("div", "section-title", "Battle log"), this.feed));
 
     g.onCombatLog.on(line => this.addFeed(line));
@@ -201,6 +218,16 @@ export class CombatTab implements Tab {
       b.disabled = g.skills.level(SkillId.Magic) < spell.level;
       setText(b, `${spell.name} ${spell.isCantrip ? "(no mana)" : spell.mana + "mp"}${spell.sigil ? ` · ${fmt(g.countAnywhere(spell.sigil))} sigils` : ""}`);
     }
+    const magic = g.skills.level(SkillId.Magic);
+    this.supportSelects.forEach((sel, slot) => {
+      const open = slot < g.supportSlots;
+      sel.style.display = open ? "" : "none";
+      if (document.activeElement !== sel) sel.value = g.supportSpells[slot] ?? "";
+      for (const o of Array.from(sel.options)) if (o.value) o.disabled = magic < g.content.spells.get(o.value)!.level;
+    });
+    const buffs = [...g.spellBuffs.keys()].map(id => g.content.spells.get(id)?.name).filter(Boolean);
+    setText(this.supportInfo, (g.supportSlots < 2 ? "A second support slot opens at Magic 50. " : "")
+      + (buffs.length ? `Active: ${buffs.join(", ")}${g.mirrorImages > 0 ? ` (${g.mirrorImages} images)` : ""}.` : "Healing casts when you're low; buffs when they're down; control spells every 8 s if the target fails its save."));
     this.refreshStances();
     this.refreshSkills();
     this.refreshPotions();

@@ -1040,25 +1040,26 @@ describe("expansion: skills, failures, elites", () => {
     expect(game.toHit(CombatStyle.Melee)).toBe(hit);
   });
 
-  test("spells use sigils, fall back to Ember Bolt, and stop when there are none", () => {
+  test("spells use sigils, fall back to your best cantrip, and stop when there are none", () => {
     const game = newGame();
     wield(game, "birch_staff");
     game.skills.addXp(SkillId.Magic, XpTable.xpForLevel(22));
     expect(game.selectSpell("frost_lance")).toBe(true);
-    expect(game.activeSpell!.id).toBe("ember_bolt");
+    expect(game.activeSpell!.id).toBe("shocking_grasp"); // no frost sigils: the best cantrip you know
     game.bank.add("frost_sigil", 3);
     expect(game.activeSpell!.id).toBe("frost_lance");
     // New characters start with arcane sigils for Ember Bolt.
-    const arcane = game.bank.count("arcane_sigil");
-    expect(arcane).toBe(200);
-    game.bank.remove("arcane_sigil", arcane - 5);
-    expect(game.startCombat("field_rat")).toBe(true);
-    game.tick(600);
-    expect(game.bank.count("frost_sigil")).toBe(0);
-    expect(game.bank.count("arcane_sigil")).toBe(0);
-    expect(game.inCombat).toBe(false);
-    expect(game.activeSpell).toBeNull();
-    expect(game.startCombat("field_rat")).toBe(false);
+    expect(game.bank.count("arcane_sigil")).toBe(200);
+    // A brand-new mage with no sigils at all has nothing to cast.
+    const fresh = newGame(7);
+    wield(fresh, "birch_staff");
+    fresh.bank.remove("arcane_sigil", fresh.bank.count("arcane_sigil") - 5);
+    expect(fresh.startCombat("field_rat")).toBe(true);
+    fresh.tick(600);
+    expect(fresh.bank.count("arcane_sigil")).toBe(0);
+    expect(fresh.inCombat).toBe(false);
+    expect(fresh.activeSpell).toBeNull();
+    expect(fresh.startCombat("field_rat")).toBe(false);
   });
 
   test("quivers and sigil mantles save ammo; the mastery cloaks save more", () => {
@@ -2193,6 +2194,78 @@ describe("tabletop rules", () => {
     game.startCombat("grimtooth");
     game.tick(60);
     expect(lines.some(l => l.startsWith("Your Thunderburst also hits"))).toBe(true);
+  });
+
+  test("the bigger spellbook: 32 spells, cantrips scale, support spells sit in slots", () => {
+    expect(content.spells.all.length).toBe(32);
+    expect(content.spells.all.filter(s => s.support).length).toBe(11);
+    for (const s of content.spells.all) if (!s.isCantrip) expect(s.sigil).toBeTruthy();
+    const game = fighter(19, 40);
+    expect(game.selectSpell("lightning_bolt")).toBe(true);
+    expect(game.supportSlots).toBe(1);
+    expect(game.setSupportSpell(0, "cure_wounds")).toBe(true);
+    expect(game.setSupportSpell(1, "web")).toBe(false); // second slot opens at Magic 50
+    expect(game.setSupportSpell(0, "haste")).toBe(false); // Magic 50
+    game.skills.addXp(SkillId.Magic, XpTable.xpForLevel(60));
+    expect(game.setSupportSpell(1, "haste")).toBe(true);
+    expect(game.selectSpell("lightning_bolt")).toBe(true); // attack spells stay separate
+    const copy = roundTrip(game);
+    expect(copy.supportSpells).toEqual(["cure_wounds", "haste"]);
+  });
+
+  test("support spells cast themselves: heal when low, buffs when down, control on the target", () => {
+    const game = fighter(20, 60);
+    game.skills.addXp(SkillId.Magic, XpTable.xpForLevel(60));
+    wield(game, "sunstone_staff");
+    game.bank.add("arcane_sigil", 500);
+    game.bank.add("storm_sigil", 500);
+    game.setSupportSpell(0, "haste");
+    game.setSupportSpell(1, "web");
+    const lines = collectLog(game);
+    placeAt(game, "hill_ogre");
+    game.startCombat("hill_ogre");
+    (game as unknown as { playerHp: number }).playerHp = game.maxHitpoints;
+    game.tick(30);
+    expect(lines.some(l => l.includes("You cast Haste"))).toBe(true);
+    expect(lines.some(l => l.includes("You cast Web"))).toBe(true);
+    game.stopCombat(null);
+    game.setSupportSpell(0, "cure_wounds");
+    game.setAutoEat(0);
+    game.startCombat("hill_ogre");
+    (game as unknown as { playerHp: number }).playerHp = Math.round(game.maxHitpoints * 0.4);
+    game.tick(6);
+    expect(lines.some(l => l.includes("You cast Cure Wounds and heal"))).toBe(true);
+  });
+
+  test("vampiric touch heals you; mirror images soak attacks", () => {
+    const game = fighter(21, 60);
+    game.skills.addXp(SkillId.Magic, XpTable.xpForLevel(60));
+    wield(game, "sunstone_staff");
+    game.bank.add("frost_sigil", 500);
+    game.bank.add("arcane_sigil", 500);
+    game.selectSpell("vampiric_touch");
+    game.setSupportSpell(0, "mirror_image");
+    const lines = collectLog(game);
+    placeAt(game, "hill_ogre");
+    game.startCombat("hill_ogre");
+    game.tick(120);
+    expect(lines.some(l => l.includes("Vampiric Touch: you drain"))).toBe(true);
+    expect(lines.some(l => l.includes("mirror images"))).toBe(true);
+  });
+
+  test("classes grant class actions without feats", () => {
+    const game = fighter(22, 20);
+    expect(game.hasActiveSkill("rage")).toBe(false);
+    game.chooseClass("barbarian");
+    expect(game.hasActiveSkill("rage")).toBe(true);
+    expect(game.hasActiveSkill("reckless_attack")).toBe(true);
+    expect(game.hasActiveSkill("rend")).toBe(true);
+    game.gold = 1_000_000;
+    game.chooseClass("wizard");
+    expect(game.hasActiveSkill("rage")).toBe(false);
+    const ids = game.unlockedActiveSkills.map(a => a.id);
+    for (const id of ["shield", "misty_step", "mana_shield"]) expect(ids).toContain(id);
+    for (const id of ["monk", "bard", "warlock"]) expect(game.chooseClass(id)).toBe(true);
   });
 
   test("faction quartermasters sell gear by rank, in their region", async () => {

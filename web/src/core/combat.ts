@@ -217,6 +217,10 @@ export class SpellDef {
   hits = 1;
   autoHit = false;
   saveForHalf = false;
+  /** A save avoids the spell entirely (no half damage). */
+  saveNegates = false;
+  /** Support spells (healing, buffs, control) are cast by themselves when useful, from your support slots. */
+  support = false;
   description = "";
   /** Sigil used up per cast (null for the free cantrip). */
   sigil: string | null = null;

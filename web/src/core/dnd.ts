@@ -11,12 +11,6 @@ export const DamageTypeNames = ["Physical", "Fire", "Cold", "Lightning", "Necrot
 export const VulnerableMultiplier = 1.5;
 export const ResistantMultiplier = 0.5;
 
-/** The damage type of each spell. */
-export const SpellTypes: Record<string, DamageType> = {
-  ember_bolt: DamageType.Fire, arcane_darts: DamageType.Physical, frost_lance: DamageType.Cold, searing_rays: DamageType.Fire,
-  thunderburst: DamageType.Lightning, firestorm: DamageType.Fire, starfall: DamageType.Radiant,
-};
-
 /** Weapons and arrows that add elemental dice on a hit: [type, dice count, dice sides]. */
 export const ElementalGear: Record<string, [DamageType, number, number]> = {
   moonsilver_sword: [DamageType.Radiant, 1, 4], moonsilver_greatsword: [DamageType.Radiant, 1, 6], moonsilver_arrows: [DamageType.Radiant, 1, 4],
@@ -263,8 +257,6 @@ export const BossMinions: Record<string, string[]> = {
   first_flame: ["wyrmspawn"],
 };
 
-/** Spells that hit every creature in the fight. */
-export const AreaSpells = new Set(["thunderburst", "firestorm", "starfall"]);
 /** A two-handed melee weapon cleaves into the next creature for this share of the damage. */
 export const CleaveShare = 0.5;
 

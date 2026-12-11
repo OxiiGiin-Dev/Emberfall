@@ -24,6 +24,7 @@ import { BossTaskKills, CreatureFamilies, MaxSlayerBlocks, SlayerMasters, Slayer
 import { describeHouseBonus } from "./house";
 import { Bank } from "../../core/containers";
 import { ContainerInfo, WorkerInfo } from "../../core/storage";
+import { SpellExtras } from "../../core/spellbook";
 import type { App, Tab } from "../app";
 import { button, el, fmt, toggle } from "../dom";
 
@@ -294,7 +295,7 @@ export class WikiTab implements Tab {
     ]);
     this.add("Combat", "tabletop", "Tabletop rules", () => [
       h("Damage types"),
-      p("Besides Melee, Archery and Magic, damage can be fire, cold, lightning, necrotic, radiant or poison. A creature weak to a type takes 1.5x from it; one that resists takes half. Spells each have a type (Ember Bolt, Searing Rays and Firestorm fire, Frost Lance cold, Thunderburst lightning, Starfall radiant). Some weapons and arrows add elemental dice on every hit: moonsilver radiant, starmetal lightning, emberheart fire, plus several boss uniques. Burning and poison damage over time count as fire and poison."),
+      p("Besides Melee, Archery and Magic, damage can be fire, cold, lightning, necrotic, radiant or poison. A creature weak to a type takes 1.5x from it; one that resists takes half. Every spell has a type (see Spells and sigils). Some weapons and arrows add elemental dice on every hit: moonsilver radiant, starmetal lightning, emberheart fire, plus several boss uniques. Burning and poison damage over time count as fire and poison."),
       table(["Gear", "Adds"], Object.entries(ElementalGear).map(([id, [t, n, d]]) => [c.items.get(id)?.name ?? id, `${n}d${d} ${DamageTypeNames[t].toLowerCase()}`])),
       p("Undead are weak to radiant and resist necrotic and poison; constructs are weak to lightning; plants and spiders burn; dragons and fire creatures resist fire and fear cold. The monster's info box says what it's weak to."),
       h("Conditions"),
@@ -323,7 +324,7 @@ export class WikiTab implements Tab {
       p(`You hold up to ${MaxInspiration}. Earn it from quests, challenges, dungeon clears and the wounded pilgrim. It's spent by itself to reroll a failed death save, saving throw, road check or identify check: choose which on the Tavern tab.`),
     ]);
     this.add("Character", "classes", "Classes and ancestries", () => [
-      p("Choose a class and an ancestry on the Character tab. A class grants features as your character levels up; an ancestry gives its traits from the start. The first choice of each is free; retraining your class costs 200 gold per character level (at least 2,000), and changing ancestry five times that."),
+      p("Choose a class and an ancestry on the Character tab. A class grants features as your character levels up, including its class actions: active skills (on the Combat tab) you get without spending feats on them; an ancestry gives its traits from the start. The first choice of each is free; retraining your class costs 200 gold per character level (at least 2,000), and changing ancestry five times that."),
       table(["Class", "Primary", "Features"], Classes.map(x => [x.name, x.primary, x.features.map(f => `${f.level}: ${f.name} (${f.text})`).join(" · ")])),
       table(["Ancestry", "Traits"], Ancestries.map(x => [x.name, x.traits.map(t => `${t.name}: ${t.text}`).join(" · ")])),
     ]);
@@ -358,10 +359,18 @@ export class WikiTab implements Tab {
       table(["Rare drop table", "Amount", "Chance"], RareDropTable.map(e => [e.itemId === "gold" ? "Gold (times the creature's level)" : name(e.itemId), e.min === e.max ? e.min : `${e.min}-${e.max}`,
         `${Math.round((e.weight / RareDropTable.reduce((t, x) => t + x.weight, 0)) * 1000) / 10}%`])),
     ]);
-    this.add("Combat", "spells", "Spells and sigils", () => [
-      p("Wield a staff to fight with magic. Pick a spell on the Combat tab. Every cast uses one sigil from your bank, and every spell but Ember Bolt costs mana too. If you can't afford your chosen spell you cast Ember Bolt (arcane sigils) instead, and when you run out of those you stop fighting. New characters start with 200 arcane sigils. Make more with Sigilcraft from mined sigilstone."),
-      table(["Spell", "Magic", "Mana", "Damage", "Sigil"], c.spells.all.map(s => [s.name, s.level, s.mana, s.damageText(), s.sigil ? name(s.sigil) : "-"])),
-    ]);
+    this.add("Combat", "spells", "Spells and sigils", () => {
+      const all = [...c.spells.all].sort((x, y) => x.level - y.level);
+      const typeName = (id: string) => DamageTypeNames[SpellExtras[id]?.type ?? 0];
+      return [
+        p("Wield a staff to fight with magic. Pick an attack spell on the Combat tab. Cantrips are free; every other spell costs mana and uses one sigil from your bank. If you can't afford your chosen spell you cast the best cantrip you know instead (Ember Bolt needs arcane sigils; the others need nothing). Cantrips gain a die at Magic 30, 60 and 90 but add only half your spell damage bonus. New characters start with 200 arcane sigils; make more with Sigilcraft from mined sigilstone."),
+        p("Spells come in three kinds: spell attacks (roll to hit; a natural 20 crits), saving-throw spells (the target saves for half, or for nothing with Poison Spray and Disintegrate) and area spells, which also hit every other creature in the fight. Some leave a condition: Guiding Bolt and Sunburst blind, Ray of Sickness poisons, Thunderburst and Ice Storm knock prone, Frost Lance can freeze. Vampiric Touch heals you for half the damage."),
+        table(["Spell", "Magic", "Mana", "Damage", "Type", "Sigil"], all.filter(s => !s.support).map(s => [s.name + (SpellExtras[s.id]?.area ? " (area)" : ""), s.level, s.mana, s.damageText(), typeName(s.id), s.sigil ? name(s.sigil) : "-"])),
+        h("Support spells"),
+        p("Put support spells in your support slots (one, and a second from Magic 50). On your turn, before attacking, the first one that's useful is cast and that's your turn: healing when you're low, buffs when they've run out, and control spells on your target (tried again 8 seconds after each cast; the target makes a saving throw against your spell save DC). Eating still comes first."),
+        table(["Spell", "Magic", "Mana", "What it does", "Sigil"], all.filter(s => s.support).map(s => [s.name, s.level, s.mana, s.description, s.sigil ? name(s.sigil) : "-"])),
+      ];
+    });
     this.add("Combat", "ammo", "Arrows, sigils and saving them", () => [
       p("Every arrow you shoot and every sigil a spell uses is gone. Wear a quiver (made with Fletching) or a sigil mantle (made with Sigilcraft) in your cape slot for a chance that each one isn't used up. The Archery and Magic mastery cloaks save the most. Only one cape at a time, so a mastery cloak from another skill saves nothing."),
       table(["Cape", "Made with", "Wear", "Saves"], c.items.all.filter(d => d.ammoSave > 0).map(d => {
