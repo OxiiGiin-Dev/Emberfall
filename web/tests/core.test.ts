@@ -1678,10 +1678,13 @@ describe("slayer", () => {
     const game = ready(22);
     game.takeSlayerTask("hale");
     game.slayerTask!.left = 1;
+    const bonus = game.slayerCompletionReward(game.slayerTask!);
+    expect(bonus.xp).toBeGreaterThan(0);
     game.fightSlayerTask();
     for (let i = 0; i < 60 && game.slayerTasksDone === 0; i++) game.tick(5);
     expect(game.slayerTasksDone).toBe(1);
     expect(game.slayerPoints).toBe(2);
+    expect(game.gold).toBeGreaterThanOrEqual(50); // the completion purse
     expect(game.slayerTask).not.toBeNull();
     game.tick(120);
     expect(game.inCombat || game.isTraveling).toBe(true);

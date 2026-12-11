@@ -55,6 +55,10 @@ export class SlayerTab implements Tab {
       panel.append(
         el("div", "card-title", `${master.name}: slay ${fmt(t.total)} ${m.name.toLowerCase()} (level ${m.level}${region ? `, ${region.name}` : ""})`),
         this.bar.root,
+        el("div", "muted", (() => {
+          const r = g.slayerCompletionReward(t);
+          return `Finishing pays ${master.points} points (more on streaks), ${fmt(r.xp)} bonus Slayer XP and ${fmt(r.gold)} gold, on top of the Slayer XP from each kill.`;
+        })()),
         el("div", "button-row", fight, el("label", "muted", auto, " When a task is done, take the next from the same master and go fight it")));
     }
     panel.append(el("div", "hint", "Elites of your task monster count too. Slayer rewards, the Slayer's mask and the Elite hunter unlock only work against your task."));

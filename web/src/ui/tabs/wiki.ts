@@ -265,7 +265,7 @@ export class WikiTab implements Tab {
       })),
     ]);
     this.add("Combat", "slayer", "Slayer", () => [
-      p("Take a task from a slayer master on the Slayer tab: kill a number of one monster (its elites count too). Every kill on task gives Slayer XP equal to the monster's HP. Finishing a task pays points; every 10th task in a row pays 5x, every 50th 15x and every 100th 25x. With auto on, you take the next task from the same master and head straight for it."),
+      p("Take a task from a slayer master on the Slayer tab: kill a number of one monster (its elites count too). Every kill on task gives Slayer XP equal to the monster's HP. Finishing a task pays a bonus of a quarter of that again in Slayer XP, a purse of gold (25 per master point, triple for bosses) and points; every 10th task in a row pays 5x, every 50th 15x and every 100th 25x. With auto on, you take the next task from the same master and head straight for it."),
       p("Masters only assign monsters up to 20 levels above your Slayer level, in regions you can enter, and not ones still locked behind a quest. Bosses come from the Ashen Ranger once you've bought Boss bounties."),
       table(["Master", "Region", "Needs", "Monster levels", "Kills", "Points"], SlayerMasters.map(m => [m.name, c.regions.get(m.regionId)?.name ?? m.regionId,
         `combat ${m.combatLevel}${m.slayerLevel > 1 ? `, Slayer ${m.slayerLevel}` : ""}`, `${m.minLevel}-${m.maxLevel}`, `${m.amount[0]}-${m.amount[1]}`, m.points])),

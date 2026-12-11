@@ -3795,10 +3795,20 @@ export class EmberfallGame {
     this.slayerTasksDone++;
     const points = Math.round(master.points * streakMultiplier(this.slayerStreak) * (this.slayerUnlocks.has("bigger_bounties") ? 1.5 : 1));
     this.slayerPoints += points;
+    const reward = this.slayerCompletionReward(task);
+    this.gainSkillXp(SkillId.Slayer, reward.xp);
+    this.gold += reward.gold;
     this.slayerTask = null;
-    this.say(`Slayer task complete! +${points} points (streak ${this.slayerStreak}).`);
+    this.say(`Slayer task complete! +${points} points, +${fmt(reward.xp * this.xpMultiplier)} bonus Slayer XP and ${fmt(reward.gold)} gold (streak ${this.slayerStreak}).`);
     this.rollPet({ kind: "slayer" }, 0);
     if (this.autoSlayer && this.takeSlayerTask(master.id, true)) this.pendingSlayerFight = true;
+  }
+
+  /** What finishing a task pays besides points: a quarter of the task's kill XP as bonus Slayer XP, and a gold purse. */
+  slayerCompletionReward(task: { masterId: string; monsterId: string; total: number }): { xp: number; gold: number } {
+    const m = this.content.monsters.get(task.monsterId);
+    const master = this.slayerMaster(task.masterId);
+    return { xp: Math.round(task.total * (m?.hitpoints ?? 0) * 0.25), gold: (master?.points ?? 0) * 25 * (m?.isBoss ? 3 : 1) };
   }
 
   slayerRewardProblem(id: string): string | null {
