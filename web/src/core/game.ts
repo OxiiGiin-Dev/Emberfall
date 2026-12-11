@@ -4232,7 +4232,7 @@ export class EmberfallGame {
       if (c.id === "acolyte") {
         if (this.dying) this.reviveWithCompanion();
         else if (this.playerHp < this.maxHitpoints * 0.75) {
-          const heal = Dice.roll(this.rng, 1, 8) + Math.floor(c.level / 3);
+          const heal = Dice.roll(this.rng, 1, 8) + Math.floor(c.level / 5);
           this.playerHp = Math.min(this.maxHitpoints, this.playerHp + heal);
           this.log(`${d.name} heals you for ${heal}.`);
         }
@@ -4242,15 +4242,15 @@ export class EmberfallGame {
       let type = DamageType.Physical;
       if (c.id === "apprentice") {
         type = DamageType.Fire;
-        dmg = Dice.roll(this.rng, 2, 6) + Math.floor(c.level / 3);
+        dmg = Dice.roll(this.rng, 2, 4) + Math.floor(c.level / 15);
       } else {
-        const toHit = 3 + Math.floor(c.level / 8);
+        const toHit = 2 + Math.floor(c.level / 10);
         const roll = this.rng.next(1, 21);
         if (roll === 1 || (roll !== 20 && roll + toHit < this.targetAC)) {
           this.log(`${d.name} misses the ${t.name}.`);
           continue;
         }
-        dmg = Dice.roll(this.rng, 1, c.id === "sellsword" ? 10 : 8) + Math.floor(c.level / 4);
+        dmg = Dice.roll(this.rng, 1, c.id === "sellsword" ? 8 : 6) + Math.floor(c.level / 15);
         if (roll === 20) dmg *= 2;
       }
       const mult = typeMultiplier(t, type);
@@ -4294,7 +4294,7 @@ export class EmberfallGame {
 
   private afterKillTabletop(m: MonsterDef): void {
     const r = this.monsterRegion(m);
-    if (r && !this.dungeonRun) this.addRep(r.id, Math.max(1, Math.round(m.level / 10)) * (m.isBoss ? 10 : m.eliteOf ? 2 : 1));
+    if (r && !this.dungeonRun) this.addRep(r.id, Math.max(0.5, m.level / 20) * (m.isBoss ? 10 : m.eliteOf ? 2 : 1));
     for (const c of this.companions) {
       c.xp += m.level * 8 * (m.isBoss ? 5 : 1);
       const level = Math.min(this.combatLevel, XpTable.levelForXp(c.xp));
@@ -4313,8 +4313,8 @@ export class EmberfallGame {
     const e = Encounters[this.rng.next(0, Encounters.length)];
     const dest = this.travelTarget!;
     const L = Math.max(1, dest.minCharacterLevel);
-    const dc = 10 + Math.floor(L / 6);
-    const bonus = this.mod(e.ability) + EmberfallGame.proficiency(this.character.level);
+    const dc = 12 + Math.floor(L / 3);
+    const bonus = this.mod(e.ability) + 2 + Math.floor(this.character.level / 20);
     let roll = this.rng.next(1, 21);
     let note = "";
     if (roll + bonus < dc && this.spendInspiration("checks")) {

@@ -1990,8 +1990,8 @@ describe("tabletop rules", () => {
     healed.gold = 10000;
     expect(healed.hireCompanion("acolyte")).toBe(true);
     const log2 = collectLog(healed);
-    placeAt(healed, "ash_wolf");
-    healed.startCombat("ash_wolf");
+    placeAt(healed, "hill_ogre");
+    healed.startCombat("hill_ogre");
     healed.tick(900);
     expect(log2.some(l => l.includes("Healing Word"))).toBe(true);
   });

@@ -178,14 +178,14 @@ export interface CompanionDef {
 }
 
 export const Companions: readonly CompanionDef[] = [
-  { id: "sellsword", name: "Brakka the sellsword", role: "Fighter", cost: 2000, every: 3, baseHp: 30, hpPerLevel: 6,
-    description: "Hits for 1d10 + level/4 every 3s, and steps in front of a quarter of the attacks aimed at you." },
+  { id: "sellsword", name: "Brakka the sellsword", role: "Fighter", cost: 2000, every: 4, baseHp: 30, hpPerLevel: 6,
+    description: "Hits for 1d8 + level/15 every 4s, and steps in front of a quarter of the attacks aimed at you." },
   { id: "acolyte", name: "Sister Ilsa", role: "Cleric", cost: 4000, every: 6, baseHp: 20, hpPerLevel: 4,
-    description: "Every 6s heals you 1d8 + level/3 when you're under 75% HP, and gets you back on your feet when you go down." },
-  { id: "archer", name: "Fenn the archer", role: "Ranger", cost: 3000, every: 3, baseHp: 20, hpPerLevel: 4,
-    description: "Shoots for 1d8 + level/4 every 3s." },
-  { id: "apprentice", name: "Orrin the apprentice", role: "Wizard", cost: 5000, every: 4.5, baseHp: 15, hpPerLevel: 3,
-    description: "Hurls a firebolt for 2d6 + level/3 fire damage every 4.5s." },
+    description: "Every 6s heals you 1d8 + level/5 when you're under 75% HP, and gets you back on your feet when you go down." },
+  { id: "archer", name: "Fenn the archer", role: "Ranger", cost: 3000, every: 4, baseHp: 20, hpPerLevel: 4,
+    description: "Shoots for 1d6 + level/15 every 4s." },
+  { id: "apprentice", name: "Orrin the apprentice", role: "Wizard", cost: 5000, every: 5, baseHp: 15, hpPerLevel: 3,
+    description: "Hurls a firebolt for 2d4 + level/15 fire damage every 5s (it never misses)." },
 ];
 
 /** How many companions you can bring: 1, 2 from combat level 30, 3 from 60. */
@@ -266,7 +266,7 @@ export const RepPerQuest = 250;
 export const RepPerSlayerTask = 50;
 export const RepPerDungeon = 300;
 export const RepPerEncounter = 25;
-export const RepPerAction = 0.25;
+export const RepPerAction = 0.1;
 
 // ------------------------------------------------------------------ inspiration
 

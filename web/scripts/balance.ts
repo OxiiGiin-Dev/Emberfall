@@ -1,10 +1,12 @@
 // Balance simulation: a bot plays a fresh character for N in-game hours along a sensible route and reports where
 // progress stalls, where gold runs short and what goes unused. Run: bun run scripts/balance.ts [hours] [seed]
 import { Ability, AllAbilities, ActivityDef, AllSkills, EquipSlot, ItemType, SkillCategory, SkillId, SkillInfo, ToolType } from "../src/core/basics";
-import { QuestStatus } from "../src/core/combat";
+import { QuestObjectiveKind, QuestStatus } from "../src/core/combat";
 import { GameContent } from "../src/core/content";
 import { EmberfallGame } from "../src/core/game";
 import { HouseTiers } from "../src/core/house";
+import { SlayerMasters, SlayerRewards, SlayerTrinkets } from "../src/core/slayer";
+import { Companions, FactionRanks, Factions, factionRank } from "../src/core/dnd";
 
 const HOURS = Number(process.argv[2] ?? 20);
 const SEED = Number(process.argv[3] ?? 42);
@@ -19,10 +21,27 @@ g.newGame();
 // ---------------------------------------------------------------- telemetry
 const messages: string[] = [];
 let deaths = 0, retreats = 0;
+const tt = { encounters: 0, encounterWins: 0, identified: 0, cursed: 0, slayerTasks: 0, trinkets: [] as string[], hires: [] as string[], rankUps: 0 };
 g.onMessage.on(m => {
   messages.push(m);
   if (m.startsWith("You were defeated")) deaths++;
   if (m.includes("You retreat")) retreats++;
+  if (m.startsWith("On the road.")) { tt.encounters++; if (!/ (fail|They catch|aren't interested|isn't much|stay a mystery|old tin cup|take a few bites|shelter|long way)/.test(m)) tt.encounterWins++; }
+  if (m.startsWith("It's a")) { tt.identified++; if (m.startsWith("It's a cursed")) tt.cursed++; }
+  if (m.startsWith("Slayer task complete")) tt.slayerTasks++;
+  if (m.includes(" now see you as ")) tt.rankUps++;
+});
+const combatLog = { down: 0, saves: 0, stood: 0, healingWord: 0, conditions: 0, legendaryRes: 0, companionHits: 0, weak: 0, resisted: 0 };
+g.onCombatLog.on(l => {
+  if (l.startsWith("You fall unconscious")) combatLog.down++;
+  if (l.startsWith("Death save:")) combatLog.saves++;
+  if (l.includes("You get back on your feet")) combatLog.stood++;
+  if (l.includes("Healing Word")) combatLog.healingWord++;
+  if (/: you are (frightened|poisoned|blinded|prone|restrained|charmed)/.test(l)) combatLog.conditions++;
+  if (l.startsWith("Legendary Resistance")) combatLog.legendaryRes++;
+  if (/^(Brakka|Fenn|Orrin) .* hits/.test(l)) combatLog.companionHits++;
+  if (l.includes("(weak)")) combatLog.weak++;
+  if (l.includes("(resisted)")) combatLog.resisted++;
 });
 const xpBySkill = new Array<number>(AllSkills.length + 2).fill(0);
 g.onXpGained.on((s, x) => (xpBySkill[s] += x));
@@ -168,6 +187,27 @@ function rest(t: number): void {
     if (g.questState(q.id) === QuestStatus.Available) g.acceptQuest(q.id);
     if (g.canHandIn(q.id)) { const before = g.gold; if (g.handInQuest(q.id)) { goldBy.quests = (goldBy.quests ?? 0) + g.gold - before; note(t, `quest: ${q.name}`); } }
   }
+  // Identify uniques: study, or pay the sage if rich.
+  for (let i = g.bank.usedSlots - 1; i >= 0; i--) {
+    const id = g.bank.get(i).itemId;
+    if (!id.startsWith("unid_")) continue;
+    if (!g.identify(id, false) && g.gold > g.sageFee(id) * 10) g.identify(id, true);
+  }
+  // Lift curses with prayer.
+  for (const s of [EquipSlot.Head, EquipSlot.Neck, EquipSlot.Body, EquipSlot.Legs, EquipSlot.Hands, EquipSlot.Feet, EquipSlot.MainHand, EquipSlot.OffHand, EquipSlot.Ring, EquipSlot.Cape, EquipSlot.Pocket])
+    if (g.isCursedId(g.equipment.get(s))) g.removeCurse(s);
+  // Slayer store: gear for the next creatures, then rewards with points.
+  for (const t of SlayerTrinkets) if (!g.slayerTrinketProblem(t) && (!t.consumed || g.countAnywhere(t.id) < 20)) {
+    track("slayer store", () => g.buySlayerTrinket(t.id));
+    if (!t.consumed) { tt.trinkets.push(`${(t0 / 3600).toFixed(1)}h ${t.name}`); note(t0, `slayer store: ${t.name}`); }
+  }
+  for (const r of SlayerRewards) if (!r.repeatable && !g.slayerRewardProblem(r.id)) { g.buySlayerReward(r.id); note(t0, `slayer reward: ${r.name}`); }
+  if (!g.slayerHelmProblem() && !g.ownsSlayerPiece("slayer_helm")) { g.assembleSlayerHelm(); note(t0, "Slayer helm"); }
+  // Companions: hire the cleric first, then the sellsword, archer, wizard, when gold is 5x the cost.
+  for (const id of ["acolyte", "sellsword", "archer", "apprentice"]) {
+    const d = Companions.find(c => c.id === id)!;
+    if (!g.hireCompanionProblem(id) && g.gold > d.cost * 5) { track("companions", () => g.hireCompanion(id)); tt.hires.push(`${(t0 / 3600).toFixed(1)}h ${d.name}`); note(t0, `hired ${d.name}`); }
+  }
   // Challenges.
   const beforeC = g.gold;
   const claimed = g.claimAllChallenges();
@@ -218,6 +258,7 @@ function craftContainerSafe(): void { /* handled in housekeeping */ }
 void craftContainerSafe;
 
 let block = 0;
+let combatBlocks = 0;
 let blockKind = "";
 function chooseBlock(): string {
   const kinds = ["gather", "produce", "combat", "gather", "produce", "support"];
@@ -226,8 +267,29 @@ function chooseBlock(): string {
 
 function startSomething(kind: string): string {
   if (kind === "combat") {
+    combatBlocks++;
+    // Quest kills first (bosses included), then every third combat block the strongest boss we may fight.
+    for (const q of content.quests.all) {
+      if (g.questState(q.id) !== QuestStatus.Active) continue;
+      for (const [i, o] of q.objectives.entries()) {
+        if (o.kind !== QuestObjectiveKind.Kill || g.objectiveProgress(q, i) >= o.amount) continue;
+        const m = content.monsters.get(o.target);
+        if (!m || m.dungeon || g.lockReason(m) || g.slayerFightProblem(m) || m.level > g.combatLevel + 3) continue;
+        if (g.goAndFight(m.id)) { if (m.isBoss) note(t0, `boss (quest): ${m.name}`); return "combat:quest:" + m.id; }
+      }
+    }
+    if (combatBlocks % 3 === 0) {
+      const bosses = content.monsters.all.filter(m => m.isBoss && !m.dungeon && !g.lockReason(m) && !g.slayerFightProblem(m) && m.level <= g.combatLevel
+        && (() => { const r = g.monsterRegion(m); return !r || !g.regionProblem(r); })()).sort((x, y) => y.level - x.level);
+      if (bosses.length && g.goAndFight(bosses[0].id)) { note(t0, `boss: ${bosses[0].name}`); return "combat:boss:" + bosses[0].id; }
+    }
+    // Then Slayer: take a task from the best master and fight it if we can.
+    if (!g.slayerTask) for (const m of [...SlayerMasters].reverse()) if (!g.slayerMasterProblem(m)) { g.takeSlayerTask(m.id, true); break; }
+    const task = g.slayerTask ? content.monsters.get(g.slayerTask.monsterId)! : null;
+    if (task && !task.isBoss && task.level <= g.combatLevel + 5 && !g.slayerFightProblem(task) && g.fightSlayerTask()) return "combat:slayer:" + task.id;
+    if (task && g.slayerPoints >= 30 && (g.slayerFightProblem(task) || task.level > g.combatLevel + 5)) { g.buySlayerReward("skip"); stalls.push(`skipped slayer task ${task.id}`); }
     const food = g.bank.count("cooked_minnow") + content.items.all.filter(d => d.type === ItemType.Food).reduce((n, d) => n + g.bank.count(d.id), 0);
-    const options = content.monsters.all.filter(m => !m.eliteOf && !m.isBoss && !g.lockReason(m) && m.level <= g.combatLevel + 1
+    const options = content.monsters.all.filter(m => !m.eliteOf && !m.isBoss && !g.lockReason(m) && !g.slayerFightProblem(m) && m.level <= g.combatLevel + 1
       && (() => { const r = g.monsterRegion(m); return !r || !g.regionProblem(r); })());
     options.sort((x, y) => y.level - x.level);
     if (options.length && food >= 5) { g.goAndFight(options[0].id); return "combat:" + options[0].id; }
@@ -331,6 +393,20 @@ out.push(`- deaths ${deaths}, retreats ${retreats}`, `- gathering limit blocked 
 const stallCounts: Record<string, number> = {};
 for (const s of stalls) { const k = s.replace(/^[0-9.]+h: /, "").replace(/at combat level \d+/, "at combat level N"); stallCounts[k] = (stallCounts[k] ?? 0) + 1; }
 for (const [k, v] of Object.entries(stallCounts)) out.push(`- ${k}: ${v} times`);
+h("New systems");
+out.push(`- Slayer ${g.skills.level(SkillId.Slayer)}: ${tt.slayerTasks} tasks, ${g.slayerPoints} points and ${g.slayerTokens} tokens left, unlocks ${[...g.slayerUnlocks].join(", ") || "none"}`);
+out.push(`- Slayer gear bought: ${tt.trinkets.join(", ") || "none"}`);
+out.push(`- Companions: ${g.companions.map(c => `${Companions.find(d => d.id === c.id)!.name} lvl ${c.level}`).join(", ") || "none"} (hired: ${tt.hires.join(", ") || "-"}); ${combatLog.companionHits} companion hits`);
+out.push(`- Death saves: went down ${combatLog.down} times, ${combatLog.saves} saves rolled, got back up ${combatLog.stood} times (${combatLog.healingWord} by Healing Word), defeated ${deaths}`);
+out.push(`- Conditions inflicted on you: ${combatLog.conditions}; legendary resistances: ${combatLog.legendaryRes}; elemental hits weak ${combatLog.weak} / resisted ${combatLog.resisted}`);
+out.push(`- Road encounters: ${tt.encounters} (${tt.encounterWins} won); inspiration now ${g.inspiration}`);
+out.push(`- Identified ${tt.identified} uniques (${tt.cursed} cursed); attuned ${g.attunedWorn.length}/${g.attunementSlots}: ${g.attunedWorn.join(", ") || "-"}`);
+out.push(`- Reputation: ${Factions.map(f => `${f.name} ${Math.floor(g.reputation.get(f.id) ?? 0)} (${FactionRanks[factionRank(g.reputation.get(f.id) ?? 0)].name})`).join(", ")}`);
+out.push(`- House: ${g.houseTierDef?.name ?? "none"}; next step: ${g.houseProblem() ?? "ready"}`);
+out.push(`- Quests not done: ${content.quests.all.filter(q => g.questState(q.id) !== QuestStatus.Complete).map(q => `${q.name} (${QuestStatus[g.questState(q.id)]})`).join(", ")}`);
+for (const q of content.quests.all) if (g.questState(q.id) === QuestStatus.Active)
+  out.push(`  - ${q.name}: ${q.objectives.map((o, i) => `${QuestObjectiveKind[o.kind]} ${o.target} ${g.objectiveProgress(q, i)}/${o.amount}`).join("; ")}`);
+for (const id of ["grimtooth", "thornmother", "mother_webweaver"]) out.push(`  - ${id}: ${g.lockReason(content.monsters.get(id)!) ?? "unlocked"}`);
 h("Milestones");
 out.push(...milestones.slice(0, 80));
 h("XP by skill");

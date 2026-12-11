@@ -305,7 +305,7 @@ export class WikiTab implements Tab {
       table(["Companion", "Role", "Cost", "What they do"], Companions.map(x => [x.name, x.role, `${fmt(x.cost)} gold`, x.description])),
       p("Hire them in the Tavern: 1 at a time, 2 from combat level 30, 3 from 60. They level up from your kills (up to your combat level). Monsters attack them sometimes (the sellsword a quarter of the time); a knocked-out companion is back for the next fight."),
       h("Road encounters"),
-      p(`Trips of ${MinEncounterTrip}s or more have a ${Math.round(EncounterChance * 100)}% chance of an encounter on the way, settled by an ability check (d20 + ability modifier + proficiency from your character level, vs 10 + the destination's level / 6). Successes also earn the destination faction's favour.`),
+      p(`Trips of ${MinEncounterTrip}s or more have a ${Math.round(EncounterChance * 100)}% chance of an encounter on the way, settled by an ability check (d20 + ability modifier + 2 + your character level / 20, vs 12 + the destination's level / 3). Successes also earn the destination faction's favour.`),
       table(["Encounter", "Check", "Success", "Failure"], Encounters.map(e => [e.name, AbilityInfo.name(e.ability), e.success, e.failure])),
       h("Factions"),
       table(["Faction", "Region", "Ranks"], Factions.map(f => [f.name, c.regions.get(f.regionId)?.name ?? f.regionId, FactionRanks.map(r => `${r.name} ${fmt(r.at)}`).join(", ")])),
