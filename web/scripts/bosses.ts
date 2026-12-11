@@ -1,4 +1,4 @@
-// Fights every boss for an hour at its level plus an offset. Run: bun run scripts/bosses.ts [levelOffset]
+// Fights every boss for an hour at its level plus an offset. Run: bun run scripts/bosses.ts [levelOffset] [prepared]
 import { GameContent } from "../src/core/content";
 import { EmberfallGame } from "../src/core/game";
 import { Ability, AllSkills, SkillCategory, SkillId, SkillInfo, XpTable } from "../src/core/basics";
@@ -14,6 +14,20 @@ function run(mId: string, L: number, food = foodFor(L)) {
   g.character.addXp(XpTable.xpForLevel(L));
   for (const p of ["sword","helm","platebody","platelegs","boots","gauntlets","shield"]) { const id = `${metal(L)}_${p}`; if (c.items.contains(id)) { g.bank.add(id,1); g.equipItem(id); } }
   g.bank.add(food, 1000); g.setAutoEat(0.5);
+  if (process.argv[3] === "prepared") {
+    // Plan for the mechanic: antifire and Ward against Flame for fire, a bow for flyers, a blessing for curses.
+    for (const s of [SkillId.Prayer, SkillId.Herblore]) g.skills.addXp(s, XpTable.xpForLevel(Math.min(99, L)));
+    g.bank.add("antifire_draught", 100); g.setAutoPotion("antifire_draught", true);
+    g.bank.add("ancient_bones", 1000);
+    const best = c.blessings.filter(b => b.context === "combat" && b.level <= g.skills.level(SkillId.Prayer)).reverse();
+    if (g.skills.level(SkillId.Prayer) >= 45) g.toggleBlessing("fire_ward");
+    for (const b of best) if (g.activeBlessings.size < g.blessingSlots) g.toggleBlessing(b.id);
+    if (c.monsters.get(mId)!.mechanics.some(x => x.kind === "flight")) {
+      for (const s of [SkillId.Archery]) g.skills.addXp(s, XpTable.xpForLevel(L));
+      g.bank.add("duskwood_shortbow", 1); g.equipItem("duskwood_shortbow");
+      g.bank.add("starmetal_arrows", 1000); g.equipItem("starmetal_arrows");
+    }
+  }
   for (const q of c.quests.all) (g as any).quests.set(q.id, { status: 3, progress: [] });
   const m = c.monsters.get(mId)!; g.region = g.monsterRegion(m) ?? g.region;
   let deaths = 0; g.onMessage.on(x => { if (x.startsWith("You were defeated")) deaths++; });

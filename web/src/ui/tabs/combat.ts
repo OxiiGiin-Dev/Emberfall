@@ -1,6 +1,7 @@
 import { CombatStyle, SkillId } from "../../core/basics";
 import { CombatStyles, MonsterDef, TrainingStances } from "../../core/combat";
 import { ActiveSkills } from "../../core/feats";
+import { describeMechanic } from "../../core/bosses";
 import { formatDuration } from "../../core/game";
 import type { RegionDef } from "../../core/regions";
 import type { App, Tab } from "../app";
@@ -85,6 +86,7 @@ export class CombatTab implements Tab {
           el("div", "muted", `HP ${m.hitpoints} · AC ${m.armorClass} · hits +${m.toHit} for ${m.diceCount}d${m.diceSides}${m.damageBonus ? "+" + m.damageBonus : ""}`),
           traits.length ? el("div", "muted", traits.join(" · ")) : null,
           m.abilities.length ? el("div", "muted", "Abilities: " + m.abilities.map(a => a.name).join(", ")) : null,
+          m.mechanics.length ? el("div", "note bad", "Mechanics: " + m.mechanics.map(x => describeMechanic(x)).join(" ")) : null,
           row.kills, row.lock), el("div", "card-buttons", row.fight, row.elite));
         this.monsterRows.push(row);
         list.appendChild(row.root);
@@ -136,7 +138,7 @@ export class CombatTab implements Tab {
     const style = g.style;
     setText(this.fightInfo, `Combat level ${g.combatLevel}. Style: ${g.isUnarmed ? "Unarmed (strike, kick or block)" : CombatStyles.name(style) + " (from your weapon)"}. ${g.toHit(style) >= 0 ? "+" : ""}${g.toHit(style)} to hit, ${g.damageBonus(style) >= 0 ? "+" : ""}${g.damageBonus(style)} damage, AC ${g.armorClass}.`);
     setText(this.monsterName, m ? `${m.name} (Lv ${m.level})` : "-");
-    setText(this.monsterInfo, m ? [m.description, ...m.abilities.map(a => a.describe())].join("\n") : "Pick a monster. Swords and tools are Melee, bows are Archery, staffs are Magic.");
+    setText(this.monsterInfo, m ? [m.description, ...m.abilities.map(a => a.describe()), ...m.mechanics.map(x => "Mechanic: " + describeMechanic(x))].join("\n") : "Pick a monster. Swords and tools are Melee, bows are Archery, staffs are Magic.");
     this.retreat.disabled = !g.inCombat;
 
     for (const h of this.regionHeads) {
@@ -279,6 +281,7 @@ export class CombatTab implements Tab {
       else if (g.isPending(id)) parts.push(`${ActiveSkills.get(id)!.name} ready`);
     }
     if (g.monsterEnraged && m) parts.push(`${m.name} is ENRAGED`);
+    parts.push(...g.bossStatus);
     const breath = g.breathCountdown;
     if (breath >= 0 && breath < 1000) parts.push(`Breath attack in ${Math.ceil(breath)}s`);
     setText(this.status, parts.join("  ·  "));

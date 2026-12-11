@@ -11,7 +11,8 @@ import {
 import { Bank, Equipment, Toolbelt } from "./containers";
 import { GameContent, migrateItemId } from "./content";
 import { ActiveSkillDef, ActiveSkillTrigger, ActiveSkills, FeatDef, FeatInfo, FeatSet, PassiveStat, PassiveStatCount } from "./feats";
-import { BoneLevels } from "./balance";
+import { BoneLevels, RareDropTable } from "./balance";
+import { BossMechanic } from "./bosses";
 import { Altar, BuildCost, HouseRegion, HouseTierDef, HouseTiers, RoomDef, Rooms, BuildTierDef, HotspotDef } from "./house";
 import { ImbueCost, ImbueEffects, imbueCost, imbuePower, imbuedId, isImbuable } from "./jewellery";
 import { BlessingDef, BonePrayer, BoneXp, EliteChance, EliteUnlockKills, GatherLimits, GatherWindowSeconds, PatchType, PatchTypes, PotionDef, SeedDef } from "./expansion";
@@ -323,18 +324,6 @@ export class EmberfallGame {
         break;
       default:
         break;
-    }
-  }
-
-  /** Even a clean steal costs a scrape or a bruise now and then: a little damage on every success. */
-  private thievingScrape(a: ActivityDef): void {
-    const dmg = this.rng.next(1, Math.max(1, Math.ceil(a.failDamage / 4)) + 1);
-    this.playerHp -= dmg;
-    this.tryAutoEat();
-    if (this.playerHp <= 0) {
-      this.playerHp = Math.max(1, Math.floor(this.maxHitpoints / 4));
-      this.stunLeft = 15;
-      this.say("Scrapes and bruises add up: you're knocked out for a moment. (Keep food in the bank and auto-eat on.)");
     }
   }
 
@@ -712,7 +701,6 @@ export class EmberfallGame {
     }
     if (a.skill === SkillId.Firemaking) this.bonfireLeft = 600;
     if (this.isTree(a)) this.chopLog(a, container);
-    if (a.skill === SkillId.Thieving) this.thievingScrape(a);
 
     if (container && this.boxProblem(a)) this.say(this.boxProblem(a)!);
     this.actionCounts[a.skill]++;
@@ -960,7 +948,7 @@ export class EmberfallGame {
   get armorClass(): number {
     return 10 + Math.min(this.dexCapForAC, this.mod(Ability.Dexterity)) + Math.floor(this.gearDefense() / 6)
       + Math.floor(this.skills.level(SkillId.Defense) / 10) + this.passiveInt(PassiveStat.ArmorClass)
-      + (this.isActive(ActiveSkills.Shield) ? 5 : 0) + (this.unarmedStance === 2 ? 2 : 0);
+      + (this.isActive(ActiveSkills.Shield) ? 5 : 0) + (this.unarmedStance === 2 ? 2 : 0) - this.curseStacks;
   }
 
   /** Saving throw bonus: ability modifier + Defense proficiency. */
@@ -1966,6 +1954,9 @@ export class EmberfallGame {
     this.monsterAlive = false;
     this.playerHp = this.maxHitpoints;
     this.poisonLeft = 0;
+    this.curseStacks = 0;
+    this.bossAirborne = 0;
+    this.bossGuard = 0;
     this.endCombatBuffs();
     if (reason) this.say(reason);
     this.touch();
@@ -1999,6 +1990,7 @@ export class EmberfallGame {
     this.monsterRegen = 0;
     this.regenBlocked = 0;
     this.monsterStunnedAttacks = 0;
+    this.resetBoss(t);
     const breath = t.findAbility(MonsterAbilityKind.Breath);
     this.breathTimer = breath ? breath.seconds : Number.MAX_VALUE;
     if (t.isBoss) this.log(`${t.name} appears!`);
@@ -2040,7 +2032,7 @@ export class EmberfallGame {
 
       let step = Math.min(remaining, this.playerTimer, this.monsterTimer, this.breathTimer);
       if (this.isPoisoned) step = Math.min(step, this.poisonTick);
-      step = Math.max(0, Math.min(step, this.nextActiveSkillEvent()));
+      step = Math.max(0, Math.min(step, this.nextActiveSkillEvent(), this.nextBossEvent()));
       this.playerTimer -= step;
       this.monsterTimer -= step;
       this.breathTimer -= step;
@@ -2048,7 +2040,8 @@ export class EmberfallGame {
       this.regenerate(step);
       this.tickPoison(step);
       this.drainPrayer(step, "combat");
-      if (!this.inCombat) break;
+      this.tickBoss(step);
+      if (!this.inCombat || !this.monsterAlive) continue;
 
       if (this.playerTimer <= 0) {
         this.playerTimer += this.playerAttackSeconds;
@@ -2177,8 +2170,12 @@ export class EmberfallGame {
     const brutal = strikes && melee && this.pendingStrikes.delete(ActiveSkills.BrutalStrike);
     if (brutal) prefix += "Brutal Strike: ";
     const bonus = this.toHit(style) + (brutal ? 5 : 0) + this.buffAttackBonus();
-    const r = this.rollAttack(bonus, t.armorClass);
-    const vs = `${r.roll}+${bonus} vs AC ${t.armorClass}${this.hasAdvantage ? ", advantage" : ""}`;
+    if (style === CombatStyle.Melee && this.bossAirborne > 0) {
+      this.log(`${prefix}The ${t.name} is in the air, out of reach.`);
+      return;
+    }
+    const r = this.rollAttack(bonus, this.targetAC);
+    const vs = `${r.roll}+${bonus} vs AC ${this.targetAC}${this.hasAdvantage ? ", advantage" : ""}`;
     if (!r.hit) {
       this.log(`${prefix}You miss the ${t.name} (${vs}).`);
       return;
@@ -2301,7 +2298,7 @@ export class EmberfallGame {
           parts.push(`saved (${save} vs DC ${this.spellSaveDC})`);
         } else parts.push(`failed save (${save} vs DC ${this.spellSaveDC})`);
       } else if (!spell.autoHit) {
-        const r = this.rollAttack(attackBonus, t.armorClass);
+        const r = this.rollAttack(attackBonus, this.targetAC);
         if (!r.hit) {
           parts.push(`miss (${r.roll}+${attackBonus})`);
           continue;
@@ -2325,14 +2322,19 @@ export class EmberfallGame {
       return;
     }
     this.log(`Your ${spell.name} hits the ${t.name} for ${total}${detail}.`);
-    this.dealDamage(CombatStyle.Magic, total);
+    this.dealDamage(CombatStyle.Magic, total, spell.hits > 1);
   }
 
-  private dealDamage(style: CombatStyle, damage: number): void {
+  private dealDamage(style: CombatStyle, damage: number, multi = this.multiHit): void {
     const t = this.combatTarget!;
+    const soaked = this.soakWithGuard(damage, multi);
+    damage -= soaked;
     const dealt = Math.min(damage, this.monsterHp);
     this.monsterHp -= dealt;
-    this.giveCombatXp(style, dealt * EmberfallGame.XpPerDamage, false);
+    this.giveCombatXp(style, (dealt + soaked) * EmberfallGame.XpPerDamage, false);
+    this.bossReflect(style, dealt + soaked);
+    if (!this.inCombat) return;
+    this.bossThresholds();
 
     if (this.feats.has(PassiveStat.KsVampiric) && dealt > 0)
       this.playerHp = Math.min(this.maxHitpoints, this.playerHp + Math.max(1, Math.round(dealt * EmberfallGame.VampiricShare)));
@@ -2377,11 +2379,41 @@ export class EmberfallGame {
     this.gold += gold;
     const loot = [`${gold} gold`];
     const luck = Math.max(0.5, 1 + 0.1 * this.mod(Ability.Luck) + this.passive(PassiveStat.DropChance));
-    for (const d of m.drops) {
-      if (d.chance < 1 && this.rng.nextDouble() >= d.chance * luck) continue;
-      const amount = this.rng.next(d.min, d.max + 1);
-      this.store(d.itemId, amount, null);
-      loot.push(`${amount} x ${this.def(d.itemId)?.name ?? d.itemId}`);
+    const give = (itemId: string, min: number, max: number) => {
+      const amount = this.rng.next(min, max + 1);
+      if (itemId === "gold") {
+        const coins = amount * Math.max(1, m.level);
+        this.gold += coins;
+        loot.push(`${coins} bonus gold`);
+        return;
+      }
+      this.store(itemId, amount, null);
+      loot.push(`${amount} x ${this.def(itemId)?.name ?? itemId}`);
+    };
+    // 100% drops.
+    for (const d of m.drops) if (d.table === "always" || (!d.table && d.chance >= 1)) give(d.itemId, d.min, d.max);
+    // The main table: one weighted roll (elites always get something; bosses get two rolls).
+    const main = m.drops.filter(d => d.table === "main");
+    if (main.length) {
+      const total = main.reduce((t, d) => t + d.chance * luck, 0);
+      const nothing = m.isBoss || m.eliteOf ? 0 : Math.max(0, 1 - total);
+      for (let r = 0; r < (m.isBoss ? 2 : 1); r++) {
+        let pick = this.rng.nextDouble() * (total + nothing);
+        for (const d of main) {
+          pick -= d.chance * luck;
+          if (pick < 0) { give(d.itemId, d.min, d.max); break; }
+        }
+      }
+    }
+    // Tertiary drops: seeds, uniques and other rare things, each rolled on its own.
+    for (const d of m.drops) if (d.table === "tertiary" && this.rng.nextDouble() < d.chance * luck) give(d.itemId, d.min, d.max);
+    // The rare drop table.
+    if (m.level >= 20 && this.rng.nextDouble() < (m.isBoss ? 0.25 : m.eliteOf ? 1 / 16 : 1 / 64) * luck) {
+      let pick = this.rng.nextDouble() * RareDropTable.reduce((t, e) => t + e.weight, 0);
+      for (const e of RareDropTable) {
+        pick -= e.weight;
+        if (pick < 0) { give(e.itemId, e.min, e.max); loot[loot.length - 1] += " (rare drop table)"; break; }
+      }
     }
     this.log(`The ${m.name} is defeated! Loot: ${loot.join(", ")}.`);
     if (m.isBoss) this.say(`${m.name} is defeated! Loot: ${loot.join(", ")}.`);
@@ -2402,6 +2434,11 @@ export class EmberfallGame {
 
   private monsterAttack(): void {
     const m = this.combatTarget!;
+    const special = this.bossSpecialDue();
+    if (special) {
+      this.bossSpecial(special.name, special.mult, special.save, special.stun, special.fire);
+      return;
+    }
     if (this.isActive(ActiveSkills.MistyStep)) {
       this.buffs.delete(ActiveSkills.MistyStep);
       this.log(`Misty Step! You vanish and the ${m.name}'s attack hits only mist.`);
@@ -2422,7 +2459,7 @@ export class EmberfallGame {
     let damage = Dice.roll(this.rng, m.diceCount, m.diceSides) + m.damageBonus;
     if (crit) damage += Dice.roll(this.rng, m.diceCount, m.diceSides);
     if (this.monsterEnraged) damage = Math.round(damage * 1.5);
-    damage = Math.max(1, Math.round(damage * (1 - this.damageReduction) * this.attackDamageTakenMultiplier));
+    damage = Math.max(1, Math.round(damage * this.bossDamageMultiplier * (1 - this.damageReduction) * this.attackDamageTakenMultiplier));
     const taken = this.takeDamage(damage, `${crit ? "CRITICAL! " : ""}The ${m.name} hits you for ${damage}.`, `the ${m.name}`);
     if (!this.inCombat) return;
 
@@ -2459,6 +2496,203 @@ export class EmberfallGame {
         }
       }
     }
+  }
+
+  // ------------------------------------------------------------------ boss mechanics
+
+  private bossAttacks = 0;
+  private bossFightSeconds = 0;
+  bossAirborne = 0;
+  private bossFlightTimer = 0;
+  bossGuard = 0;
+  private bossGuardsUsed = 0;
+  curseStacks = 0;
+  private bossCurseTimer = 0;
+  bossPhase = false;
+  private bossBurn = 0;
+  private multiHit = false;
+
+  private mech<K extends BossMechanic["kind"]>(kind: K): Extract<BossMechanic, { kind: K }> | null {
+    const t = this.combatTarget;
+    return (t?.mechanics.find(m => m.kind === kind) as Extract<BossMechanic, { kind: K }>) ?? null;
+  }
+
+  private resetBoss(t: MonsterDef): void {
+    this.bossAttacks = 0;
+    this.bossFightSeconds = 0;
+    this.bossAirborne = 0;
+    this.bossGuard = 0;
+    this.bossGuardsUsed = 0;
+    this.curseStacks = 0;
+    this.bossPhase = false;
+    this.bossBurn = 0;
+    const flight = t.mechanics.find(m => m.kind === "flight");
+    this.bossFlightTimer = flight && flight.kind === "flight" ? flight.every : 0;
+    const curse = t.mechanics.find(m => m.kind === "curse");
+    this.bossCurseTimer = curse && curse.kind === "curse" ? curse.every : 0;
+  }
+
+  /** The target's Armor Class right now (phases can change it). */
+  get targetAC(): number {
+    const phase = this.mech("phase");
+    return this.combatTarget!.armorClass + (phase && this.bossPhase ? phase.ac : 0);
+  }
+
+  /** Enrage timers and phases make a boss hit harder. */
+  get bossDamageMultiplier(): number {
+    let m = 1;
+    const enrage = this.mech("enrage");
+    if (enrage && this.bossFightSeconds > enrage.after) m += enrage.step * (1 + Math.floor((this.bossFightSeconds - enrage.after) / enrage.every));
+    const phase = this.mech("phase");
+    if (phase && this.bossPhase) m *= phase.damageMult;
+    return m;
+  }
+
+  /** Fire is halved by an antifire draught and again by Ward against Flame. */
+  get fireProtection(): number {
+    let f = 1;
+    if (this.potionBuffs.has("antifire_draught")) f *= 0.5;
+    if (this.activeBlessings.has("fire_ward") && this.prayerPoints > 0) f *= 0.5;
+    return f;
+  }
+
+  private nextBossEvent(): number {
+    if (!this.monsterAlive) return Number.MAX_VALUE;
+    let t = Number.MAX_VALUE;
+    if (this.mech("flight")) t = Math.min(t, this.bossAirborne > 0 ? this.bossAirborne : this.bossFlightTimer);
+    if (this.mech("curse")) t = Math.min(t, this.bossCurseTimer);
+    return Math.max(0.05, t);
+  }
+
+  private tickBoss(seconds: number): void {
+    const t = this.combatTarget;
+    if (!t || !this.monsterAlive || t.mechanics.length === 0) return;
+    this.bossFightSeconds += seconds;
+    const flight = this.mech("flight");
+    if (flight) {
+      if (this.bossAirborne > 0) {
+        this.bossAirborne -= seconds;
+        if (this.bossAirborne <= 0) {
+          this.bossAirborne = 0;
+          this.bossSpecial(flight.landName, flight.landMult, flight.save, 0, false);
+          if (!this.inCombat) return;
+        }
+      } else {
+        this.bossFlightTimer -= seconds;
+        if (this.bossFlightTimer <= 0) {
+          this.bossFlightTimer = flight.every;
+          this.bossAirborne = flight.duration;
+          this.log(`The ${t.name} takes to the air!`);
+        }
+      }
+    }
+    const curse = this.mech("curse");
+    if (curse) {
+      this.bossCurseTimer -= seconds;
+      if (this.bossCurseTimer <= 0) {
+        this.bossCurseTimer = curse.every;
+        if (this.activeBlessings.size > 0 && this.prayerPoints >= 5) {
+          this.prayerPoints -= 5;
+          this.log(`${curse.name}! Your blessings burn it away (5 prayer).`);
+        } else if (this.curseStacks < curse.maxStacks) {
+          this.curseStacks++;
+          this.log(`${curse.name}! Your Armor Class drops (-${this.curseStacks}).`);
+        }
+      }
+    }
+    const phase = this.mech("phase");
+    if (phase && this.bossPhase && phase.burn > 0) {
+      this.bossBurn += this.maxHitpoints * phase.burn * seconds * this.fireProtection;
+      const whole = Math.floor(this.bossBurn);
+      if (whole > 0) {
+        this.bossBurn -= whole;
+        this.takeDamage(whole, `${phase.name}: you burn for ${whole}.`, `the ${t.name}`);
+      }
+    }
+  }
+
+  /** The special attack due now, if this attack is the boss's turn for it. */
+  private bossSpecialDue(): Extract<BossMechanic, { kind: "special" }> | null {
+    const special = this.mech("special");
+    if (!special) return null;
+    this.bossAttacks++;
+    return this.bossAttacks % special.every === 0 ? special : null;
+  }
+
+  /** A heavy hit that can't miss. A save halves it and avoids its stun; fire protection cuts fire. */
+  private bossSpecial(name: string, mult: number, save: Ability | null, stun: number, fire: boolean): void {
+    const m = this.combatTarget!;
+    let damage = (Dice.roll(this.rng, m.diceCount, m.diceSides) + m.damageBonus) * mult * this.bossDamageMultiplier;
+    let saveText = "";
+    let saved = false;
+    if (save !== null) {
+      const dc = 10 + Math.floor(m.level / 5);
+      const s = this.playerSave(save, dc);
+      saved = s.saved;
+      if (saved) damage /= 2;
+      saveText = ` (${AbilityInfo.shortName(save)} save ${s.total} vs DC ${dc}${saved ? ", half" : ""})`;
+    }
+    if (fire) damage *= this.fireProtection;
+    damage = Math.max(1, Math.round(damage * (1 - this.damageReduction)));
+    this.takeDamage(damage, `${name}! The ${m.name} hits you for ${damage}${saveText}.`, `the ${m.name}`);
+    if (this.inCombat && stun > 0 && !saved && !this.feats.has(PassiveStat.KsUnwavering)) {
+      this.playerTimer += stun;
+      this.log(`You're stunned for ${stun}s.`);
+    }
+  }
+
+  /** Stone guards soak damage first; multi-hit attacks count double against them. Returns damage soaked. */
+  private soakWithGuard(damage: number, multi: boolean): number {
+    if (this.bossGuard <= 0) return 0;
+    const effective = multi ? damage * 2 : damage;
+    const absorbed = Math.min(this.bossGuard, effective);
+    this.bossGuard -= absorbed;
+    if (this.bossGuard <= 0) this.log(`The ${this.combatTarget!.name}'s guard crumbles!`);
+    return Math.min(damage, Math.round(multi ? absorbed / 2 : absorbed));
+  }
+
+  private bossReflect(style: CombatStyle, amount: number): void {
+    const reflect = this.mech("reflect");
+    if (!reflect || reflect.style !== style || amount <= 0) return;
+    const back = Math.max(1, Math.round(amount * reflect.pct));
+    this.takeDamage(back, `${reflect.name}: ${back} damage reflects back at you.`, `the ${this.combatTarget!.name}`);
+  }
+
+  /** Guards and phases that start at a share of the boss's HP. */
+  private bossThresholds(): void {
+    const t = this.combatTarget!;
+    if (this.monsterHp <= 0) return;
+    const share = this.monsterHp / t.hitpoints;
+    const guard = this.mech("guard");
+    if (guard && this.bossGuardsUsed < guard.thresholds.length && share <= guard.thresholds[this.bossGuardsUsed]) {
+      this.bossGuardsUsed++;
+      this.bossGuard = Math.round(t.hitpoints * guard.shield);
+      this.log(`${guard.name}! The ${t.name} raises a guard (${this.bossGuard}).`);
+    }
+    const phase = this.mech("phase");
+    if (phase && !this.bossPhase && share <= phase.below) {
+      this.bossPhase = true;
+      this.log(`${phase.name}! The ${t.name} changes.`);
+    }
+  }
+
+  /** Short notes on the boss's state for the fight panel. */
+  get bossStatus(): string[] {
+    const t = this.combatTarget;
+    if (!t || !this.monsterAlive || t.mechanics.length === 0) return [];
+    const out: string[] = [];
+    const special = this.mech("special");
+    if (special) {
+      const left = special.every - (this.bossAttacks % special.every);
+      out.push(left === 1 ? `${special.name} next!` : `${special.name} in ${left} attacks`);
+    }
+    if (this.mech("flight")) out.push(this.bossAirborne > 0 ? `Airborne (${Math.ceil(this.bossAirborne)}s)` : `Takes off in ${Math.ceil(this.bossFlightTimer)}s`);
+    if (this.bossGuard > 0) out.push(`Guard ${this.bossGuard}`);
+    if (this.curseStacks > 0) out.push(`Cursed -${this.curseStacks} AC`);
+    const enrage = this.mech("enrage");
+    if (enrage) out.push(this.bossFightSeconds > enrage.after ? `Enraged +${Math.round((this.bossDamageMultiplier - 1) * 100)}%` : `Enrage in ${Math.ceil(enrage.after - this.bossFightSeconds)}s`);
+    if (this.bossPhase) out.push(this.mech("phase")!.name);
+    return out;
   }
 
   /** Rage (30% less) and Uncanny Dodge (half) on monster weapon attacks. */
@@ -2628,7 +2862,9 @@ export class EmberfallGame {
         this.log("You loose a Volley!");
         for (let i = 0; i < 3 && this.inCombat && this.monsterAlive; i++) {
           if (!this.spendArrow()) break;
+          this.multiHit = true;
           this.weaponAttack(CombatStyle.Ranged, "Volley: ", false);
+          this.multiHit = false;
         }
         break;
       case ActiveSkills.SecondWind:

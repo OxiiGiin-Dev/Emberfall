@@ -102,12 +102,12 @@ export interface BlessingDef {
 
 /** Prayer points restored by offering one bone from the bank (cheapest bones are offered first). */
 export const BonePrayer: Record<string, number> = {
-  bones: 4, big_bones: 8, heavy_bones: 14, giant_bones: 22, ancient_bones: 32, wyrm_bones: 50,
+  bones: 4, ashes: 5, big_bones: 8, heavy_bones: 14, giant_bones: 22, infernal_ashes: 28, ancient_bones: 32, wyrm_bones: 50,
 };
 
 /** Prayer XP per bone. */
 export const BoneXp: Record<string, number> = {
-  bones: 5, big_bones: 15, heavy_bones: 30, giant_bones: 55, ancient_bones: 85, wyrm_bones: 150,
+  bones: 5, ashes: 8, big_bones: 15, heavy_bones: 30, giant_bones: 55, infernal_ashes: 65, ancient_bones: 85, wyrm_bones: 150,
 };
 
 /** Monsters with no bones to drop. */
@@ -323,7 +323,8 @@ function addItems(c: GameContent): void {
     r(id, name, name.substring(0, 2) + "S", value, "Used up by spells. Each spell except Ember Bolt needs its sigil in your bank.", ItemType.Material);
 
   for (const [id, name, value] of [["bones", "Bones", 2], ["big_bones", "Big bones", 6], ["heavy_bones", "Heavy bones", 15],
-    ["giant_bones", "Giant bones", 30], ["ancient_bones", "Ancient bones", 60], ["wyrm_bones", "Wyrm bones", 200]] as [string, string, number][])
+    ["giant_bones", "Giant bones", 30], ["ancient_bones", "Ancient bones", 60], ["wyrm_bones", "Wyrm bones", 200],
+    ["ashes", "Ashes", 3], ["infernal_ashes", "Infernal ashes", 35]] as [string, string, number][])
     r(id, name, "Bn", value, `Bury or offer them for ${BoneXp[id]} Prayer XP (more at a shrine).`);
 
   c.items.add(new ItemDef({ id: "bread", name: "Bread", icon: "Brd", type: ItemType.Food, value: 6, heals: 10, description: "Fresh from a stall. Heals 10." }));
@@ -590,6 +591,7 @@ function addHerblore(c: GameContent): void {
     P("prayer_restore", "Prayer restore", 46, "duskcap", "elk_antler", 110, "combat", [], { prayer: 0.25, duration: 0 }),
     P("artisans_brew", "Artisan's brew", 52, "wyrmwort", "elk_antler", 125, "skilling", [mod(S.ProductionSpeed, 0.15), mod(S.SaveMaterials, 0.05)]),
     P("fortune_elixir", "Fortune elixir", 60, "wyrmwort", "hopper_horn", 140, "combat", [mod(S.DropChance, 0.2), mod(S.GoldFind, 0.15), mod(S.RareFind, 0.25)]),
+    P("antifire_draught", "Antifire draught", 56, "wyrmwort", "drake_scale", 130, "combat", [mod(S.DamageReduction, 0.02)]),
     P("giants_strength", "Giant's strength", 66, "embermoss", "salamander_scale", 155, "combat", [mod(S.MeleeDamage, 4), mod(S.AccuracyAll, 2)]),
     P("greater_healing", "Draught of greater healing", 72, "embermoss", "toad_venom", 165, "combat", [], { heals: 150, duration: 0 }),
     P("ironhide_elixir", "Ironhide elixir", 78, "starbloom", "drake_heart", 180, "combat", [mod(S.ArmorClass, 4), mod(S.DamageReduction, 0.1)]),
@@ -609,6 +611,7 @@ function addHerblore(c: GameContent): void {
     c.activity("brew_" + p.id, "Brew " + p.name.toLowerCase(), SkillId.Herblore, p.level, 2.6, p.xp, inputs, [a(p.id, 1)]);
     c.potions.push(p);
   }
+  c.items.get("antifire_draught")!.description += " Also halves dragonfire and other fire attacks." 
 }
 
 function describeMod(m: PassiveMod): string {
@@ -640,9 +643,10 @@ export { describeMod };
 function addPrayer(c: GameContent): void {
   const names: Record<string, string> = {
     bones: "bones", big_bones: "big bones", heavy_bones: "heavy bones", giant_bones: "giant bones", ancient_bones: "ancient bones", wyrm_bones: "wyrm bones",
+    ashes: "ashes", infernal_ashes: "infernal ashes",
   };
   for (const [id, xp] of Object.entries(BoneXp)) {
-    c.activity("bury_" + id, "Bury " + names[id], SkillId.Prayer, 1, 1.6, xp, [a(id, 1)], null);
+    c.activity("bury_" + id, (id.includes("ashes") ? "Scatter " : "Bury ") + names[id], SkillId.Prayer, 1, 1.6, xp, [a(id, 1)], null);
     c.activity("offer_" + id, "Offer " + names[id] + " at the chapel shrine", SkillId.Prayer, 10, 3.2, xp * 3.5, [a(id, 1)], null);
     addToRegions(c, "offer_" + id, "ashfield");
   }
@@ -667,6 +671,7 @@ function addPrayer(c: GameContent): void {
     B("ultimate_strength", "Ultimate Strength", 48, 0.2, [mod(S.MeleeDamage, 4)]),
     B("eagle_eye", "Eagle Eye", 52, 0.2, [mod(S.ArcheryDamage, 4)]),
     B("mystic_might", "Mystic Might", 55, 0.2, [mod(S.SpellDamage, 4)]),
+    B("fire_ward", "Ward against Flame", 45, 0.15, [mod(S.DamageReduction, 0.02)]),
     B("divine_protection", "Divine Protection", 60, 0.3, [mod(S.DamageReduction, 0.15)]),
     B("divine_favour", "Divine Favour", 70, 0.25, [mod(S.DamagePct, 0.1), mod(S.HealOnKill, 0.05)]),
     B("avatar_of_light", "Avatar of Light", 85, 0.5, [mod(S.AccuracyAll, 3), mod(S.ArmorClass, 3), mod(S.DamagePct, 0.1)]),

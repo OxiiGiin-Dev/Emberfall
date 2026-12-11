@@ -96,6 +96,8 @@ export interface DropDef {
   min: number;
   max: number;
   chance: number;
+  /** RuneScape-style: "always" (100%), "main" (one weighted roll per kill) or "tertiary" (rolled on its own). */
+  table?: "always" | "main" | "tertiary";
 }
 
 export enum MonsterAbilityKind {
@@ -187,6 +189,8 @@ export class MonsterDef {
   eliteOf: string | null = null;
   /** Normal monsters: the id of their elite version. */
   eliteId: string | null = null;
+  /** Boss mechanics (attack rotations, flight, guards and so on). */
+  mechanics: import("./bosses").BossMechanic[] = [];
 
   constructor(init?: Partial<MonsterDef>) {
     if (init) Object.assign(this, init);

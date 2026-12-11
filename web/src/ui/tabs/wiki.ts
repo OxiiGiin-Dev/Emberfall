@@ -5,6 +5,8 @@ import { FeatCategories, FeatInfo } from "../../core/feats";
 import { formatDuration } from "../../core/game";
 import { ImbueEffects, imbueCost } from "../../core/jewellery";
 import { Altar, HouseTiers, Rooms } from "../../core/house";
+import { describeMechanic } from "../../core/bosses";
+import { RareDropTable } from "../../core/balance";
 import { describeHouseBonus } from "./house";
 import { Bank } from "../../core/containers";
 import { ContainerInfo, WorkerInfo } from "../../core/storage";
@@ -230,6 +232,14 @@ export class WikiTab implements Tab {
         m.name, m.area, m.level, m.hitpoints, CombatStyles.name(m.weakness), c.quests.get(m.unlockedByQuest)?.name ?? "-",
         m.drops.filter(d => d.chance < 0.2 && c.items.get(d.itemId)?.description.startsWith("Boss unique")).map(d => name(d.itemId)).join(", ") || "-",
       ])),
+      h("Boss mechanics"),
+      p("The higher bosses each have a mechanic to plan around before the fight: which style to bring, which blessings, which potions and how much food."),
+      list(c.monsters.all.filter(m => m.mechanics.length).map(m => `${m.name}: ${m.mechanics.map(x => describeMechanic(x)).join(" ")}`)),
+    ]);
+    this.add("Combat", "drops", "Drops", () => [
+      p("Drops work like RuneScape's. Every kill gives its 100% drops: bones or ashes, and for many creatures something more (hides from beasts, scales from drakes and serpents, ore from constructs, ashes from spirits). Then one roll on the creature's main table, which may give nothing; elites always get something and bosses get two rolls. Tertiary drops (seeds, uniques and other rare things) are rolled on their own. Creatures of level 20 or more also have a small chance at the rare drop table: 1 in 64, 1 in 16 for elites and 1 in 4 for bosses. Luck and drop-chance bonuses improve every roll."),
+      table(["Rare drop table", "Amount", "Chance"], RareDropTable.map(e => [e.itemId === "gold" ? "Gold (times the creature's level)" : name(e.itemId), e.min === e.max ? e.min : `${e.min}-${e.max}`,
+        `${Math.round((e.weight / RareDropTable.reduce((t, x) => t + x.weight, 0)) * 1000) / 10}%`])),
     ]);
     this.add("Combat", "spells", "Spells and sigils", () => [
       p("Wield a staff to fight with magic. Pick a spell on the Combat tab. Every cast uses one sigil from your bank, and every spell but Ember Bolt costs mana too. If you can't afford your chosen spell you cast Ember Bolt (arcane sigils) instead, and when you run out of those you stop fighting. New characters start with 200 arcane sigils. Make more with Sigilcraft from mined sigilstone."),

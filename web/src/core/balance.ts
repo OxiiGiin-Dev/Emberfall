@@ -1,14 +1,65 @@
 // The balance pass, from the bot playthrough and rate tables (scripts/balance.ts, rates.ts, bosses.ts).
 // Runs last inside addExpansion(), once every item, recipe and monster exists.
-import { ItemType, SkillId } from "./basics";
+import { EquipSlot, ItemType, SkillId } from "./basics";
+import { BossMechanics } from "./bosses";
+import type { DropDef } from "./combat";
 import type { GameContent } from "./content";
 
 /** Prayer level needed to bury or offer each kind of bone (auto-offering also needs it). */
 export const BoneLevels: Record<string, number> = {
-  bones: 1, big_bones: 10, heavy_bones: 25, giant_bones: 40, ancient_bones: 55, wyrm_bones: 70,
+  bones: 1, ashes: 1, big_bones: 10, heavy_bones: 25, giant_bones: 40, infernal_ashes: 40, ancient_bones: 55, wyrm_bones: 70,
 };
 
+/** The rare drop table: monsters of level 20+ get a small extra roll on it (elites more, bosses most). "gold" is coins. */
+export const RareDropTable: { itemId: string; min: number; max: number; weight: number }[] = [
+  { itemId: "uncut_lapis", min: 1, max: 2, weight: 30 }, { itemId: "uncut_jade", min: 1, max: 2, weight: 20 },
+  { itemId: "gold", min: 20, max: 50, weight: 20 }, { itemId: "uncut_garnet", min: 1, max: 1, weight: 12 },
+  { itemId: "dense_sigilstone", min: 5, max: 15, weight: 10 }, { itemId: "birds_nest", min: 1, max: 3, weight: 8 },
+  { itemId: "uncut_opal", min: 1, max: 1, weight: 6 }, { itemId: "starmetal_ingot", min: 1, max: 2, weight: 4 },
+  { itemId: "uncut_sunstone", min: 1, max: 1, weight: 2 }, { itemId: "emberheart_ingot", min: 1, max: 1, weight: 1 },
+];
+
+/** 100% drops besides bones, by creature: hides, scales, ore from constructs, ashes from spirits. */
+const AlwaysDrops: Record<string, [string, number, number][]> = {
+  field_rat: [["rough_hide", 1, 1]], ash_wolf: [["wolf_pelt", 1, 1]], briar_stalker: [["wolf_pelt", 1, 1]], frost_wolf: [["wolf_pelt", 1, 1]],
+  thornback_boar: [["boar_hide", 1, 1]], cinder_bear: [["boar_hide", 1, 1]], bog_troll: [["troll_hide", 1, 1]], hill_ogre: [["troll_hide", 1, 1]],
+  magma_drake: [["drake_scale", 1, 1]], elder_magma_drake: [["drake_scale", 2, 2]], sand_basilisk: [["drake_scale", 1, 1]],
+  swamp_hydra: [["drake_scale", 1, 1]], ash_serpent: [["salamander_scale", 1, 1]], highland_griffon: [["raw_sailfish", 1, 1]],
+  mudcrab: [["raw_sardine", 1, 1]], hedge_spider: [["flax", 1, 2]], scarecrow_husk: [["flax", 2, 4]], charred_treant: [["cedar_logs", 1, 3]],
+  ironhide_golem: [["iron_ore", 2, 4]], obsidian_sentinel: [["starmetal_ore", 1, 2]], stone_giant: [["limestone", 2, 5]],
+  cinder_giant: [["coal", 2, 4]], ember_sprite: [["ashes", 1, 1]], will_o_wisp: [["ashes", 1, 1]], dust_wraith: [["ashes", 1, 2]],
+  sand_djinn: [["infernal_ashes", 1, 1]], lava_imp: [["infernal_ashes", 1, 1]], mountain_yeti: [["raw_venison", 1, 1]],
+  mire_leech: [["raw_pike", 1, 1]], drowned_sailor: [["raw_carp", 1, 1]], molten_hound: [["raw_magmafin", 1, 1]],
+  glass_colossus: [["infernal_ashes", 3, 3], ["uncut_opal", 1, 2]],
+};
+
+/** Sorts every drop into the 100%, main or tertiary table. */
+function classifyDrops(c: GameContent): void {
+  for (const m of c.monsters.all) {
+    const base = m.eliteOf ?? m.id;
+    for (const [itemId, min, max] of AlwaysDrops[base] ?? []) {
+      if (!c.items.contains(itemId)) continue;
+      const k = m.eliteOf ? 2 : 1;
+      m.drops.unshift({ itemId, min: min * k, max: max * k, chance: 1 });
+    }
+    for (const d of m.drops as DropDef[]) {
+      const def = c.items.get(d.itemId);
+      const seed = c.seeds.some(s => s.id === d.itemId);
+      const unique = !!def && def.slot !== EquipSlot.None && d.chance <= 0.15;
+      d.table = d.chance >= 1 ? "always" : seed || unique || d.chance < 0.05 ? "tertiary" : "main";
+    }
+    m.mechanics = BossMechanics[m.id] ?? [];
+  }
+}
+
 export function applyBalance(c: GameContent): void {
+  for (const [id, icon, text] of [["ashes", "Ash", "Scatter them anywhere, or offer them at a shrine, for Prayer XP."],
+    ["infernal_ashes", "IAs", "Ashes that still smoulder. Scatter or offer them for Prayer XP (Prayer 40)."]]) {
+    const d = c.items.get(id)!;
+    d.icon = icon;
+    d.description = text;
+  }
+  classifyDrops(c);
   c.resource("birds_nest", "Bird's nest", "Nst", 40, "Knocked out of a tree. Search it (click it in the bank) for seeds, and now and then a gem or a trinket.", ItemType.Material);
 
   // Gathering: a little more XP early on.

@@ -1523,7 +1523,7 @@ describe("trees, nests, crops, thieving and bones", () => {
     game.bank.add("cooked_perch", 50);
     expect(game.startCombat("field_rat")).toBe(true);
     game.tick(600);
-    expect(game.bank.count("bones")).toBe(game.killCount("field_rat"));
+    expect(game.bank.count("bones")).toBeGreaterThanOrEqual(game.killCount("field_rat")); // elites drop two
   });
 
   test("better bones need Prayer levels", () => {
@@ -1531,5 +1531,69 @@ describe("trees, nests, crops, thieving and bones", () => {
     const game = newGame();
     game.bank.add("big_bones", 5);
     expect(game.offerableBones).toEqual([]);
+  });
+});
+
+describe("drop tables and boss mechanics", () => {
+  test("drops are sorted into 100%, main and tertiary tables", () => {
+    const wolf = content.monsters.get("ash_wolf")!;
+    const always = wolf.drops.filter(d => d.table === "always").map(d => d.itemId);
+    expect(always.includes("bones") && always.includes("wolf_pelt")).toBe(true);
+    expect(wolf.drops.some(d => d.table === "main")).toBe(true);
+    expect(wolf.drops.filter(d => d.itemId.endsWith("_seed")).every(d => d.table === "tertiary")).toBe(true);
+    for (const m of content.monsters.all) expect(m.drops.some(d => d.table === "always")).toBe(true);
+    const wisp = content.monsters.get("will_o_wisp")!;
+    expect(wisp.drops.find(d => d.table === "always")!.itemId).toBe("ashes");
+  });
+
+  test("every higher boss has a mechanic", () => {
+    for (const m of content.monsters.all.filter(x => x.isBoss && x.level >= 50)) expect(m.mechanics.length).toBeGreaterThan(0);
+  });
+
+  const bossFight = (id: string, weapon: string, setup: (g: EmberfallGame) => void = () => {}) => {
+    const game = newGame(17);
+    const m = content.monsters.get(id)!;
+    for (const s of [SkillId.Attack, SkillId.Strength, SkillId.Defense, SkillId.Vitality, SkillId.Archery, SkillId.Magic, SkillId.Prayer, SkillId.Herblore])
+      game.skills.addXp(s, XpTable.xpForLevel(Math.min(99, m.level + 5)));
+    game.character.addXp(XpTable.xpForLevel(m.level));
+    wield(game, weapon);
+    game.bank.add("cooked_ember_eel", 3000);
+    game.setAutoEat(0.5);
+    setup(game);
+    for (const q of content.quests.all) (game as unknown as { quests: Map<string, { status: number; progress: number[] }> }).quests.set(q.id, { status: 3, progress: [] });
+    game.region = game.monsterRegion(m)!;
+    const lines = collectLog(game);
+    expect(game.startCombat(id)).toBe(true);
+    for (let t = 0; t < 1800; t += 10) { game.tick(10); if (!game.inCombat) game.startCombat(id); }
+    return { kills: game.killCount(id), food: 3000 - game.bank.count("cooked_ember_eel"), lines };
+  };
+
+  test("Vyrnax flies out of melee reach; a bow keeps hitting", () => {
+    const melee = bossFight("vyrnax", "starmetal_sword");
+    expect(melee.lines.some(l => l.includes("out of reach"))).toBe(true);
+    const bow = bossFight("vyrnax", "duskwood_shortbow", g => { g.bank.add("starmetal_arrows", 1000); g.equipItem("starmetal_arrows"); });
+    expect(bow.lines.some(l => l.includes("out of reach"))).toBe(false);
+    expect(bow.lines.some(l => l.includes("Lightning dive"))).toBe(true);
+  });
+
+  test("antifire and Ward against Flame cut the Cinder Wyrm's dragonfire", () => {
+    const plain = bossFight("cinder_wyrm", "emberheart_sword");
+    const warded = bossFight("cinder_wyrm", "emberheart_sword", g => {
+      g.bank.add("antifire_draught", 50);
+      g.setAutoPotion("antifire_draught", true);
+      g.bank.add("ancient_bones", 500);
+      g.toggleBlessing("fire_ward");
+    });
+    expect(plain.lines.some(l => l.startsWith("Dragonfire!"))).toBe(true);
+    expect(warded.food).toBeLessThan(plain.food * 0.8);
+  });
+
+  test("Skarn raises stone guards, and Gloam's curse is burned away by blessings", () => {
+    const skarn = bossFight("skarn", "starmetal_sword");
+    expect(skarn.lines.some(l => l.includes("raises a guard"))).toBe(true);
+    const cursed = bossFight("old_mother_gloam", "moonsilver_sword");
+    expect(cursed.lines.some(l => l.includes("Your Armor Class drops"))).toBe(true);
+    const blessed = bossFight("old_mother_gloam", "moonsilver_sword", g => { g.bank.add("giant_bones", 500); g.toggleBlessing("thick_skin"); });
+    expect(blessed.lines.some(l => l.includes("burn it away"))).toBe(true);
   });
 });
