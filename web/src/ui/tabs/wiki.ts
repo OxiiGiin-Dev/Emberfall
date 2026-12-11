@@ -198,7 +198,8 @@ export class WikiTab implements Tab {
     this.add("Combat", "combat", "How combat works", () => [
       p("Fights are D&D-style. Each attack rolls a d20 plus your attack bonus against the target's Armor Class; a natural 1 misses and a roll in your critical range (20, wider with Perception) always hits and crits."),
       list([
-        "Your style comes from your weapon: swords and tools are Melee, bows are Archery (and need arrows), staffs are Magic.",
+        "Your style comes from your weapon: swords are Melee, bows are Archery (and need arrows), staffs are Magic.",
+        "With no weapon (a tool doesn't count) you fight unarmed and pick a stance: Strike (1d4, +2 to hit, trains Attack), Kick (1d6, +1 damage, 15% slower, trains Strength) or Block (1d3, +2 AC and 10% less damage taken, trains Defense).",
         "Attack bonus: proficiency (2 + 1 per 10 levels in Attack, Archery or Magic) + the governing ability modifier + weapon tier + feats, potions and blessings.",
         "Damage: weapon dice + ability modifier + 1 per 10 levels (Strength for melee) + gear power / 4 + bonuses.",
         "Armor Class: 10 + DEX (capped by armour: +3 robes, +2 leather, 0 heavy) + gear defense / 6 + 1 per 10 Defense levels.",

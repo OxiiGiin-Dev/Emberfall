@@ -134,7 +134,7 @@ export class CombatTab implements Tab {
     const m = g.combatTarget;
     setText(this.fightTitle, m ? `Fighting: ${m.name}` : "Not fighting");
     const style = g.style;
-    setText(this.fightInfo, `Combat level ${g.combatLevel}. Style: ${CombatStyles.name(style)} (from your weapon). ${g.toHit(style) >= 0 ? "+" : ""}${g.toHit(style)} to hit, ${g.damageBonus(style) >= 0 ? "+" : ""}${g.damageBonus(style)} damage, AC ${g.armorClass}.`);
+    setText(this.fightInfo, `Combat level ${g.combatLevel}. Style: ${g.isUnarmed ? "Unarmed (strike, kick or block)" : CombatStyles.name(style) + " (from your weapon)"}. ${g.toHit(style) >= 0 ? "+" : ""}${g.toHit(style)} to hit, ${g.damageBonus(style) >= 0 ? "+" : ""}${g.damageBonus(style)} damage, AC ${g.armorClass}.`);
     setText(this.monsterName, m ? `${m.name} (Lv ${m.level})` : "-");
     setText(this.monsterInfo, m ? [m.description, ...m.abilities.map(a => a.describe())].join("\n") : "Pick a monster. Swords and tools are Melee, bows are Archery, staffs are Magic.");
     this.retreat.disabled = !g.inCombat;
@@ -212,7 +212,7 @@ export class CombatTab implements Tab {
 
   private refreshStances(): void {
     const g = this.app.game;
-    const style = g.style === CombatStyle.None ? CombatStyle.Melee : g.style;
+    const style = g.stanceStyle;
     if (style !== this.stanceStyle) {
       this.stanceStyle = style;
       clear(this.stanceRow);
@@ -220,14 +220,16 @@ export class CombatTab implements Tab {
       for (let i = 0; i < TrainingStances.count(style); i++) {
         const stance = i;
         const b = button(TrainingStances.name(style, i), () => g.setStance(style, stance), "btn-small");
-        b.title = "Trains " + TrainingStances.describe(style, i);
+        b.title = "Trains " + TrainingStances.describe(style, i) + (style === CombatStyle.None ? `. ${TrainingStances.unarmedEffect(i)}.` : "");
         this.stanceButtons.push(b);
         this.stanceRow.appendChild(b);
       }
     }
     const current = g.stance(style);
     this.stanceButtons.forEach((b, i) => toggle(b, "selected", i === current));
-    setText(this.stanceInfo, `${CombatStyles.name(style)}: XP goes to ${TrainingStances.describe(style, current)}. 25% of all combat XP always goes to Vitality.`);
+    setText(this.stanceInfo, style === CombatStyle.None
+      ? `Unarmed, ${TrainingStances.name(style, current).toLowerCase()}: ${TrainingStances.unarmedEffect(current)}. XP goes to ${TrainingStances.describe(style, current)}; 25% of all combat XP always goes to Vitality. Wield a weapon to use its style instead.`
+      : `${CombatStyles.name(style)}: XP goes to ${TrainingStances.describe(style, current)}. 25% of all combat XP always goes to Vitality.`);
   }
 
   private refreshSkills(): void {

@@ -84,6 +84,7 @@ export interface SaveData {
   passiveNodes?: string[];
   manualSkills?: string[];
   quests?: QuestSave[];
+  unarmedStance?: number;
   meleeStance?: number;
   rangedStance?: number;
   magicStance?: number;

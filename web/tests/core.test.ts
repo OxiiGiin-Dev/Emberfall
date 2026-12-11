@@ -4,7 +4,7 @@ import {
   Ability, AbilityInfo, ArmourWeight, CombatStyle, EquipSlot, SkillCount, SkillId, ToolType, XpTable,
 } from "../src/core/basics";
 import { CharacterSheet } from "../src/core/character";
-import { QuestObjectiveKind, QuestStatus } from "../src/core/combat";
+import { QuestObjectiveKind, QuestStatus, TrainingStances } from "../src/core/combat";
 import { GameContent, legacyItemIds, migrateItemId } from "../src/core/content";
 import { EmberfallGame } from "../src/core/game";
 import { ActiveSkills, PassiveStat } from "../src/core/feats";
@@ -1420,5 +1420,38 @@ describe("construction and the house", () => {
     const walk = game.travelSecondsTo(far);
     game.build(1, "map_table");
     expect(game.travelSecondsTo(far)).toBeCloseTo(walk * 0.94, 3);
+  });
+});
+
+describe("unarmed combat", () => {
+  test("without a weapon you strike, kick or block, training Attack, Strength or Defense", () => {
+    const game = newGame(5);
+    expect(game.isUnarmed).toBe(true);
+    expect(game.stanceStyle).toBe(CombatStyle.None);
+    expect(TrainingStances.name(CombatStyle.None, 1)).toBe("Kick");
+    const ac = game.armorClass;
+    const hit = game.toHit(CombatStyle.Melee);
+    game.setStance(CombatStyle.None, 2);
+    expect(game.armorClass).toBe(ac + 2);
+    expect(game.toHit(CombatStyle.Melee)).toBe(hit - 2);
+    const speed = game.playerAttackSeconds;
+    game.setStance(CombatStyle.None, 1);
+    expect(game.playerAttackSeconds).toBeCloseTo(speed * 1.15, 5);
+
+    for (const [stance, skill] of [[0, SkillId.Attack], [1, SkillId.Strength], [2, SkillId.Defense]] as const) {
+      const g = newGame(9);
+      g.setStance(CombatStyle.None, stance);
+      expect(g.startCombat("field_rat")).toBe(true);
+      g.tick(300);
+      for (const other of [SkillId.Attack, SkillId.Strength, SkillId.Defense])
+        if (other === skill) expect(g.skills.getXp(other)).toBeGreaterThan(0);
+        else expect(g.skills.getXp(other)).toBe(0);
+    }
+
+    // A weapon brings back the melee stances.
+    wield(game, "bronze_sword");
+    expect(game.isUnarmed).toBe(false);
+    expect(game.stanceStyle).toBe(CombatStyle.Melee);
+    expect(game.armorClass).toBe(ac);
   });
 });

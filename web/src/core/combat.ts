@@ -9,10 +9,12 @@ export { CombatStyle };
 export const TrainingStances = {
   VitalityShare: 0.25,
 
-  count: (style: CombatStyle) => (style === CombatStyle.Melee || style === CombatStyle.None ? 4 : 3),
+  /** CombatStyle.None stands for fighting with no weapon: Strike, Kick or Block. */
+  count: (style: CombatStyle) => (style === CombatStyle.Melee ? 4 : 3),
 
   name(style: CombatStyle, stance: number): string {
     switch (style) {
+      case CombatStyle.None: return ["Strike", "Kick", "Block"][stance] ?? "Strike";
       case CombatStyle.Ranged: return ["Accurate", "Defensive", "Longrange"][stance] ?? "Accurate";
       case CombatStyle.Magic: return ["Focused", "Defensive", "Warded"][stance] ?? "Focused";
       default: return ["Accurate", "Aggressive", "Defensive", "Controlled"][stance] ?? "Accurate";
@@ -21,6 +23,8 @@ export const TrainingStances = {
 
   skills(style: CombatStyle, stance: number): SkillId[] {
     switch (style) {
+      case CombatStyle.None:
+        return [[SkillId.Attack], [SkillId.Strength], [SkillId.Defense]][stance] ?? [SkillId.Attack];
       case CombatStyle.Ranged:
         return stance === 1 ? [SkillId.Defense] : stance === 2 ? [SkillId.Archery, SkillId.Defense] : [SkillId.Archery];
       case CombatStyle.Magic:
@@ -38,6 +42,11 @@ export const TrainingStances = {
   describe(style: CombatStyle, stance: number): string {
     const skills = TrainingStances.skills(style, stance);
     return skills.map(s => SkillInfo.name(s)).join(" + ") + (skills.length > 1 ? " (split evenly)" : "");
+  },
+
+  /** What an unarmed stance does besides choosing the XP. */
+  unarmedEffect(stance: number): string {
+    return ["quick jabs: 1d4, +2 to hit", "heavy kicks: 1d6, +1 damage, 15% slower", "guarded fists: 1d3, +2 AC and 10% less damage taken"][stance] ?? "";
   },
 };
 

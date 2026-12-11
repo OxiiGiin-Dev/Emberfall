@@ -863,7 +863,7 @@ export class EmberfallGame {
   get armorClass(): number {
     return 10 + Math.min(this.dexCapForAC, this.mod(Ability.Dexterity)) + Math.floor(this.gearDefense() / 6)
       + Math.floor(this.skills.level(SkillId.Defense) / 10) + this.passiveInt(PassiveStat.ArmorClass)
-      + (this.isActive(ActiveSkills.Shield) ? 5 : 0);
+      + (this.isActive(ActiveSkills.Shield) ? 5 : 0) + (this.unarmedStance === 2 ? 2 : 0);
   }
 
   /** Saving throw bonus: ability modifier + Defense proficiency. */
@@ -873,6 +873,22 @@ export class EmberfallGame {
 
   get weapon(): ItemDef | null {
     return this.equipment.getDef(EquipSlot.MainHand);
+  }
+
+  /** No weapon in your main hand (a tool doesn't count): you fight with fists and feet. */
+  get isUnarmed(): boolean {
+    const w = this.weapon;
+    return !w || w.style === CombatStyle.None;
+  }
+
+  /** Whose stances apply: your weapon's style, or CombatStyle.None (Strike, Kick, Block) when unarmed. */
+  get stanceStyle(): CombatStyle {
+    return this.isUnarmed ? CombatStyle.None : this.style;
+  }
+
+  /** The unarmed stance in use, or -1 if you're holding a weapon. 0 Strike, 1 Kick, 2 Block. */
+  get unarmedStance(): number {
+    return this.isUnarmed ? this.stances[CombatStyle.None] : -1;
   }
 
   /** Your combat style comes from your main-hand weapon (unarmed or a tool = Melee). */
@@ -892,6 +908,7 @@ export class EmberfallGame {
     let bonus = EmberfallGame.proficiency(this.styleLevel(style)) + this.mod(CombatStyles.governingAbility(style)) + weaponTier
       + this.passiveInt(PassiveStat.AccuracyAll);
     if (style === CombatStyle.Magic) bonus -= this.heavyArmourPieces;
+    if (style === CombatStyle.Melee && this.unarmedStance === 0) bonus += 2;
     return bonus;
   }
 
@@ -907,7 +924,7 @@ export class EmberfallGame {
     const damageLevel = style === CombatStyle.Melee ? this.skills.level(SkillId.Strength) : this.styleLevel(style);
     const rage = style === CombatStyle.Melee && this.isActive(ActiveSkills.Rage) ? 2 + Math.floor(this.skills.level(SkillId.Strength) / 30) : 0;
     return this.mod(CombatStyles.governingAbility(style)) + Math.floor(damageLevel / 10) + Math.floor(power / 4)
-      + this.passiveInt(EmberfallGame.styleDamageStat(style)) + rage;
+      + this.passiveInt(EmberfallGame.styleDamageStat(style)) + rage + (style === CombatStyle.Melee && this.unarmedStance === 1 ? 1 : 0);
   }
 
   get spellSaveDC(): number {
@@ -916,7 +933,7 @@ export class EmberfallGame {
   }
 
   get damageReduction(): number {
-    return clamp(0.01 * this.mod(Ability.Constitution) + this.passive(PassiveStat.DamageReduction), 0, 0.5);
+    return clamp(0.01 * this.mod(Ability.Constitution) + this.passive(PassiveStat.DamageReduction) + (this.unarmedStance === 2 ? 0.1 : 0), 0, 0.5);
   }
 
   get evasion(): number {
@@ -1724,12 +1741,12 @@ export class EmberfallGame {
     return this.poisonLeft > 0;
   }
 
+  /** CombatStyle.None is the unarmed stance (Strike, Kick or Block). */
   stance(style: CombatStyle): number {
-    return this.stances[style === CombatStyle.None ? CombatStyle.Melee : style];
+    return this.stances[style];
   }
 
   setStance(style: CombatStyle, stance: number): void {
-    if (style === CombatStyle.None) style = CombatStyle.Melee;
     this.stances[style] = clamp(Math.floor(stance), 0, TrainingStances.count(style) - 1);
     this.touch();
   }
@@ -1737,7 +1754,7 @@ export class EmberfallGame {
   /** Gives combat XP: 25% to Vitality, the rest split evenly by the style's training stance. */
   private giveCombatXp(style: CombatStyle, total: number, quest: boolean): void {
     if (!(total > 0)) return;
-    if (style === CombatStyle.None) style = CombatStyle.Melee;
+    if (style === CombatStyle.None || (style === CombatStyle.Melee && this.isUnarmed)) style = this.stanceStyle;
     const vitality = total * TrainingStances.VitalityShare;
     const skills = TrainingStances.skills(style, this.stance(style));
     const each = (total - vitality) / skills.length;
@@ -1771,7 +1788,7 @@ export class EmberfallGame {
 
   get playerAttackSeconds(): number {
     const w = this.weapon;
-    const base = w && w.style !== CombatStyle.None ? w.attackSeconds : 2.4;
+    const base = w && w.style !== CombatStyle.None ? w.attackSeconds : this.unarmedStance === 1 ? 2.4 * 1.15 : 2.4;
     return base / this.attackSpeed;
   }
 
@@ -2052,7 +2069,7 @@ export class EmberfallGame {
     const t = this.combatTarget!;
     const w = this.weapon;
     let count = w && w.style === style ? w.diceCount : 1;
-    let sides = w && w.style === style ? w.diceSides : 2;
+    let sides = w && w.style === style ? w.diceSides : [4, 6, 3][this.unarmedStance] ?? 2;
     if (count <= 0) {
       count = 1;
       sides = 2;
@@ -3387,7 +3404,7 @@ export class EmberfallGame {
     }
     if (q.rewardCombatXp > 0) {
       this.giveCombatXp(this.style, q.rewardCombatXp, true);
-      rewards.push(`${fmt(q.rewardCombatXp)} combat XP (${TrainingStances.describe(this.style, this.stance(this.style))}, 25% Vitality)`);
+      rewards.push(`${fmt(q.rewardCombatXp)} combat XP (${TrainingStances.describe(this.stanceStyle, this.stance(this.stanceStyle))}, 25% Vitality)`);
     }
     for (const r of q.rewardXp) {
       this.grantQuestXp(r.skill, r.xp);
@@ -3445,6 +3462,7 @@ export class EmberfallGame {
     save.gold = this.gold;
 
     save.meleeStance = this.stances[CombatStyle.Melee];
+    save.unarmedStance = this.stances[CombatStyle.None];
     save.rangedStance = this.stances[CombatStyle.Ranged];
     save.magicStance = this.stances[CombatStyle.Magic];
     save.playerHp = this.playerHp;
@@ -3528,6 +3546,7 @@ export class EmberfallGame {
 
     // Combat.
     this.stances[CombatStyle.Melee] = clamp(save.meleeStance || 0, 0, TrainingStances.count(CombatStyle.Melee) - 1);
+    this.stances[CombatStyle.None] = clamp(save.unarmedStance || 0, 0, TrainingStances.count(CombatStyle.None) - 1);
     this.stances[CombatStyle.Ranged] = clamp(save.rangedStance || 0, 0, TrainingStances.count(CombatStyle.Ranged) - 1);
     this.stances[CombatStyle.Magic] = clamp(save.magicStance || 0, 0, TrainingStances.count(CombatStyle.Magic) - 1);
     this.kills.clear();
