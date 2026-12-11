@@ -72,6 +72,7 @@ export class App implements UiContext {
 
     this.nav = el("nav", "nav");
     this.main = el("main", "main", this.tutorialBar);
+    this.main.addEventListener("click", e => this.onTitleClick(e));
     this.root = el("div", "app",
       this.buildTopBar(),
       el("div", "body", this.nav, this.main, this.buildSide()),
@@ -167,6 +168,37 @@ export class App implements UiContext {
     }
     this.refreshSide();
     this.current?.refresh();
+    if (this.current) this.applyCollapsed(this.current);
+  }
+
+  /** Panels you've folded away (by tab and title), remembered between visits. */
+  private readonly collapsed: Set<string> = (() => {
+    try { return new Set<string>(JSON.parse(localStorage.getItem("emberfall_collapsed") ?? "[]")); } catch { return new Set<string>(); }
+  })();
+
+  private panelKey(tab: Tab, panel: Element): string {
+    const title = panel.querySelector(":scope > .panel-title, :scope > .panel-head > .panel-title");
+    return title ? `${tab.id}:${(title.textContent ?? "").replace(/[0-9,]+/g, "#").slice(0, 40)}` : "";
+  }
+
+  private applyCollapsed(tab: Tab): void {
+    for (const p of tab.root.querySelectorAll(".panel")) {
+      const key = this.panelKey(tab, p);
+      if (key) p.classList.toggle("collapsed", this.collapsed.has(key));
+    }
+  }
+
+  /** Tap a panel's title to fold it away or open it again. */
+  private onTitleClick(e: Event): void {
+    const title = (e.target as HTMLElement).closest(".panel-title");
+    const panel = title?.closest(".panel");
+    if (!title || !panel || !this.current) return;
+    const key = this.panelKey(this.current, panel);
+    if (!key) return;
+    if (this.collapsed.has(key)) this.collapsed.delete(key);
+    else this.collapsed.add(key);
+    try { localStorage.setItem("emberfall_collapsed", JSON.stringify([...this.collapsed])); } catch { /* storage unavailable */ }
+    panel.classList.toggle("collapsed", this.collapsed.has(key));
   }
 
   private frame(): void {

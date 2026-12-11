@@ -24,6 +24,7 @@ import {
   conditionAttackOf, factionRank, isUniqueText, legendaryCount, typeMultiplier, AreaSpells, BossMinions, CleaveShare, PackChance, PackFamilies,
 } from "./dnd";
 import { FactionReward, FactionRewards } from "./endgame";
+import { AncestryChangeFactor, Ancestries, AncestryDef, ClassChangeCostPerLevel, ClassChangeMinimum, ClassDef, Classes } from "./classes";
 import { CharismaDiscount, DemandBonus, MarkUp, Markets, MaxDiscount, RankDiscount, demandOf, marketFor } from "./market";
 import { DangerBonusPerLevel, MaxDangerBonus, MaxStreakBonus, StreakBonusPerKill } from "./dnd";
 import { FamiliarDef, FamiliarReviveShare, FamiliarTargetChance, Familiars, LegacyCompanionRefund, familiarMaxHp, pouchId } from "./summoning";
@@ -773,6 +774,9 @@ export class EmberfallGame {
     const picksBefore = this.featPicksEarned;
     const charLevels = this.character.addXp(xp * CharacterSheet.CharacterXpShare);
     if (charLevels > 0) {
+      const newFeature = this.classDef?.features.find(f => f.level > this.character.level - charLevels && f.level <= this.character.level);
+      this.recalcHouse(false);
+      if (newFeature) this.say(`${this.classDef!.name} feature: ${newFeature.name}. ${newFeature.text}`);
       const newFeats = this.featPicksEarned - picksBefore;
       this.say(`Character level ${this.character.level}! You gained ${charLevels * CharacterSheet.PointsPerLevel} ability point(s)`
         + (newFeats > 0 ? ` and ${newFeats > 1 ? newFeats + " feats" : "a feat"} to choose (Feats tab).` : "."));
@@ -829,6 +833,8 @@ export class EmberfallGame {
     const tasksBefore = this.slayerTasksDone;
     const clearsBefore = [...this.dungeonClears.values()].reduce((t, n) => t + n, 0);
     const petsBefore = new Set(this.pets);
+    const c0 = { ...this.counters }, lostBefore = this.lootLostTotal, insp0 = this.inspiration;
+    const repBefore = [...this.reputation.values()].reduce((t, v) => t + v, 0);
     const items = new Map<string, number>();
     const xp = new Map<SkillId, number>();
     const offItem = this.onItemGained.on((id, n) => items.set(id, (items.get(id) ?? 0) + n));
@@ -852,6 +858,10 @@ export class EmberfallGame {
       slayerTasks: this.slayerTasksDone - tasksBefore,
       dungeonClears: [...this.dungeonClears.values()].reduce((t, n) => t + n, 0) - clearsBefore,
       pets: [...this.pets].filter(p => !petsBefore.has(p)),
+      defeats: this.counters.defeats - c0.defeats, lootLost: this.lootLostTotal - lostBefore, lootBanks: this.counters.lootBanks - c0.lootBanks,
+      summons: this.counters.summons - c0.summons, encounters: this.counters.encounters - c0.encounters,
+      reputation: [...this.reputation.values()].reduce((t, v) => t + v, 0) - repBefore, inspiration: this.inspiration - insp0,
+      bagAtRisk: { items: this.lootBagSize, gold: Math.floor(this.lootBagGold) },
     };
     if (items.size === 0 && xp.size === 0) {
       if (this.lastAway.gold === 0) this.lastAway = null;
@@ -862,7 +872,8 @@ export class EmberfallGame {
     for (const [id, n] of items) parts.push(`${n} x ${this.def(id)?.name ?? id}`);
     const goldChange = this.gold - goldBefore;
     if (goldChange >= 1) parts.push(`+${fmt(goldChange)} gold`);
-    else if (goldChange <= -1) parts.push(`${fmt(-goldChange)} gold spent on wages`);
+    else if (goldChange <= -1) parts.push(`${fmt(-goldChange)} gold spent`);
+    if (this.lastAway.defeats > 0) parts.push(`beaten ${this.lastAway.defeats} time${this.lastAway.defeats > 1 ? "s" : ""} (${fmt(this.lastAway.lootLost)} gold of loot lost)`);
     const levelsGained = this.skills.totalLevel - totalBefore;
     let tail = levelsGained > 0 ? ` (+${levelsGained} skill levels)` : "";
     if (secondsAway > seconds) tail += ` Your offline cap is ${formatDuration(this.offlineCapSeconds)} (Endurance raises it).`;
@@ -998,7 +1009,7 @@ export class EmberfallGame {
   }
 
   get manaRegen(): number {
-    return Math.max(0.2, 0.5 + 0.03 * this.skills.level(SkillId.Magic) + 0.25 * this.mod(Ability.Wisdom) + this.passive(PassiveStat.ManaRegen));
+    return Math.max(0.2, 0.5 + 0.06 * this.skills.level(SkillId.Magic) + 0.25 * this.mod(Ability.Wisdom) + this.passive(PassiveStat.ManaRegen));
   }
 
   /** Heaviest armour category worn. */
@@ -1028,7 +1039,9 @@ export class EmberfallGame {
   get armorClass(): number {
     return 10 + Math.min(this.dexCapForAC, this.mod(Ability.Dexterity)) + Math.floor(this.gearDefense() / 6)
       + Math.floor(this.skills.level(SkillId.Defense) / 10) + this.passiveInt(PassiveStat.ArmorClass)
-      + (this.isActive(ActiveSkills.Shield) ? 5 : 0) + (this.unarmedStance === 2 ? 2 : 0) - this.curseStacks;
+      + (this.isActive(ActiveSkills.Shield) ? 5 : 0) + (this.unarmedStance === 2 ? 2 : 0) - this.curseStacks
+      // Mage Armour: casting without heavy armour on.
+      + (this.style === CombatStyle.Magic && this.heaviestArmour !== ArmourWeight.Heavy ? 3 : 0);
   }
 
   /** Saving throw bonus: ability modifier + Defense proficiency. */
@@ -1961,7 +1974,7 @@ export class EmberfallGame {
   private tickDotsOn(seconds: number): void {
     if (this.playerDots.length && !this.dying) tickDots(this.playerDots, seconds, this.rng, (d, dmg) => {
       if (!this.inCombat || this.dying) return;
-      const amount = Math.max(1, Math.round(dmg * (d.kind === DotKind.Burn ? this.fireProtection : 1)));
+      const amount = Math.max(1, Math.round(dmg * (d.kind === DotKind.Burn ? this.fireProtection : d.kind === DotKind.Poison && this.ancestryId === "dwarf" ? 0.5 : 1)));
       this.takeDamage(amount, `${DotInfo.name(d.kind)} (${d.name}): you take ${amount}.`, d.name.toLowerCase());
     });
     if (this.monsterAlive && this.monsterDots.length) tickDots(this.monsterDots, seconds, this.rng, (d, dmg) => {
@@ -2116,6 +2129,7 @@ export class EmberfallGame {
     this.playerConditions.clear();
     this.monsterConditions.clear();
     this.adds.length = 0;
+    this.relentlessUsed = false;
     this.bankLootBag(true);
     this.killStreak = 0;
     this.dying = false;
@@ -2355,7 +2369,8 @@ export class EmberfallGame {
 
   /** A saving throw: d20 + ability modifier + Defense proficiency vs DC. Natural 20 always saves. */
   private playerSave(ability: Ability, dc: number, reroll = true): { saved: boolean; total: number } {
-    const roll = this.rng.next(1, 21);
+    let roll = this.rng.next(1, 21);
+    if (roll === 1 && this.ancestryId === "halfling") roll = this.rng.next(1, 21);
     const total = roll + this.saveBonus(ability) + (this.isActive(ActiveSkills.Bless) ? this.rng.next(1, 5) : 0);
     const saved = roll === 20 || (roll !== 1 && total >= dc);
     if (!saved && reroll && this.spendInspiration("saves")) {
@@ -2385,6 +2400,7 @@ export class EmberfallGame {
   /** d20 + bonus vs AC (two d20s, keep the higher, with advantage). Natural 1 misses; your crit range always hits and crits. */
   private rollAttack(bonus: number, ac: number): { hit: boolean; crit: boolean; roll: number } {
     let roll = this.rng.next(1, 21);
+    if (roll === 1 && this.ancestryId === "halfling") roll = this.rng.next(1, 21);
     const adv = this.hasAdvantage || this.advantageOnTarget, dis = this.attacksDisadvantaged;
     if (adv && !dis) roll = Math.max(roll, this.rng.next(1, 21));
     else if (dis && !adv) roll = Math.min(roll, this.rng.next(1, 21));
@@ -2899,6 +2915,7 @@ export class EmberfallGame {
     let f = 1;
     if (this.potionBuffs.has("antifire_draught")) f *= 0.5;
     if (this.activeBlessings.has("fire_ward") && this.prayerPoints > 0) f *= 0.5;
+    if (this.ancestryId === "tiefling") f *= 2 / 3;
     return f;
   }
 
@@ -3074,6 +3091,11 @@ export class EmberfallGame {
     this.log(logLine);
     this.useLowHealthSkills();
     if (!this.inCombat) this.tryAutoEat();
+    if (this.playerHp <= 0 && this.ancestryId === "half_orc" && !this.relentlessUsed) {
+      this.relentlessUsed = true;
+      this.playerHp = 1;
+      this.log("Relentless endurance! You refuse to fall, and stay standing with 1 HP.");
+    }
     if (this.playerHp <= 0) {
       this.playerHp = 0;
       this.fallUnconscious(source);
@@ -3651,6 +3673,9 @@ export class EmberfallGame {
   private recalcHouse(adjustBank: boolean): void {
     const b = EmberfallGame.emptyHouseBonus();
     const sources: HouseBonus[][] = Pets.filter(p => this.pets.has(p.id)).map(p => p.bonuses);
+    // Class features you've reached, and your ancestry's traits.
+    for (const f of this.classDef?.features ?? []) if (this.character.level >= f.level) sources.push(f.bonuses);
+    for (const t of this.ancestryDef?.traits ?? []) sources.push(t.bonuses);
     for (const r of this.houseRooms) {
       const room = this.roomDef(r.room);
       for (const h of room?.hotspots ?? []) {
@@ -3789,6 +3814,8 @@ export class EmberfallGame {
   lastAway: {
     seconds: number; capped: boolean; xp: { skill: SkillId; xp: number; levels: number }[]; items: { id: string; n: number }[];
     gold: number; kills: { id: string; n: number }[]; slayerTasks: number; dungeonClears: number; pets: string[];
+    defeats: number; lootLost: number; lootBanks: number; summons: number; encounters: number; reputation: number; inspiration: number;
+    bagAtRisk: { items: number; gold: number };
   } | null = null;
 
   // ================================================================== pets
@@ -4001,7 +4028,10 @@ export class EmberfallGame {
     this.killStreak = 0;
     this.bankEvery = 50;
     this.retreatWhenOutOfFood = true;
+    this.classId = "";
+    this.ancestryId = "";
     this.lootLostTotal = 0;
+    Object.assign(this.counters, { defeats: 0, lootBanks: 0, summons: 0, marketDeals: 0, encounters: 0 });
     this.autoResummon = true;
     this.autoRevive = true;
     this.pendingRevive = false;
@@ -4074,6 +4104,10 @@ export class EmberfallGame {
   /** A monster's hit may inflict its condition on you (you get a save). */
   private tryInflictCondition(m: MonsterDef, c: ReturnType<typeof conditionAttackOf>, certain: boolean): void {
     if (!c || this.playerConditions.has(c.condition) || (!certain && this.rng.nextDouble() >= c.chance)) return;
+    if (c.condition === Condition.Charmed && this.ancestryId === "elf") {
+      this.log(`${c.name}: your fey blood shrugs off the charm.`);
+      return;
+    }
     const s = this.playerSave(c.save, c.dc);
     const save = `${AbilityInfo.shortName(c.save)} save ${s.total} vs DC ${c.dc}`;
     if (s.saved) {
@@ -4177,6 +4211,7 @@ export class EmberfallGame {
   private defeated(source: string): void {
     this.dying = false;
     const lost = this.dropHalfTheBag();
+    this.counters.defeats++;
     this.stopCombat(`You were defeated by ${source}! You're carried back to safety${lost ? `, but half your loot bag is left behind (${lost})` : ""}.`);
   }
 
@@ -4315,6 +4350,60 @@ export class EmberfallGame {
     return true;
   }
 
+  // ------------------------------------------------------------------ class and ancestry
+
+  classId = "";
+  ancestryId = "";
+  /** Half-orcs: relentless endurance used this fight. */
+  private relentlessUsed = false;
+
+  get classDef(): ClassDef | null {
+    return Classes.find(c => c.id === this.classId) ?? null;
+  }
+
+  get ancestryDef(): AncestryDef | null {
+    return Ancestries.find(a => a.id === this.ancestryId) ?? null;
+  }
+
+  /** Gold to change class (free the first time). */
+  get classChangeCost(): number {
+    return this.classId ? Math.max(ClassChangeMinimum, ClassChangeCostPerLevel * this.character.level) : 0;
+  }
+
+  get ancestryChangeCost(): number {
+    return this.ancestryId ? Math.max(ClassChangeMinimum, ClassChangeCostPerLevel * this.character.level) * AncestryChangeFactor : 0;
+  }
+
+  chooseClass(id: string): boolean {
+    if (!Classes.some(c => c.id === id) || id === this.classId) return false;
+    const cost = this.classChangeCost;
+    if (this.gold < cost) {
+      this.say(`Retraining as a new class costs ${fmt(cost)} gold.`);
+      return false;
+    }
+    this.gold -= cost;
+    this.classId = id;
+    this.recalcHouse(false);
+    this.say(`You are now a ${this.classDef!.name.toLowerCase()}${cost ? ` (${fmt(cost)} gold to retrain)` : ""}.`);
+    this.touch();
+    return true;
+  }
+
+  chooseAncestry(id: string): boolean {
+    if (!Ancestries.some(a => a.id === id) || id === this.ancestryId) return false;
+    const cost = this.ancestryChangeCost;
+    if (this.gold < cost) {
+      this.say(`A change of ancestry needs a powerful spell: ${fmt(cost)} gold.`);
+      return false;
+    }
+    this.gold -= cost;
+    this.ancestryId = id;
+    this.recalcHouse(false);
+    this.say(`Your ancestry: ${this.ancestryDef!.name}${cost ? ` (${fmt(cost)} gold)` : ""}.`);
+    this.touch();
+    return true;
+  }
+
   // ------------------------------------------------------------------ risk and reward: the loot bag, kill streaks, danger
 
   /** Loot from kills waits here until it's banked: by leaving combat safely, every few kills, or by hand. Lose a fight and half of it is gone. */
@@ -4371,6 +4460,7 @@ export class EmberfallGame {
     for (const [id, n] of this.lootBag) this.store(id, n, null);
     this.gold += this.lootBagGold;
     if (!quiet) this.log(`You send your loot home (${this.lootBagSize} items, ${fmt(Math.round(this.lootBagGold))} gold). Your streak starts again.`);
+    this.counters.lootBanks++;
     this.lootBag.clear();
     this.lootBagGold = 0;
     if (!quiet) this.killStreak = 0;
@@ -4400,6 +4490,8 @@ export class EmberfallGame {
 
   /** Gold lost from loot bags over the whole game (for the away summary and the curious). */
   lootLostTotal = 0;
+  /** Running counts for the tutorial and the away summary. */
+  readonly counters = { defeats: 0, lootBanks: 0, summons: 0, marketDeals: 0, encounters: 0 };
 
   // ------------------------------------------------------------------ summoning: familiars
 
@@ -4426,6 +4518,7 @@ export class EmberfallGame {
     this.consume(pouchId(id), 1);
     this.familiar = { id, left: d.minutes * 60, hp: familiarMaxHp(d), timer: d.every ?? 3, down: false };
     this.gainSkillXp(SkillId.Summoning, d.xp / 10);
+    this.counters.summons++;
     this.say(`You summon a ${d.name.toLowerCase()} (${d.minutes} minutes).`);
     this.touch();
     return true;
@@ -4666,6 +4759,7 @@ export class EmberfallGame {
     this.gold -= got * price;
     this.marketStock.set(`${m.regionId}:${itemId}`, this.marketStockLeft(m.regionId, itemId) - got);
     this.say(`Bought ${fmt(got)} x ${this.def(itemId)!.name} for ${fmt(got * price)} gold.`);
+    this.counters.marketDeals++;
     this.touch();
     return got;
   }
@@ -4680,6 +4774,7 @@ export class EmberfallGame {
     const earned = sold * this.marketSellPrice(m.regionId, def);
     this.gold += earned;
     if (sold > 0) this.say(`Sold ${fmt(sold)} x ${def.name} to ${m.name} for ${fmt(earned)} gold.`);
+    if (sold > 0) this.counters.marketDeals++;
     this.touch();
     return earned;
   }
@@ -4689,6 +4784,7 @@ export class EmberfallGame {
   /** A random event on the road, settled by an ability check. */
   private roadEncounter(): void {
     const e = Encounters[this.rng.next(0, Encounters.length)];
+    this.counters.encounters++;
     const dest = this.travelTarget!;
     const L = Math.max(1, dest.minCharacterLevel);
     const dc = 12 + Math.floor(L / 3);
@@ -5541,7 +5637,8 @@ export class EmberfallGame {
       familiar: this.familiar ? { ...this.familiar } : null,
       autoResummon: this.autoResummon,
       lootBag: [...this.lootBag].map(([id, n]) => ({ id, n })), lootBagGold: this.lootBagGold, killStreak: this.killStreak, bankEvery: this.bankEvery,
-      lootLost: this.lootLostTotal, retreatNoFood: this.retreatWhenOutOfFood,
+      lootLost: this.lootLostTotal, retreatNoFood: this.retreatWhenOutOfFood, counters: { ...this.counters },
+      classId: this.classId, ancestryId: this.ancestryId,
       autoRevive: this.autoRevive,
       market: [...this.marketStock].map(([k, v]) => ({ k, v })),
       reputation: [...this.reputation].map(([id, v]) => ({ id, v })),
@@ -5681,6 +5778,10 @@ export class EmberfallGame {
       this.bankEvery = Math.max(0, Math.floor(tt.bankEvery ?? 50));
       this.lootLostTotal = Math.max(0, tt.lootLost ?? 0);
       this.retreatWhenOutOfFood = tt.retreatNoFood ?? true;
+      this.classId = Classes.some(c => c.id === tt.classId) ? tt.classId! : "";
+      this.ancestryId = Ancestries.some(a => a.id === tt.ancestryId) ? tt.ancestryId! : "";
+      this.recalcHouse(false);
+      Object.assign(this.counters, { defeats: 0, lootBanks: 0, summons: 0, marketDeals: 0, encounters: 0 }, tt.counters ?? {});
       this.autoRevive = tt.autoRevive ?? true;
       const fam = tt.familiar;
       const famDef = this.familiarDef(fam?.id);

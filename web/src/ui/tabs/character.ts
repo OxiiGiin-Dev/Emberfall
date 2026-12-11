@@ -1,4 +1,5 @@
 import { SkillInfo } from "../../core/basics";
+import { Ancestries, Classes } from "../../core/classes";
 import { Pets, describePetSource } from "../../core/pets";
 import { Dungeons } from "../../core/dungeons";
 import { describeHouseBonus } from "./house";
@@ -8,7 +9,7 @@ import { CombatStyles } from "../../core/combat";
 import { EmberfallGame, formatDuration } from "../../core/game";
 import { PassiveStat } from "../../core/feats";
 import type { App, Tab } from "../app";
-import { button, clear, el, pct, setText } from "../dom";
+import { button, clear, el, fmt, pct, setText } from "../dom";
 
 interface AbilityRow {
   score: HTMLElement;
@@ -67,6 +68,7 @@ export class CharacterTab implements Tab {
         el("div", "panel-head", el("div", "panel-title", "Character"), el("label", "name-label", "Name ", this.nameInput)),
         this.modeLabel, this.pointsLabel, table,
         el("div", "button-row", this.minusAllHint(), this.resetBtn, this.confirmBtn)),
+      this.buildPanel,
       el("div", "two-col",
         el("div", "panel", el("div", "panel-title", "Combat"), this.combatStats),
         el("div", "panel", el("div", "panel-title", "Skilling and idle"), this.idleStats)),
@@ -94,6 +96,44 @@ export class CharacterTab implements Tab {
 
   private readonly petsPanel = el("div", "panel pets");
   private petsKey = "";
+  private readonly buildPanel = el("div", "panel");
+  private buildKey = "";
+
+  /** Class and ancestry: pick them (free the first time), see what each gives and when. */
+  private refreshBuild(): void {
+    const g = this.app.game;
+    const key = [g.classId, g.ancestryId, g.character.level, Math.floor(g.gold / 1000)].join("|");
+    if (key === this.buildKey && this.buildPanel.childElementCount) return;
+    this.buildKey = key;
+    const classGrid = el("div", "card-grid");
+    for (const c of Classes) {
+      const mine = g.classId === c.id;
+      const b = button(mine ? "Your class" : g.classId ? `Retrain (${fmt(g.classChangeCost)} gold)` : "Choose", () => g.chooseClass(c.id), "btn-small");
+      b.disabled = mine || g.gold < g.classChangeCost;
+      classGrid.append(el("div", "card" + (mine ? " active" : ""),
+        el("div", "card-main",
+          el("div", "card-title", `${c.name} (${c.primary})`),
+          el("div", "muted", c.description),
+          ...c.features.map(f => el("div", mine && g.character.level >= f.level ? "good" : "muted", `${f.level}: ${f.name}. ${f.text}`))),
+        el("div", "card-buttons", b)));
+    }
+    const ancestryGrid = el("div", "card-grid");
+    for (const a of Ancestries) {
+      const mine = g.ancestryId === a.id;
+      const b = button(mine ? "Your ancestry" : g.ancestryId ? `Change (${fmt(g.ancestryChangeCost)} gold)` : "Choose", () => g.chooseAncestry(a.id), "btn-small");
+      b.disabled = mine || g.gold < g.ancestryChangeCost;
+      ancestryGrid.append(el("div", "card" + (mine ? " active" : ""),
+        el("div", "card-main", el("div", "card-title", a.name), el("div", "muted", a.description),
+          ...a.traits.map(t => el("div", mine ? "good" : "muted", `${t.name}: ${t.text}`))),
+        el("div", "card-buttons", b)));
+    }
+    this.buildPanel.replaceChildren(
+      el("div", "panel-head", el("div", "panel-title", "Class and ancestry"),
+        el("span", "muted", `${g.ancestryDef?.name ?? "No ancestry"} ${g.classDef?.name.toLowerCase() ?? "adventurer"}, level ${g.character.level}`)),
+      el("div", "muted", "Your class grants features as your character levels up (at 1, 5, 10, 20, 40 and 60); your ancestry gives its traits from the start. The first choice of each is free; changing later costs gold."),
+      el("div", "section-title", "Class"), classGrid,
+      el("div", "section-title", "Ancestry"), ancestryGrid);
+  }
 
   private refreshPets(): void {
     const g = this.app.game;
@@ -116,6 +156,7 @@ export class CharacterTab implements Tab {
 
   refresh(): void {
     this.refreshPets();
+    this.refreshBuild();
     const g = this.app.game;
     const c = g.character;
     if (document.activeElement !== this.nameInput) this.nameInput.value = c.name;

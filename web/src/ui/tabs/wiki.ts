@@ -13,6 +13,7 @@ import { PassiveStats } from "../../core/feats";
 import { DemandBonus, DemandNames, MarkUp, Markets } from "../../core/market";
 import { FactionRewards } from "../../core/endgame";
 import { Familiars } from "../../core/summoning";
+import { Ancestries, Classes } from "../../core/classes";
 import {
   ConditionRules, DamageTypeNames, ElementalGear, EncounterChance, Encounters, FactionRanks, Factions, MaxInspiration, MinEncounterTrip,
   RepGoldPerRank, RepPerDungeon, RepPerQuest, RepPerSlayerTask, RepXpPerRank,
@@ -320,6 +321,11 @@ export class WikiTab implements Tab {
       p(`Reputation comes from kills (more for higher levels, elites and bosses), work, quests (+${RepPerQuest}), slayer tasks (+${RepPerSlayerTask}), dungeon clears (+${RepPerDungeon}) and road encounters in the region. Each rank gives +${RepGoldPerRank * 100}% gold and +${RepXpPerRank * 100}% XP while you're there.`),
       h("Inspiration"),
       p(`You hold up to ${MaxInspiration}. Earn it from quests, challenges, dungeon clears and the wounded pilgrim. It's spent by itself to reroll a failed death save, saving throw, road check or identify check: choose which on the Tavern tab.`),
+    ]);
+    this.add("Character", "classes", "Classes and ancestries", () => [
+      p("Choose a class and an ancestry on the Character tab. A class grants features as your character levels up; an ancestry gives its traits from the start. The first choice of each is free; retraining your class costs 200 gold per character level (at least 2,000), and changing ancestry five times that."),
+      table(["Class", "Primary", "Features"], Classes.map(x => [x.name, x.primary, x.features.map(f => `${f.level}: ${f.name} (${f.text})`).join(" · ")])),
+      table(["Ancestry", "Traits"], Ancestries.map(x => [x.name, x.traits.map(t => `${t.name}: ${t.text}`).join(" · ")])),
     ]);
     this.add("Skills", "summoning", "Summoning", () => [
       p("Summoning has two halves. Infuse pouches on the Skills tab (that's where the XP comes from): each takes a charm, some spirit shards and one ingredient. Charms drop from monsters (ember from any level, moss from 8, frost from 30, shadow from 55); spirit shards are sold at most markets. Then summon a familiar from a pouch on the Summoning tab."),

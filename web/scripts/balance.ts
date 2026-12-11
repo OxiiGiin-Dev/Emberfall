@@ -178,6 +178,7 @@ function rest(t: number): void {
   for (const s of gatherSkills) g.emptyContainer(s);
   equipBest();
   if (g.character.creationComplete && g.character.unspentPoints > 0) spendPoints();
+  if (g.character.creationComplete && !g.classId) { g.chooseClass("fighter"); g.chooseAncestry("dwarf"); }
   // Feats: the first eligible one, preferring passive skilling feats.
   while (g.featPicksLeft > 0) {
     const f = content.feats.all.find(x => !g.featProblem(x.id));

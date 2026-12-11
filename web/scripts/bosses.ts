@@ -13,7 +13,7 @@ function run(mId: string, L: number, food = foodFor(L)) {
   g.confirmAbilities();
   for (const s of AllSkills) if (SkillInfo.category(s) === SkillCategory.Combat) g.skills.addXp(s, XpTable.xpForLevel(L));
   g.character.addXp(XpTable.xpForLevel(L));
-  for (const p of ["sword","helm","platebody","platelegs","boots","gauntlets","shield"]) { const id = `${metal(L)}_${p}`; if (c.items.contains(id)) { g.bank.add(id,1); g.equipItem(id); } }
+  for (const p of ["sword","helm","breastplate","greaves","boots","gauntlets","shield"]) { const id = `${metal(L)}_${p}`; if (c.items.contains(id)) { g.bank.add(id,1); g.equipItem(id); } }
   g.bank.add(food, 1000); g.setAutoEat(0.5);
   if (process.argv[3] === "prepared") {
     // Plan for the mechanic: antifire and Ward against Flame for fire, a bow for flyers, a blessing for curses.

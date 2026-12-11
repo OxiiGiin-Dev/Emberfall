@@ -1,5 +1,6 @@
 // The balance pass, from the bot playthrough and rate tables (scripts/balance.ts, rates.ts, bosses.ts).
 // Runs last inside addExpansion(), once every item, recipe and monster exists.
+import { CombatStyle } from "./basics";
 import { Ability, EquipSlot, ItemDef, ItemType, SkillId } from "./basics";
 import { bonus } from "./content";
 import { MonsterAbility, MonsterAbilityKind } from "./combat";
@@ -147,6 +148,9 @@ export function applyBalance(c: GameContent): void {
     if (!product) continue;
     s.price = Math.max(1, Math.round(0.5 * ((s.yieldMin + s.yieldMax) / 2) * product.value));
   }
+
+  // Staffs cast a little quicker: a mage's turn comes round as often as an archer's, give or take.
+  for (const d of c.items.all) if (d.style === CombatStyle.Magic && d.slot === EquipSlot.MainHand) d.attackSeconds = Math.min(d.attackSeconds, 2.6);
 
   // Combat: bosses are real fights, and monsters hit harder the higher they are.
   for (const m of c.monsters.all) {

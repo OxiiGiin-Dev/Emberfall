@@ -1914,7 +1914,7 @@ describe("tutorial and away summary", () => {
     game.tick(1);
     expect(game.tutorialDone.has("character")).toBe(true);
     expect(game.gold).toBe(50);
-    expect(game.tutorialStep!.id).toBe("feat");
+    expect(game.tutorialStep!.id).toBe("class");
     game.dismissTutorial();
     expect(game.tutorialStep).toBeNull();
   });
@@ -2287,6 +2287,38 @@ describe("tabletop rules", () => {
     careful.startCombat("drowned_sailor");
     careful.tick(900);
     expect(msgs2.some(m => m.includes("retreat with your loot")) || msgs2.some(m => m.includes("half your loot bag"))).toBe(true);
+  });
+
+  test("classes grant features by level; ancestries give traits and special rules", () => {
+    const game = fighter(25, 20);
+    const ac = game.armorClass;
+    expect(game.chooseClass("fighter")).toBe(true); // free the first time
+    expect(game.armorClass).toBe(ac + 1);
+    expect(game.passive(PassiveStat.AttackSpeed)).toBeCloseTo(0.12); // Extra Attack at 10
+    expect(game.passive(PassiveStat.CritDamage)).toBe(0); // Improved Critical waits for 40
+    expect(game.chooseClass("wizard")).toBe(false); // retraining costs gold
+    game.gold = game.classChangeCost;
+    expect(game.classChangeCost).toBe(4000);
+    expect(game.chooseClass("wizard")).toBe(true);
+    expect(game.passive(PassiveStat.AttackSpeed)).toBe(0);
+    expect(game.passive(PassiveStat.SpellDamage)).toBe(2);
+    expect(game.chooseAncestry("dwarf")).toBe(true);
+    expect(game.passive(PassiveStat.Constitution)).toBe(2);
+    const copy = roundTrip(game);
+    expect(copy.classId).toBe("wizard");
+    expect(copy.passive(PassiveStat.Constitution)).toBe(2);
+    expect(copy.passive(PassiveStat.SpellDamage)).toBe(2);
+    // Half-orcs refuse to fall once a fight.
+    const orc = fighter(26, 10);
+    orc.chooseAncestry("half_orc");
+    orc.setRetreatWhenOutOfFood(false);
+    orc.bank.remove("cooked_pike", 2000);
+    wield(orc, "bronze_sword");
+    const lines = collectLog(orc);
+    placeAt(orc, "hill_ogre");
+    orc.startCombat("hill_ogre");
+    orc.tick(300);
+    expect(lines.some(l => l.startsWith("Relentless endurance!"))).toBe(true);
   });
 
   test("tabletop state survives a save", () => {

@@ -552,3 +552,15 @@ input[type="checkbox"] { accent-color: var(--seal); vertical-align: middle; }
 
 .quartermaster { display: flex; flex-direction: column; gap: 2px; margin-top: 6px; }
 .quartermaster .btn { text-align: left; }
+
+/* Collapsible panels: tap a title to fold the panel away. */
+.panel-title { cursor: pointer; user-select: none; }
+.panel-title::after { content: " \25BE"; font-size: 0.75em; opacity: 0.45; }
+.panel.collapsed .panel-title::after { content: " \25B8"; }
+.panel.collapsed > *:not(.panel-title):not(.panel-head) { display: none; }
+.panel.collapsed > .panel-head > *:not(.panel-title) { display: none; }
+@media (max-width: 760px) {
+  .card-grid { grid-template-columns: 1fr; }
+  .card { padding: 8px 10px; }
+  .market-name { min-width: 0; }
+}
