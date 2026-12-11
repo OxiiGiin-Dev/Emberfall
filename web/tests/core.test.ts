@@ -85,12 +85,13 @@ describe("character and skills", () => {
     expect(XpTable.levelForXp(83)).toBe(2);
   });
 
-  test("point-buy spends 45 across ten abilities", () => {
+  test("point-buy starts humble: 6 points across ten abilities", () => {
     const c = new CharacterSheet();
-    expect(c.creationPointsRemaining).toBe(45);
-    for (const a of [Ability.Strength, Ability.Dexterity, Ability.Constitution, Ability.Perception, Ability.Luck])
-      for (let i = 0; i < 7; i++) c.increase(a);
-    expect(c.baseScore(Ability.Strength)).toBe(15);
+    expect(c.creationPointsRemaining).toBe(6);
+    for (let i = 0; i < 7; i++) c.increase(Ability.Strength);
+    expect(c.baseScore(Ability.Strength)).toBe(13); // 14 would cost 7
+    expect(c.creationPointsRemaining).toBe(1);
+    expect(c.increase(Ability.Dexterity)).toBe(true);
     expect(c.creationPointsRemaining).toBe(0);
     expect(c.canIncrease(Ability.Wisdom)).toBe(false);
     expect(c.increase(Ability.Strength)).toBe(false);
@@ -320,8 +321,12 @@ describe("items and equipment", () => {
   test("heavy armour removes DEX from AC and hinders spells", () => {
     const game = new EmberfallGame(content, 4);
     game.newGame();
-    for (let i = 0; i < 7; i++) game.increaseAbility(Ability.Dexterity);
+    for (let i = 0; i < 5; i++) game.increaseAbility(Ability.Dexterity);
     game.confirmAbilities();
+    game.character.addXp(XpTable.xpForLevel(3));
+    game.increaseAbility(Ability.Dexterity);
+    game.confirmAbilities();
+    expect(game.mod(Ability.Dexterity)).toBe(2);
     const ac = game.armorClass;
     const spell = game.toHit(CombatStyle.Magic);
     wield(game, "bronze_breastplate");
@@ -384,10 +389,11 @@ describe("saves and migrations", () => {
   test("an old save reopens point-buy for the new abilities", () => {
     const game = new EmberfallGame(content, 1);
     game.load({ version: 2, creationComplete: true, characterName: "Old", baseScores: [8, 15, 12, 14, 14, 8], bank: [{ itemId: "bronze_pickaxe", count: 1 }] });
-    expect(game.character.creationComplete).toBe(false);
+    // The old six scores already cost more than today's 6-point budget, so they keep them and get the old 18 extra points.
+    expect(game.character.creationComplete).toBe(true);
     expect(game.character.baseScore(Ability.Dexterity)).toBe(15);
     expect(game.character.baseScore(Ability.Luck)).toBe(8);
-    expect(game.character.creationPointsRemaining).toBe(45 - 27);
+    expect(game.character.unspentPoints).toBe(18);
     expect(game.loadNotice).not.toBeNull();
     expect(game.toolbelt.get(ToolType.Pickaxe)).toBe("bronze_pickaxe");
   });
@@ -806,7 +812,11 @@ describe("combat", () => {
     expect(game.critRange).toBe(1);
     for (let i = 0; i < 7; i++) game.increaseAbility(Ability.Perception);
     game.confirmAbilities();
-    expect(game.critRange).toBe(3);
+    expect(game.critRange).toBe(2); // 13 Perception: +1
+    game.character.addXp(XpTable.xpForLevel(6));
+    for (let i = 0; i < 5; i++) game.increaseAbility(Ability.Perception);
+    game.confirmAbilities();
+    expect(game.critRange).toBe(5); // 18 Perception: +4, so crits on 16-20
   });
 
   test("every monster drop references real items", () => {

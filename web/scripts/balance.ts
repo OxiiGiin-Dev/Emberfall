@@ -1,6 +1,6 @@
 // Balance simulation: a bot plays a fresh character for N in-game hours along a sensible route and reports where
 // progress stalls, where gold runs short and what goes unused. Run: bun run scripts/balance.ts [hours] [seed]
-import { Ability, AllAbilities, ActivityDef, AllSkills, EquipSlot, ItemType, SkillCategory, SkillId, SkillInfo, ToolType } from "../src/core/basics";
+import { Ability, AbilityInfo, AllAbilities, ActivityDef, AllSkills, EquipSlot, ItemType, SkillCategory, SkillId, SkillInfo, ToolType } from "../src/core/basics";
 import { QuestObjectiveKind, QuestStatus } from "../src/core/combat";
 import { GameContent } from "../src/core/content";
 import { EmberfallGame } from "../src/core/game";
@@ -398,6 +398,8 @@ out.push(`# Balance run: ${HOURS} hours, seed ${SEED}`);
 h("Hourly snapshots");
 out.push("| h | char | combat | total | gold | bank | house | rooms | quests | deaths | region |", "|---|---|---|---|---|---|---|---|---|---|---|");
 for (const s of snapshots) out.push(`| ${s.hour} | ${s.char} | ${s.combat} | ${s.total} | ${s.gold} | ${s.bank} | ${s.house} | ${s.rooms} | ${s.quests} | ${s.deaths} | ${s.region} |`);
+h("Ability scores at the end");
+out.push(AllAbilities.map(a => `${AbilityInfo.shortName(a)} ${g.character.baseScore(a)}`).join(", ") + ` (points unspent ${g.character.unspentPoints})`);
 h("Skill levels at the end");
 out.push(AllSkills.map(s => `${SkillInfo.name(s)} ${g.skills.level(s)}`).join(", "));
 h("Time");

@@ -137,7 +137,7 @@ export class WikiTab implements Tab {
 
     // ---------------------------------------------------------------- character
     this.add("Character", "abilities", "Abilities and point-buy", () => [
-      p("Every score starts at 8. At creation you have 45 points, and no score can go above 15 (higher scores cost more, as in D&D point-buy). Each character level after that gives one more point, up to a score of 30. The modifier is (score - 10) / 2, rounded down; gear and feats add to your scores."),
+      p("Every score starts at 8. You start humble: 6 points at creation, and no score can go above 15 (higher scores cost more, as in D&D point-buy). Each character level after that gives one more point, up to a score of 30. The modifier is (score - 10) / 2, rounded down; gear and feats add to your scores."),
       table(["Ability", "Combat, per +1 modifier", "Skilling, per +1 modifier"], AllAbilities.map(a => [`${AbilityInfo.shortName(a)} ${AbilityInfo.name(a)}`, AbilityInfo.combatEffect(a), AbilityInfo.idleEffect(a)])),
       p("Character XP is a quarter of all the skill XP you earn, on the same curve as skills."),
     ]);

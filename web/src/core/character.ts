@@ -4,15 +4,17 @@ import type { SaveData } from "./save";
 /**
  * The player's character: ability scores, character level and stat points.
  *
- * Creation uses D&D 5e-style point-buy across ten abilities: every score starts at 8, the player has 45 points
- * (the 5e budget of 27 scaled from six abilities to ten), and no score can go above 15. After confirming, each
+ * Creation uses D&D 5e-style point-buy across ten abilities: every score starts at 8, the player has only 6 points
+ * (a deliberately humble start), and no score can go above 15. After confirming, each
  * character level grants a stat point that raises a score by 1 (up to MaxScore). Points are staged as "pending"
  * until the player confirms, so mistakes can be undone.
  */
 export class CharacterSheet {
   static readonly CreationBaseScore = 8;
   static readonly CreationMaxScore = 15;
-  static readonly CreationPointBudget = 45;
+  static readonly CreationPointBudget = 6;
+  /** The old 45-point budget, for migrating saves from before the ten-ability list. */
+  static readonly LegacyMigrationPoints = 18;
   static readonly MaxScore = 30;
   static readonly PointsPerLevel = 1;
   /** Share of skill XP that also goes to character XP. */
@@ -178,7 +180,7 @@ export class CharacterSheet {
       for (let i = 0; i < AbilityCount; i++)
         if (this.base[i] < CharacterSheet.CreationBaseScore || this.base[i] > CharacterSheet.CreationMaxScore) withinPointBuy = false;
       if (withinPointBuy && this.creationPointsRemaining >= 0) this.creationComplete = false;
-      else this.unspentPoints += CharacterSheet.CreationPointBudget - 27;
+      else this.unspentPoints += CharacterSheet.LegacyMigrationPoints;
     }
     return migrated;
   }

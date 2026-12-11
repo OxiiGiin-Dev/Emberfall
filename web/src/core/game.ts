@@ -6370,8 +6370,8 @@ export class EmberfallGame {
 
     if (newAbilities) {
       this.loadNotice = this.character.creationComplete
-        ? `New abilities (Perception, Luck, Agility, Endurance) were added. You received ${CharacterSheet.CreationPointBudget - 27} ability points to spend on the Character tab.`
-        : `New abilities (Perception, Luck, Agility, Endurance) were added, and point-buy is now ${CharacterSheet.CreationPointBudget} points. Your character sheet is open again: spend the extra points and confirm.`;
+        ? `New abilities (Perception, Luck, Agility, Endurance) were added. You received ${CharacterSheet.LegacyMigrationPoints} ability points to spend on the Character tab.`
+        : `New abilities (Perception, Luck, Agility, Endurance) were added, and you have new points to spend. Your character sheet is open again: spend the extra points and confirm.`;
       if (!this.character.creationComplete) this.currentActivity = null;
     }
     this.touch();
