@@ -1,6 +1,7 @@
 // Measures XP and gold rates in isolation, plus costs against income. Run: bun run scripts/rates.ts
 import { Ability, AllSkills, CombatStyle, EquipSlot, ItemType, SkillCategory, SkillId, SkillInfo, ToolType, XpTable } from "../src/core/basics";
 import { GameContent } from "../src/core/content";
+import { SlayerTrinkets } from "../src/core/slayer";
 import { EmberfallGame } from "../src/core/game";
 import { HouseTiers, Rooms } from "../src/core/house";
 import { imbueCost } from "../src/core/jewellery";
@@ -96,6 +97,7 @@ for (const L of [10, 30, 50, 70, 90]) {
   const gold0 = g.gold, kills0 = g.killCount(m.id), food0 = g.bank.count("cooked_sailfish");
   const bankBefore = new Map<string, number>();
   for (let i = 0; i < g.bank.usedSlots; i++) bankBefore.set(g.bank.get(i).itemId, (bankBefore.get(g.bank.get(i).itemId) ?? 0) + g.bank.get(i).count);
+  for (const t of SlayerTrinkets) g.bank.add(t.id, t.consumed ? 1000 : 1); // the slayer store's trinkets
   g.startCombat(m.id);
   for (let t = 0; t < 3600; t += 10) { g.tick(10); if (!g.inCombat) g.startCombat(m.id); }
   const xp = AllSkills.reduce((t, s) => t + (SkillInfo.category(s) === SkillCategory.Combat ? g.skills.getXp(s) : 0), 0) - xp0;

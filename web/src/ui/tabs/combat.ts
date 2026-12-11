@@ -1,4 +1,5 @@
 import { CombatStyle, SkillId } from "../../core/basics";
+import { familyOf } from "../../core/slayer";
 import { CombatStyles, MonsterDef, TrainingStances } from "../../core/combat";
 import { ActiveSkills } from "../../core/feats";
 import { describeMechanic } from "../../core/bosses";
@@ -138,7 +139,7 @@ export class CombatTab implements Tab {
     const style = g.style;
     setText(this.fightInfo, `Combat level ${g.combatLevel}. Style: ${g.isUnarmed ? "Unarmed (strike, kick or block)" : CombatStyles.name(style) + " (from your weapon)"}. ${g.toHit(style) >= 0 ? "+" : ""}${g.toHit(style)} to hit, ${g.damageBonus(style) >= 0 ? "+" : ""}${g.damageBonus(style)} damage, AC ${g.armorClass}.`);
     setText(this.monsterName, m ? `${m.name} (Lv ${m.level})` : "-");
-    setText(this.monsterInfo, m ? [m.description, ...m.abilities.map(a => a.describe()), ...m.mechanics.map(x => "Mechanic: " + describeMechanic(x))].join("\n") : "Pick a monster. Swords and tools are Melee, bows are Archery, staffs are Magic.");
+    setText(this.monsterInfo, m ? [m.description + (familyOf(m) ? ` (${familyOf(m)})` : ""), ...m.abilities.map(a => a.describe()), ...m.mechanics.map(x => "Mechanic: " + describeMechanic(x))].join("\n") : "Pick a monster. Swords and tools are Melee, bows are Archery, staffs are Magic.");
     this.retreat.disabled = !g.inCombat;
 
     for (const h of this.regionHeads) {
@@ -164,7 +165,7 @@ export class CombatTab implements Tab {
       }
       const region = g.monsterRegion(row.def);
       const away = !!region && (region !== g.region || g.isTraveling);
-      const lock = g.lockReason(row.def) ?? (away && region ? g.regionProblem(region) : null);
+      const lock = g.lockReason(row.def) ?? g.slayerFightProblem(row.def) ?? (away && region ? g.regionProblem(region) : null);
       setText(row.lock, lock ?? "");
       const current = g.huntTarget === row.def;
       toggle(row.root, "active", current);

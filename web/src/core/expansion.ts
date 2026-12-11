@@ -14,6 +14,7 @@ import { addImbuedVariants, addJewelleryAndCapes } from "./jewellery";
 import { addConstruction, constructionGroup } from "./house";
 import { applyBalance } from "./balance";
 import { addDungeons } from "./dungeons";
+import { SlayerTrinkets } from "./slayer";
 
 // ---------------------------------------------------------------------------- definitions
 
@@ -142,6 +143,7 @@ export function addExpansion(c: GameContent): void {
   addImbuedVariants(c);
   addMonsterDrops(c);
   addElites(c);
+  addSlayerTrinkets(c);
   applyFailRates(c);
   addGuilds(c);
   assignGroups(c);
@@ -919,5 +921,16 @@ function applyFailRates(c: GameContent): void {
       default:
         break;
     }
+  }
+}
+
+/** The slayer store's trinkets: needed to fight certain creatures (bought on the Slayer tab). */
+function addSlayerTrinkets(c: GameContent): void {
+  for (const t of SlayerTrinkets) {
+    c.items.add(new ItemDef({
+      id: t.id, name: t.name, icon: t.icon, type: ItemType.Tool, stackable: true,
+      value: Math.max(1, Math.floor(t.price / t.pack / 10)),
+      description: `${t.description} Slayer store trinket${t.consumed ? ", used up one per kill" : ", kept in your bank"}.`,
+    }));
   }
 }

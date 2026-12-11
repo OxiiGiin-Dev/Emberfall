@@ -16,7 +16,7 @@ import { BossMechanic } from "./bosses";
 import { DungeonDef, Dungeons } from "./dungeons";
 import { PetDef, Pets, SkillPetHours } from "./pets";
 import { TutorialStep, TutorialSteps } from "./tutorial";
-import { MaxSlayerBlocks, SlayerMaster, SlayerMasters, SlayerRewards, slayerRequirement, streakMultiplier } from "./slayer";
+import { BossTaskKills, MaxSlayerBlocks, SlayerMaster, SlayerMasters, SlayerRewards, SlayerTrinket, SlayerTrinkets, familyOf, slayerLock, slayerRequirement, streakMultiplier, trinketFor } from "./slayer";
 import { Dot, DotInfo, DotKind, SpellBurns, addDot, describeDots, makeDot, nextDotTick, tickDots } from "./dots";
 import { Altar, BuildCost, HouseBonus, HouseRegion, HouseTierDef, HouseTiers, RoomDef, Rooms, BuildTierDef, HotspotDef } from "./house";
 import { ImbueCost, ImbueEffects, imbueCost, imbuePower, imbuedId, isImbuable } from "./jewellery";
@@ -1592,7 +1592,7 @@ export class EmberfallGame {
     if (!m) return false;
     const r = this.monsterRegion(m);
     if (!r || (r === this.region && !this.isTraveling)) return this.startCombat(monsterId);
-    const problem = this.lockReason(m);
+    const problem = this.lockReason(m) ?? this.slayerFightProblem(m);
     if (problem) {
       this.say(problem);
       return false;
@@ -2037,7 +2037,7 @@ export class EmberfallGame {
       this.say("Finish creating your character first (Character tab).");
       return false;
     }
-    const problem = this.lockReason(m) ?? this.regionFightProblem(m) ?? this.fightProblem();
+    const problem = this.lockReason(m) ?? this.slayerFightProblem(m) ?? this.regionFightProblem(m) ?? this.fightProblem();
     if (problem) {
       this.say(problem);
       return false;
@@ -2542,7 +2542,18 @@ export class EmberfallGame {
     if (onTask) this.slayerKill(m);
     this.rollPet({ kind: "monster", id: m.id }, 0);
     if (this.dungeonRun) this.nextDungeonRoom();
+    else this.useTrinket(m);
     this.checkQuestProgress();
+  }
+
+  /** Uses up a consumable trinket (salt, holy water) on a kill, and stops if you've run out. */
+  private useTrinket(m: MonsterDef): void {
+    const t = trinketFor(m);
+    if (!t || !t.consumed || this.countAnywhere(t.id) <= 0) return;
+    this.consume(t.id, 1);
+    if (this.countAnywhere(t.id) > 0 || this.combatTarget === null) return;
+    if (this.pendingSlayerFight) return; // a new task is on its way; it'll check for itself
+    this.stopCombat(`You've run out of ${t.name.toLowerCase()}. Buy more at the slayer store.`);
   }
 
   /** The monster's turn: one attack, or several with Multiattack. */
@@ -3727,7 +3738,54 @@ export class EmberfallGame {
 
   isOnTask(m: MonsterDef): boolean {
     const t = this.slayerTask;
-    return !!t && (m.id === t.monsterId || m.eliteOf === t.monsterId);
+    if (!t) return false;
+    if (m.id === t.monsterId || m.eliteOf === t.monsterId) return true;
+    // Bosses of the same kind count too: an undead boss for an undead task.
+    const target = this.content.monsters.get(t.monsterId);
+    return m.isBoss && !!target && familyOf(m) !== null && familyOf(m) === familyOf(target);
+  }
+
+  /** How many kills toward your task a monster is worth. */
+  taskKillValue(m: MonsterDef): number {
+    const t = this.slayerTask;
+    if (!t || !this.isOnTask(m)) return 0;
+    if (m.isBoss && m.id !== t.monsterId) return BossTaskKills;
+    return m.eliteOf && this.slayerUnlocks.has("elite_hunter") ? 3 : 1;
+  }
+
+  /** Why you can't fight a monster for Slayer reasons (its Slayer level or a missing trinket), or null. Not checked in dungeons. */
+  slayerFightProblem(m: MonsterDef): string | null {
+    if (this.dungeonRun) return null;
+    const lock = slayerLock(m);
+    if (this.skills.level(SkillId.Slayer) < lock) return `Only a trained slayer can fight the ${m.name.toLowerCase()}: it needs Slayer ${lock}.`;
+    const t = trinketFor(m);
+    if (t && this.countAnywhere(t.id) <= 0)
+      return `You need ${t.consumed ? "some " : "a "}${t.name.toLowerCase()} to fight ${m.isBoss ? m.name : "the " + m.name.toLowerCase()}. Buy it at the slayer store (Slayer tab).`;
+    return null;
+  }
+
+  slayerTrinketProblem(t: SlayerTrinket): string | null {
+    if (this.skills.level(SkillId.Slayer) < t.slayerLevel) return `Needs Slayer ${t.slayerLevel}.`;
+    if (!t.consumed && this.countAnywhere(t.id) > 0) return "You already have one.";
+    if (this.gold < t.price) return `Needs ${fmt(t.price)} gold.`;
+    if (!this.bank.canAdd(t.id)) return "Your bank is full.";
+    return null;
+  }
+
+  /** Buys a trinket (or a pack of a consumable one) from the slayer store. */
+  buySlayerTrinket(id: string): boolean {
+    const t = SlayerTrinkets.find(x => x.id === id);
+    if (!t) return false;
+    const problem = this.slayerTrinketProblem(t);
+    if (problem) {
+      this.say(problem);
+      return false;
+    }
+    this.gold -= t.price;
+    this.bank.add(t.id, t.pack);
+    this.say(`Bought ${t.pack > 1 ? t.pack + " x " : "a "}${t.name.toLowerCase()}.`);
+    this.touch();
+    return true;
   }
 
   slayerMaster(id: string): SlayerMaster | null {
@@ -3786,9 +3844,9 @@ export class EmberfallGame {
 
   private slayerKill(m: MonsterDef): void {
     const task = this.slayerTask!;
-    const counts = m.eliteOf && this.slayerUnlocks.has("elite_hunter") ? 3 : 1;
+    const counts = this.taskKillValue(m);
     task.left = Math.max(0, task.left - counts);
-    this.gainSkillXp(SkillId.Slayer, m.hitpoints * counts);
+    this.gainSkillXp(SkillId.Slayer, m.isBoss ? m.hitpoints : m.hitpoints * counts);
     if (task.left > 0) return;
     const master = this.slayerMaster(task.masterId)!;
     this.slayerStreak++;

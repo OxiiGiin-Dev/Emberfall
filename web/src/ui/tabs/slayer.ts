@@ -1,6 +1,6 @@
 import { SkillId } from "../../core/basics";
 import type { EmberfallGame } from "../../core/game";
-import { MaxSlayerBlocks, SlayerMasters, SlayerRewards } from "../../core/slayer";
+import { BossTaskKills, MaxSlayerBlocks, SlayerMasters, SlayerRewards, SlayerTrinkets, familyOf, slayerLock } from "../../core/slayer";
 import type { App, Tab } from "../app";
 import { Bar, button, el, fmt } from "../dom";
 
@@ -23,10 +23,11 @@ export class SlayerTab implements Tab {
     const g = this.app.game;
     const t = g.slayerTask;
     const key = [JSON.stringify(t), g.slayerPoints, g.slayerStreak, g.skills.level(SkillId.Slayer), g.combatLevel, g.autoSlayer,
-      [...g.slayerBlocks].join(), [...g.slayerUnlocks].join(), g.inCombat, g.combatTarget?.id, g.isTraveling, g.region.id].join("|");
+      [...g.slayerBlocks].join(), [...g.slayerUnlocks].join(), g.inCombat, g.combatTarget?.id, g.isTraveling, g.region.id,
+      Math.floor(g.gold / 1000), SlayerTrinkets.map(x => g.countAnywhere(x.id)).join()].join("|");
     if (key === this.key) return;
     this.key = key;
-    this.root.replaceChildren(this.taskPanel(g), this.mastersPanel(g), this.rewardsPanel(g));
+    this.root.replaceChildren(this.taskPanel(g), this.mastersPanel(g), this.storePanel(g), this.rewardsPanel(g));
   }
 
   frame(): void {
@@ -55,13 +56,19 @@ export class SlayerTab implements Tab {
       panel.append(
         el("div", "card-title", `${master.name}: slay ${fmt(t.total)} ${m.name.toLowerCase()} (level ${m.level}${region ? `, ${region.name}` : ""})`),
         this.bar.root,
+        (() => {
+          const kind = familyOf(m);
+          const problem = g.slayerFightProblem(m);
+          return el("div", problem ? "note bad" : "muted", problem ?? (kind
+            ? `${kind}: any ${kind.toLowerCase()} boss you kill counts for ${BossTaskKills} toward this task.` : ""));
+        })(),
         el("div", "muted", (() => {
           const r = g.slayerCompletionReward(t);
           return `Finishing pays ${master.points} points (more on streaks), ${fmt(r.xp)} bonus Slayer XP and ${fmt(r.gold)} gold, on top of the Slayer XP from each kill.`;
         })()),
         el("div", "button-row", fight, el("label", "muted", auto, " When a task is done, take the next from the same master and go fight it")));
     }
-    panel.append(el("div", "hint", "Elites of your task monster count too. Slayer rewards, the Slayer's mask and the Elite hunter unlock only work against your task."));
+    panel.append(el("div", "hint", "Elites of your task monster count too, and so do bosses of the same kind (an undead boss on an undead task). Slayer rewards, the Slayer's mask and the Elite hunter unlock only work against your task."));
     return panel;
   }
 
@@ -82,6 +89,29 @@ export class SlayerTab implements Tab {
         el("div", "card-buttons", b)));
     }
     return el("div", "panel", el("div", "panel-title", "Slayer masters"), grid);
+  }
+
+  /** Trinkets bought with gold: some creatures can't be fought without one. */
+  private storePanel(g: EmberfallGame): HTMLElement {
+    const grid = el("div", "card-grid");
+    for (const t of SlayerTrinkets) {
+      const have = g.countAnywhere(t.id);
+      const problem = g.slayerTrinketProblem(t);
+      const owned = !t.consumed && have > 0;
+      const b = button(owned ? "Owned" : `Buy${t.pack > 1 ? " " + t.pack : ""} (${fmt(t.price)} gold)`, () => g.buySlayerTrinket(t.id), "btn-small");
+      b.disabled = !!problem;
+      const foes = t.monsters.map(id => g.content.monsters.get(id)).filter(m => m).map(m => {
+        const lock = slayerLock(m!);
+        return m!.name + (lock ? ` (Slayer ${lock})` : "");
+      });
+      grid.append(el("div", "card" + (owned ? " active" : g.skills.level(SkillId.Slayer) < t.slayerLevel ? " locked" : ""),
+        el("div", "card-main", el("div", "card-title", t.name), el("div", "muted", t.description),
+          el("div", "io", `Needed for: ${foes.join(", ")}`),
+          el("div", "io", `Slayer ${t.slayerLevel}${t.consumed ? ` · one used per kill · you have ${fmt(have)}` : ""}`)),
+        el("div", "card-buttons", b)));
+    }
+    return el("div", "panel", el("div", "panel-title", "Slayer store"), grid,
+      el("div", "hint", "Some creatures can only be fought by a trained slayer, and some need the right trinket in your bank, on a task or not. Trinkets aren't needed in dungeons."));
   }
 
   private rewardsPanel(g: EmberfallGame): HTMLElement {

@@ -10,8 +10,15 @@ import { EmberfallGame } from "../src/core/game";
 import { ActiveSkills, PassiveStat } from "../src/core/feats";
 import { PatchType } from "../src/core/expansion";
 import { DotKind } from "../src/core/dots";
+import { BossTaskKills, SlayerTrinkets, familyOf } from "../src/core/slayer";
 
 const content = GameContent.create();
+
+/** Slayer 99 and one of every slayer store trinket, for tests that fight slayer-locked creatures. */
+function slayerReady(game: EmberfallGame): void {
+  game.skills.addXp(SkillId.Slayer, XpTable.xpForLevel(99) - game.skills.getXp(SkillId.Slayer));
+  for (const t of SlayerTrinkets) game.bank.add(t.id, t.consumed ? 1000 : 1);
+}
 
 function newGame(seed = 12345): EmberfallGame {
   const game = new EmberfallGame(content, seed);
@@ -775,6 +782,7 @@ describe("combat", () => {
     const game = newGame();
     game.bank.clear();
     placeAt(game, "ashen_revenant");
+    slayerReady(game);
     expect(game.startCombat("ashen_revenant")).toBe(true);
     game.tick(600);
     expect(game.inCombat).toBe(false);
@@ -824,6 +832,7 @@ describe("combat", () => {
     game.bank.add("cooked_ember_eel", 20);
     game.setAutoEat(0.6);
     placeAt(game, "ember_sprite");
+    slayerReady(game);
     expect(game.startCombat("ember_sprite")).toBe(true);
     game.tick(60);
     expect(lines.some(l => l.includes("Flare") && l.includes("DEX save"))).toBe(true);
@@ -1562,6 +1571,7 @@ describe("drop tables and boss mechanics", () => {
     wield(game, weapon);
     game.bank.add("cooked_ember_eel", 3000);
     game.setAutoEat(0.5);
+    slayerReady(game);
     setup(game);
     for (const q of content.quests.all) (game as unknown as { quests: Map<string, { status: number; progress: number[] }> }).quests.set(q.id, { status: 3, progress: [] });
     game.region = game.monsterRegion(m)!;
@@ -1672,6 +1682,37 @@ describe("slayer", () => {
     game.tick(120);
     expect(game.skills.getXp(SkillId.Slayer)).toBeGreaterThan(0);
     expect(game.slayerTask!.left).toBeLessThan(task.total);
+  });
+
+  test("slayer-locked creatures need a Slayer level and their trinket; salt is used up per kill", () => {
+    const game = ready(5);
+    placeAt(game, "mire_leech");
+    expect(game.startCombat("mire_leech")).toBe(false);
+    expect(game.slayerFightProblem(content.monsters.get("mire_leech")!)).toContain("Slayer 15");
+    game.skills.addXp(SkillId.Slayer, XpTable.xpForLevel(15));
+    expect(game.slayerFightProblem(content.monsters.get("mire_leech")!)).toContain("pouch of salt");
+    game.gold = 1000;
+    expect(game.buySlayerTrinket("salt_pouch")).toBe(true);
+    expect(game.bank.count("salt_pouch")).toBe(50);
+    expect(game.buySlayerTrinket("spirit_lantern")).toBe(false); // Slayer 22
+    expect(game.startCombat("mire_leech")).toBe(true);
+    for (const s of [SkillId.Attack, SkillId.Strength, SkillId.Defense, SkillId.Vitality]) game.skills.addXp(s, XpTable.xpForLevel(60));
+    game.tick(300);
+    const killed = game.killCount("mire_leech");
+    expect(killed).toBeGreaterThan(0);
+    expect(game.bank.count("salt_pouch")).toBe(50 - killed);
+    expect(game.slayerFightProblem(content.monsters.get("field_rat")!)).toBeNull();
+  });
+
+  test("bosses of the task's kind count for several kills", () => {
+    const game = ready();
+    const task = { masterId: "brannoc", monsterId: "barrow_skeleton", left: 30, total: 30 };
+    (game as unknown as { slayerTask: typeof task }).slayerTask = task;
+    expect(game.isOnTask(content.monsters.get("malgrith")!)).toBe(true); // undead boss
+    expect(game.taskKillValue(content.monsters.get("malgrith")!)).toBe(BossTaskKills);
+    expect(game.isOnTask(content.monsters.get("drowned_sailor")!)).toBe(false); // undead, but not a boss
+    expect(game.isOnTask(content.monsters.get("skarn")!)).toBe(false); // a giant
+    for (const m of content.monsters.all) expect(familyOf(m)).not.toBeNull();
   });
 
   test("finishing a task pays points, and auto takes the next one", () => {

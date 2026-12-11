@@ -1,5 +1,6 @@
 // Fights every boss for an hour at its level plus an offset. Run: bun run scripts/bosses.ts [levelOffset] [prepared]
 import { GameContent } from "../src/core/content";
+import { SlayerTrinkets } from "../src/core/slayer";
 import { EmberfallGame } from "../src/core/game";
 import { Ability, AllSkills, SkillCategory, SkillId, SkillInfo, XpTable } from "../src/core/basics";
 const c = GameContent.create();
@@ -31,6 +32,7 @@ function run(mId: string, L: number, food = foodFor(L)) {
   for (const q of c.quests.all) (g as any).quests.set(q.id, { status: 3, progress: [] });
   const m = c.monsters.get(mId)!; g.region = g.monsterRegion(m) ?? g.region;
   let deaths = 0; g.onMessage.on(x => { if (x.startsWith("You were defeated")) deaths++; });
+  for (const t of SlayerTrinkets) g.bank.add(t.id, t.consumed ? 1000 : 1); // the slayer store's trinkets
   const ok = g.startCombat(mId);
   for (let t = 0; t < 3600; t += 10) { g.tick(10); if (!g.inCombat) g.startCombat(mId); }
   return `${m.name} (lvl ${m.level}) at combat skills ${L}: ${ok ? "" : "COULD NOT START "}kills ${g.killCount(mId)}, deaths ${deaths}, food ${1000 - g.bank.count(food)} (${food.replace("cooked_", "")})`;

@@ -28,9 +28,100 @@ export const SlayerMasters: readonly SlayerMaster[] = [
     description: "Nobody knows her name. She only takes on hunters who've proven themselves." },
 ];
 
-/** Slayer level a monster needs before a master will assign it: 20 below its level (bosses at least 50). */
+/** Slayer level a monster needs before a master will assign it: 20 below its level (bosses at least 50), and never below its Slayer lock. */
 export function slayerRequirement(m: MonsterDef): number {
-  return m.isBoss ? Math.max(50, m.level - 20) : Math.max(1, m.level - 20);
+  const base = m.isBoss ? Math.max(50, m.level - 20) : Math.max(1, m.level - 20);
+  return Math.max(base, slayerLock(m));
+}
+
+// ------------------------------------------------------------------ creature kinds
+
+export const CreatureFamilies = ["Vermin", "Beast", "Goblinoid", "Humanoid", "Giant", "Undead", "Construct", "Plant", "Elemental", "Dragon"] as const;
+export type CreatureFamily = typeof CreatureFamilies[number];
+
+const FamilyOf: Record<string, CreatureFamily> = {
+  field_rat: "Vermin", mudcrab: "Vermin", hedge_spider: "Vermin", mire_leech: "Vermin", mother_webweaver: "Vermin",
+  ash_wolf: "Beast", briar_stalker: "Beast", thornback_boar: "Beast", cinder_bear: "Beast", frost_wolf: "Beast", mountain_yeti: "Beast",
+  highland_griffon: "Beast", swamp_hydra: "Beast", sand_basilisk: "Beast", ash_serpent: "Beast", molten_hound: "Beast", mossjaw: "Beast", vyrnax: "Beast",
+  goblin_skulker: "Goblinoid", goblin_shaman: "Goblinoid", grimtooth: "Goblinoid", gnasher: "Goblinoid",
+  bandit_cutthroat: "Humanoid", bandit_archer: "Humanoid", duskmire_witch: "Humanoid", wyrm_cultist: "Humanoid", flamebound_archmage: "Humanoid",
+  redcap: "Humanoid", old_mother_gloam: "Humanoid", ember_matron: "Humanoid",
+  bog_troll: "Giant", hill_ogre: "Giant", stone_giant: "Giant", cinder_giant: "Giant", skarn: "Giant", thane_frostmaw: "Giant",
+  barrow_skeleton: "Undead", drowned_sailor: "Undead", dust_wraith: "Undead", ash_ghoul: "Undead", bone_knight: "Undead", ashen_revenant: "Undead",
+  malgrith: "Undead", drowned_abbot: "Undead",
+  scarecrow_husk: "Construct", ironhide_golem: "Construct", obsidian_sentinel: "Construct", glass_colossus: "Construct",
+  charred_treant: "Plant", thornmother: "Plant",
+  ember_sprite: "Elemental", will_o_wisp: "Elemental", sand_djinn: "Elemental", lava_imp: "Elemental",
+  magma_drake: "Dragon", elder_magma_drake: "Dragon", cinder_wyrm: "Dragon", ignaros: "Dragon",
+};
+
+/** What kind of creature a monster is (elites share their base monster's kind). */
+export function familyOf(m: MonsterDef): CreatureFamily | null {
+  return FamilyOf[m.eliteOf ?? m.id] ?? null;
+}
+
+/** How many task kills a boss of the task's kind counts for (the task's own monster always counts 1). */
+export const BossTaskKills = 5;
+
+// ------------------------------------------------------------------ Slayer locks and the trinket store
+
+/** Creatures only a trained slayer can fight at all, on a task or not. */
+const SlayerLocks: Record<string, number> = {
+  ember_sprite: 10, mire_leech: 15, will_o_wisp: 22, duskmire_witch: 28, swamp_hydra: 35, ironhide_golem: 40, dust_wraith: 45,
+  sand_basilisk: 50, ash_ghoul: 52, bone_knight: 55, obsidian_sentinel: 58, magma_drake: 60, ashen_revenant: 65, elder_magma_drake: 75,
+};
+
+/** The Slayer level needed to fight a monster at all (0 if none). */
+export function slayerLock(m: MonsterDef): number {
+  return SlayerLocks[m.eliteOf ?? m.id] ?? 0;
+}
+
+export interface SlayerTrinket {
+  id: string;
+  name: string;
+  icon: string;
+  /** Gold per purchase (one, or a pack of `pack` for consumables). */
+  price: number;
+  slayerLevel: number;
+  /** Used up (one per kill) rather than kept. */
+  consumed: boolean;
+  pack: number;
+  /** Monsters (and bosses) you can't fight without it. */
+  monsters: string[];
+  description: string;
+}
+
+export const SlayerTrinkets: readonly SlayerTrinket[] = [
+  { id: "cold_iron_charm", name: "Cold iron charm", icon: "CIC", price: 3000, slayerLevel: 10, consumed: false, pack: 1, monsters: ["ember_sprite"],
+    description: "Fire spirits can't bear cold iron. Without it, an ember sprite simply flickers out of reach." },
+  { id: "salt_pouch", name: "Pouch of salt", icon: "Slt", price: 250, slayerLevel: 15, consumed: true, pack: 50, monsters: ["mire_leech"],
+    description: "A pinch makes a mire leech let go for good. One is used up on every leech you kill." },
+  { id: "spirit_lantern", name: "Spirit lantern", icon: "SpL", price: 8000, slayerLevel: 22, consumed: false, pack: 1, monsters: ["will_o_wisp"],
+    description: "Its pale flame shows where a wisp really is, not where it wants you to think it is." },
+  { id: "wax_earmuffs", name: "Wax earmuffs", icon: "Ear", price: 12000, slayerLevel: 28, consumed: false, pack: 1, monsters: ["duskmire_witch", "old_mother_gloam"],
+    description: "Keeps out the hexes of the mire witches. Old Mother Gloam's shrieks too." },
+  { id: "cauterising_torch", name: "Cauterising torch", icon: "Tch", price: 20000, slayerLevel: 35, consumed: false, pack: 1, monsters: ["swamp_hydra"],
+    description: "Burn the stumps or the heads grow back. A hydra can't be finished without one." },
+  { id: "unmaking_chisel", name: "Unmaking chisel", icon: "Chs", price: 30000, slayerLevel: 40, consumed: false, pack: 1,
+    monsters: ["ironhide_golem", "obsidian_sentinel", "glass_colossus"],
+    description: "Chips out the rune that holds a construct together. They keep getting up without it." },
+  { id: "ash_respirator", name: "Ash respirator", icon: "Rsp", price: 35000, slayerLevel: 45, consumed: false, pack: 1, monsters: ["dust_wraith", "ash_ghoul"],
+    description: "Wraiths and ghouls of the Wastes choke the unmasked with grave ash." },
+  { id: "holy_water", name: "Holy water", icon: "HW", price: 2000, slayerLevel: 50, consumed: true, pack: 50, monsters: ["bone_knight", "ashen_revenant", "malgrith"],
+    description: "Lays the restless dead to rest for good. One flask is used on every kill." },
+  { id: "polished_buckler", name: "Polished buckler", icon: "Mir", price: 45000, slayerLevel: 50, consumed: false, pack: 1, monsters: ["sand_basilisk"],
+    description: "Fight the basilisk in its reflection, never meeting its eyes." },
+  { id: "grounding_rod", name: "Grounding rod", icon: "Rod", price: 50000, slayerLevel: 55, consumed: false, pack: 1, monsters: ["vyrnax"],
+    description: "Draws Vyrnax's lightning into the earth instead of you." },
+  { id: "dragonfire_ward", name: "Dragonfire ward", icon: "DFW", price: 100000, slayerLevel: 60, consumed: false, pack: 1,
+    monsters: ["magma_drake", "elder_magma_drake", "cinder_wyrm", "ignaros"],
+    description: "A charm of drake scale and frost-iron. Without it, dragonfire burns straight through any armour." },
+];
+
+/** The trinket a monster needs to be fought, if any. */
+export function trinketFor(m: MonsterDef): SlayerTrinket | null {
+  const id = m.eliteOf ?? m.id;
+  return SlayerTrinkets.find(t => t.monsters.includes(id)) ?? null;
 }
 
 export interface SlayerReward {
