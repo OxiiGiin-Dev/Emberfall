@@ -1,0 +1,22 @@
+// Fights every boss for an hour at its level plus an offset. Run: bun run scripts/bosses.ts [levelOffset]
+import { GameContent } from "../src/core/content";
+import { EmberfallGame } from "../src/core/game";
+import { Ability, AllSkills, SkillCategory, SkillId, SkillInfo, XpTable } from "../src/core/basics";
+const c = GameContent.create();
+const metal = (L: number) => ["bronze","iron","cindersteel","moonsilver","starmetal","emberheart"][L >= 65 ? 5 : L >= 50 ? 4 : L >= 35 ? 3 : L >= 20 ? 2 : L >= 10 ? 1 : 0];
+function run(mId: string, L: number, food = "cooked_sailfish") {
+  const g = new EmberfallGame(c, 11); g.newGame();
+  for (const a of [Ability.Strength, Ability.Constitution, Ability.Dexterity]) for (let i=0;i<7;i++) g.increaseAbility(a);
+  g.confirmAbilities();
+  for (const s of AllSkills) if (SkillInfo.category(s) === SkillCategory.Combat) g.skills.addXp(s, XpTable.xpForLevel(L));
+  g.character.addXp(XpTable.xpForLevel(L));
+  for (const p of ["sword","helm","platebody","platelegs","boots","gauntlets","shield"]) { const id = `${metal(L)}_${p}`; if (c.items.contains(id)) { g.bank.add(id,1); g.equipItem(id); } }
+  g.bank.add(food, 1000); g.setAutoEat(0.5);
+  for (const q of c.quests.all) (g as any).quests.set(q.id, { status: 3, progress: [] });
+  const m = c.monsters.get(mId)!; g.region = g.monsterRegion(m) ?? g.region;
+  let deaths = 0; g.onMessage.on(x => { if (x.startsWith("You were defeated")) deaths++; });
+  const ok = g.startCombat(mId);
+  for (let t = 0; t < 3600; t += 10) { g.tick(10); if (!g.inCombat) g.startCombat(mId); }
+  return `${m.name} (lvl ${m.level}) at combat skills ${L}: ${ok ? "" : "COULD NOT START "}kills ${g.killCount(mId)}, deaths ${deaths}, food ${1000 - g.bank.count(food)}`;
+}
+for (const m of c.monsters.all.filter(x => x.isBoss)) { console.log(run(m.id, Math.max(5, m.level + Number(process.argv[2] ?? 0)))); }
