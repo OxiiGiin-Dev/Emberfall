@@ -915,8 +915,8 @@ describe("quests and bosses", () => {
 });
 
 describe("expansion: skills, failures, elites", () => {
-  test("there are 22 skills and every new one has training", () => {
-    expect(SkillCount).toBe(22);
+  test("there are 23 skills and every new one has training", () => {
+    expect(SkillCount).toBe(23);
     for (const s of [SkillId.Thieving, SkillId.Agility, SkillId.Hunter, SkillId.Herblore, SkillId.Firemaking, SkillId.Sigilcraft, SkillId.Prayer, SkillId.Construction])
       expect(content.activities.forSkill(s).length).toBeGreaterThanOrEqual(5);
     expect(content.seeds.length).toBeGreaterThan(20);
@@ -1644,5 +1644,73 @@ describe("damage over time", () => {
     let burned = false;
     for (let i = 0; i < 600 && !burned; i++) { game.tick(1); burned = game.playerDotStatus.some(s => s.startsWith("Burning")); }
     expect(burned).toBe(true);
+  });
+});
+
+describe("slayer", () => {
+  const ready = (seed = 21) => {
+    const game = newGame(seed);
+    for (const s of [SkillId.Attack, SkillId.Strength, SkillId.Defense, SkillId.Vitality]) game.skills.addXp(s, XpTable.xpForLevel(30));
+    wield(game, "iron_sword");
+    game.bank.add("cooked_pike", 1000);
+    game.setAutoEat(0.5);
+    return game;
+  };
+
+  test("masters assign monsters in their band, and kills on task give Slayer XP", () => {
+    const game = ready();
+    expect(game.takeSlayerTask("vey")).toBe(false); // combat 40 needed
+    expect(game.takeSlayerTask("hale")).toBe(true);
+    const task = game.slayerTask!;
+    const m = content.monsters.get(task.monsterId)!;
+    expect(m.level).toBeLessThanOrEqual(22);
+    expect(task.left).toBeGreaterThanOrEqual(15);
+    expect(game.takeSlayerTask("hale")).toBe(false); // already on a task
+    expect(game.fightSlayerTask()).toBe(true);
+    game.tick(120);
+    expect(game.skills.getXp(SkillId.Slayer)).toBeGreaterThan(0);
+    expect(game.slayerTask!.left).toBeLessThan(task.total);
+  });
+
+  test("finishing a task pays points, and auto takes the next one", () => {
+    const game = ready(22);
+    game.takeSlayerTask("hale");
+    game.slayerTask!.left = 1;
+    game.fightSlayerTask();
+    for (let i = 0; i < 60 && game.slayerTasksDone === 0; i++) game.tick(5);
+    expect(game.slayerTasksDone).toBe(1);
+    expect(game.slayerPoints).toBe(2);
+    expect(game.slayerTask).not.toBeNull();
+    game.tick(120);
+    expect(game.inCombat || game.isTraveling).toBe(true);
+  });
+
+  test("points buy skips, blocks and unlocks, and everything survives a save", () => {
+    const game = ready(23);
+    game.takeSlayerTask("hale");
+    game.slayerPoints = 1000;
+    const blocked = game.slayerTask!.monsterId;
+    expect(game.buySlayerReward("block")).toBe(true);
+    expect(game.slayerBlocks.has(blocked)).toBe(true);
+    expect(game.slayerTask!.monsterId).not.toBe(blocked);
+    expect(game.buySlayerReward("coin_purse")).toBe(false); // Slayer 10
+    game.skills.addXp(SkillId.Slayer, XpTable.xpForLevel(40));
+    expect(game.buySlayerReward("coin_purse")).toBe(true);
+    expect(game.buySlayerReward("coin_purse")).toBe(false);
+    expect(game.buySlayerReward("slayers_mask")).toBe(true);
+    expect(game.bank.count("slayers_mask")).toBe(1);
+    const copy = roundTrip(game, 4);
+    expect(copy.slayerPoints).toBe(game.slayerPoints);
+    expect(copy.slayerBlocks.has(blocked)).toBe(true);
+    expect(copy.slayerUnlocks.has("coin_purse")).toBe(true);
+    expect(copy.slayerTask!.monsterId).toBe(game.slayerTask!.monsterId);
+  });
+
+  test("streaks pay extra every 10th task", async () => {
+    const { streakMultiplier } = await import("../src/core/slayer");
+    expect(streakMultiplier(9)).toBe(1);
+    expect(streakMultiplier(10)).toBe(5);
+    expect(streakMultiplier(50)).toBe(15);
+    expect(streakMultiplier(100)).toBe(25);
   });
 });

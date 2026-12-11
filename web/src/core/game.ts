@@ -13,6 +13,7 @@ import { GameContent, migrateItemId } from "./content";
 import { ActiveSkillDef, ActiveSkillTrigger, ActiveSkills, FeatDef, FeatInfo, FeatSet, PassiveStat, PassiveStatCount } from "./feats";
 import { BoneLevels, RareDropTable } from "./balance";
 import { BossMechanic } from "./bosses";
+import { MaxSlayerBlocks, SlayerMaster, SlayerMasters, SlayerRewards, slayerRequirement, streakMultiplier } from "./slayer";
 import { Dot, DotInfo, DotKind, SpellBurns, addDot, describeDots, makeDot, nextDotTick, tickDots } from "./dots";
 import { Altar, BuildCost, HouseRegion, HouseTierDef, HouseTiers, RoomDef, Rooms, BuildTierDef, HotspotDef } from "./house";
 import { ImbueCost, ImbueEffects, imbueCost, imbuePower, imbuedId, isImbuable } from "./jewellery";
@@ -189,6 +190,13 @@ export class EmberfallGame {
     this.altarGraceTier = 0;
     this.autoAltar = true;
     this.recalcHouse(false);
+    this.slayerTask = null;
+    this.slayerPoints = 0;
+    this.slayerStreak = 0;
+    this.slayerTasksDone = 0;
+    this.slayerBlocks.clear();
+    this.slayerUnlocks.clear();
+    this.autoSlayer = true;
     for (const p of this.patches) Object.assign(p, { seedId: null, growLeft: 0, auto: true });
     this.recalcBoosts();
     this.guild = null;
@@ -548,6 +556,10 @@ export class EmberfallGame {
       return;
     }
     this.tickHere(deltaSeconds, true);
+    if (this.pendingSlayerFight) {
+      this.pendingSlayerFight = false;
+      if (this.slayerTask) this.goAndFight(this.slayerTask.monsterId);
+    }
   }
 
   private tickHere(deltaSeconds: number, workers: boolean): void {
@@ -891,7 +903,13 @@ export class EmberfallGame {
   get damageMultiplier(): number {
     return (1 + this.passive(PassiveStat.DamagePct))
       * (this.feats.has(PassiveStat.KsGlassCannon) ? 1.4 : 1)
-      * (this.isActive(ActiveSkills.HuntersMark) ? 1.2 : 1);
+      * (this.isActive(ActiveSkills.HuntersMark) ? 1.2 : 1)
+      * (this.maskActive ? 1.1 : 1);
+  }
+
+  /** Wearing the Slayer's mask while fighting your task. */
+  private get maskActive(): boolean {
+    return this.equipment.get(EquipSlot.Head) === "slayers_mask" && !!this.combatTarget && this.isOnTask(this.combatTarget);
   }
 
   mod(a: Ability): number {
@@ -995,6 +1013,7 @@ export class EmberfallGame {
       + this.passiveInt(PassiveStat.AccuracyAll);
     if (style === CombatStyle.Magic) bonus -= this.heavyArmourPieces;
     if (style === CombatStyle.Melee && this.unarmedStance === 0) bonus += 2;
+    if (this.maskActive) bonus += 2;
     return bonus;
   }
 
@@ -2027,7 +2046,8 @@ export class EmberfallGame {
   private spawnMonster(): void {
     const hunt = this.huntTarget ?? this.combatTarget!;
     let t = hunt;
-    if (!hunt.eliteOf && hunt.eliteId && this.rng.nextDouble() < EliteChance) {
+    const eliteChance = EliteChance * (this.slayerUnlocks.has("elite_hunter") && this.isOnTask(hunt) ? 3 : 1);
+    if (!hunt.eliteOf && hunt.eliteId && this.rng.nextDouble() < eliteChance) {
       t = this.content.monsters.get(hunt.eliteId) ?? hunt;
       if (t !== hunt) this.log(`An ${t.name.toLowerCase()} appears!`);
     }
@@ -2432,10 +2452,11 @@ export class EmberfallGame {
     if (m.eliteOf) this.kills.set(m.eliteOf, (this.kills.get(m.eliteOf) ?? 0) + 1);
 
     this.playerHp = Math.min(this.maxHitpoints, this.playerHp + Math.ceil(this.maxHitpoints * (EmberfallGame.HealOnKill + this.passive(PassiveStat.HealOnKill))));
-    const gold = Math.round(this.rng.next(m.goldMin, m.goldMax + 1) * (1 + this.passive(PassiveStat.GoldFind)));
+    const onTask = this.isOnTask(m);
+    const gold = Math.round(this.rng.next(m.goldMin, m.goldMax + 1) * (1 + this.passive(PassiveStat.GoldFind) + (onTask && this.slayerUnlocks.has("coin_purse") ? 0.25 : 0)));
     this.gold += gold;
     const loot = [`${gold} gold`];
-    const luck = Math.max(0.5, 1 + 0.1 * this.mod(Ability.Luck) + this.passive(PassiveStat.DropChance));
+    const luck = Math.max(0.5, 1 + 0.1 * this.mod(Ability.Luck) + this.passive(PassiveStat.DropChance) + (onTask && this.slayerUnlocks.has("keen_eye") ? 0.1 : 0));
     const give = (itemId: string, min: number, max: number) => {
       const amount = this.rng.next(min, max + 1);
       if (itemId === "gold") {
@@ -2474,6 +2495,7 @@ export class EmberfallGame {
     }
     this.log(`The ${m.name} is defeated! Loot: ${loot.join(", ")}.`);
     if (m.isBoss) this.say(`${m.name} is defeated! Loot: ${loot.join(", ")}.`);
+    if (onTask) this.slayerKill(m);
     this.checkQuestProgress();
   }
 
@@ -3438,6 +3460,135 @@ export class EmberfallGame {
     if (this.autoAltar && this.activeBlessings.size > 0 && this.altarTier > 0) this.prayAtAltar(true);
   }
 
+  // ================================================================== slayer
+
+  slayerTask: { masterId: string; monsterId: string; left: number; total: number } | null = null;
+  slayerPoints = 0;
+  slayerStreak = 0;
+  slayerTasksDone = 0;
+  readonly slayerBlocks = new Set<string>();
+  readonly slayerUnlocks = new Set<string>();
+  /** Take a new task from the same master and go fight it when one is done. */
+  autoSlayer = true;
+  private pendingSlayerFight = false;
+
+  isOnTask(m: MonsterDef): boolean {
+    const t = this.slayerTask;
+    return !!t && (m.id === t.monsterId || m.eliteOf === t.monsterId);
+  }
+
+  slayerMaster(id: string): SlayerMaster | null {
+    return SlayerMasters.find(m => m.id === id) ?? null;
+  }
+
+  /** Monsters a master could give you right now. */
+  slayerOptions(master: SlayerMaster): MonsterDef[] {
+    const lvl = this.skills.level(SkillId.Slayer);
+    return this.content.monsters.all.filter(m => {
+      if (m.eliteOf || this.slayerBlocks.has(m.id)) return false;
+      if (m.isBoss && !(master.id === "ashen_ranger" && this.slayerUnlocks.has("boss_bounties"))) return false;
+      if (!m.isBoss && (m.level < master.minLevel || m.level > master.maxLevel)) return false;
+      if (slayerRequirement(m) > lvl || this.lockReason(m)) return false;
+      const r = this.monsterRegion(m);
+      return !r || !this.regionProblem(r);
+    });
+  }
+
+  slayerMasterProblem(master: SlayerMaster): string | null {
+    if (this.combatLevel < master.combatLevel) return `${master.name} needs combat level ${master.combatLevel}.`;
+    if (this.skills.level(SkillId.Slayer) < master.slayerLevel) return `${master.name} needs Slayer ${master.slayerLevel}.`;
+    if (this.slayerTask) return "Finish (or skip) your current task first.";
+    if (this.slayerOptions(master).length === 0) return "They have nothing for you right now.";
+    return null;
+  }
+
+  /** Takes a task from a master. */
+  takeSlayerTask(masterId: string, quiet = false): boolean {
+    const master = this.slayerMaster(masterId);
+    if (!master) return false;
+    const problem = this.slayerMasterProblem(master);
+    if (problem) {
+      if (!quiet) this.say(problem);
+      return false;
+    }
+    const options = this.slayerOptions(master);
+    const m = options[this.rng.next(0, options.length)];
+    let total = m.isBoss ? this.rng.next(3, 9) : this.rng.next(master.amount[0], master.amount[1] + 1);
+    if (this.slayerUnlocks.has("bigger_bounties")) total = Math.round(total * 1.5);
+    this.slayerTask = { masterId, monsterId: m.id, left: total, total };
+    this.say(`${master.name}: "Go and slay ${total} ${m.name.toLowerCase()}${total > 1 && !m.name.endsWith("s") ? "s" : ""}."`);
+    this.touch();
+    return true;
+  }
+
+  /** Goes to fight your task monster. */
+  fightSlayerTask(): boolean {
+    return !!this.slayerTask && this.goAndFight(this.slayerTask.monsterId);
+  }
+
+  setAutoSlayer(on: boolean): void {
+    this.autoSlayer = on;
+    this.touch();
+  }
+
+  private slayerKill(m: MonsterDef): void {
+    const task = this.slayerTask!;
+    const counts = m.eliteOf && this.slayerUnlocks.has("elite_hunter") ? 3 : 1;
+    task.left = Math.max(0, task.left - counts);
+    this.gainSkillXp(SkillId.Slayer, m.hitpoints * counts);
+    if (task.left > 0) return;
+    const master = this.slayerMaster(task.masterId)!;
+    this.slayerStreak++;
+    this.slayerTasksDone++;
+    const points = Math.round(master.points * streakMultiplier(this.slayerStreak) * (this.slayerUnlocks.has("bigger_bounties") ? 1.5 : 1));
+    this.slayerPoints += points;
+    this.slayerTask = null;
+    this.say(`Slayer task complete! +${points} points (streak ${this.slayerStreak}).`);
+    if (this.autoSlayer && this.takeSlayerTask(master.id, true)) this.pendingSlayerFight = true;
+  }
+
+  slayerRewardProblem(id: string): string | null {
+    const r = SlayerRewards.find(x => x.id === id);
+    if (!r) return "Unknown reward.";
+    if (!r.repeatable && this.slayerUnlocks.has(id)) return "You already have it.";
+    if (this.skills.level(SkillId.Slayer) < r.slayerLevel) return `Needs Slayer ${r.slayerLevel}.`;
+    if (this.slayerPoints < r.cost) return `Needs ${r.cost} points.`;
+    if ((id === "skip" || id === "block") && !this.slayerTask) return "You have no task.";
+    if (id === "block" && this.slayerBlocks.size >= MaxSlayerBlocks) return `You can only block ${MaxSlayerBlocks} monsters. Unblock one first.`;
+    if (id === "slayers_mask" && !this.bank.canAdd("slayers_mask")) return "Your bank is full.";
+    return null;
+  }
+
+  buySlayerReward(id: string): boolean {
+    const problem = this.slayerRewardProblem(id);
+    if (problem) {
+      this.say(problem);
+      return false;
+    }
+    const r = SlayerRewards.find(x => x.id === id)!;
+    this.slayerPoints -= r.cost;
+    const task = this.slayerTask;
+    if (id === "skip" || id === "block") {
+      if (id === "block") this.slayerBlocks.add(task!.monsterId);
+      const master = task!.masterId;
+      this.slayerTask = null;
+      if (this.inCombat && this.combatTarget && (this.combatTarget.id === task!.monsterId || this.combatTarget.eliteOf === task!.monsterId)) this.stopCombat(null);
+      this.say(id === "block" ? "Blocked. You'll never be sent after them again." : "Task skipped.");
+      this.takeSlayerTask(master, true);
+    } else {
+      if (id === "slayers_mask") this.bank.add("slayers_mask", 1);
+      this.slayerUnlocks.add(id);
+      this.say(`Unlocked: ${r.name}.`);
+    }
+    this.touch();
+    return true;
+  }
+
+  unblockMonster(id: string): void {
+    this.slayerBlocks.delete(id);
+    this.touch();
+  }
+
   // ================================================================== imbuing (the Sigilcraft altar)
 
   /** The plain piece an item was made from (itself if it isn't imbued), if it can go on the altar. */
@@ -3892,6 +4043,10 @@ export class EmberfallGame {
     save.prayerPoints = this.prayerPoints;
     save.blessings = [...this.activeBlessings];
     save.autoOffer = this.autoOffer;
+    save.slayer = {
+      task: this.slayerTask ? { ...this.slayerTask } : null, points: this.slayerPoints, streak: this.slayerStreak, done: this.slayerTasksDone,
+      blocks: [...this.slayerBlocks], unlocks: [...this.slayerUnlocks], auto: this.autoSlayer,
+    };
     save.house = {
       tier: this.houseTier, rooms: this.houseRooms.map(r => ({ room: r.room, builds: { ...r.builds } })),
       graceLeft: this.altarGraceLeft, graceTier: this.altarGraceTier, autoAltar: this.autoAltar,
@@ -3985,6 +4140,17 @@ export class EmberfallGame {
     for (const id of save.blessings ?? []) if (this.blessingDef(id) && this.activeBlessings.size < this.blessingSlots) this.activeBlessings.add(id);
     this.autoOffer = save.autoOffer ?? true;
     this.loadHouse(save.house);
+    const sl = save.slayer;
+    const taskOk = sl?.task && this.content.monsters.get(sl.task.monsterId) && this.slayerMaster(sl.task.masterId);
+    this.slayerTask = taskOk ? { ...sl!.task!, left: Math.max(1, Math.floor(sl!.task!.left)) } : null;
+    this.slayerPoints = Math.max(0, Math.floor(sl?.points ?? 0));
+    this.slayerStreak = Math.max(0, Math.floor(sl?.streak ?? 0));
+    this.slayerTasksDone = Math.max(0, Math.floor(sl?.done ?? 0));
+    this.slayerBlocks.clear();
+    for (const id of sl?.blocks ?? []) if (this.content.monsters.get(id)) this.slayerBlocks.add(id);
+    this.slayerUnlocks.clear();
+    for (const id of sl?.unlocks ?? []) if (SlayerRewards.some(r => r.id === id)) this.slayerUnlocks.add(id);
+    this.autoSlayer = sl?.auto ?? true;
     this.prayerPoints = clamp(save.prayerPoints ?? this.maxPrayer, 0, this.maxPrayer);
     this.bonfireLeft = Math.max(0, save.bonfireLeft ?? 0);
     if (version < 10) {

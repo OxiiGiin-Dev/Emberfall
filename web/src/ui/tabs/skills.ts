@@ -128,6 +128,16 @@ export class SkillsTab implements Tab {
       }
       return;
     }
+    if (s === SkillId.Slayer) {
+      if (this.builtFor !== s) {
+        clear(this.list);
+        this.activityRows = [];
+        this.builtFor = s;
+        this.list.append(el("div", "muted", "Slayer trains by killing monsters on a task from a slayer master: XP equal to each monster's HP, and points for every finished task."),
+          el("div", "button-row", button("Open the Slayer tab", () => this.app.show("slayer"), "btn-primary")));
+      }
+      return;
+    }
     if (s === SkillId.Farming) {
       if (this.builtFor !== s) {
         clear(this.list);

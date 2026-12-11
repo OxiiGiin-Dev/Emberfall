@@ -1,6 +1,7 @@
 // The balance pass, from the bot playthrough and rate tables (scripts/balance.ts, rates.ts, bosses.ts).
 // Runs last inside addExpansion(), once every item, recipe and monster exists.
-import { Ability, EquipSlot, ItemType, SkillId } from "./basics";
+import { Ability, EquipSlot, ItemDef, ItemType, SkillId } from "./basics";
+import { bonus } from "./content";
 import { MonsterAbility, MonsterAbilityKind } from "./combat";
 import { DotKind } from "./dots";
 import { BossMechanics } from "./bosses";
@@ -89,6 +90,11 @@ export function applyBalance(c: GameContent): void {
     d.description = text;
   }
   classifyDrops(c);
+  c.items.add(new ItemDef({
+    id: "slayers_mask", name: "Slayer's mask", icon: "SMk", type: ItemType.Armour, tier: 4, value: 5000, slot: EquipSlot.Head, defense: 8,
+    abilityBonus: bonus(Ability.Perception, 1), hasSkillRequirement: true, requiredSkill: SkillId.Slayer, requiredSkillLevel: 35,
+    description: "A hunter's mask from the slayer masters. +10% damage and +2 to hit against your slayer task.",
+  }));
   c.resource("birds_nest", "Bird's nest", "Nst", 40, "Knocked out of a tree. Search it (click it in the bank) for seeds, and now and then a gem or a trinket.", ItemType.Material);
 
   // Gathering: a little more XP early on.
