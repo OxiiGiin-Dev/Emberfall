@@ -1,3 +1,7 @@
+import { SkillInfo } from "../../core/basics";
+import { Pets, describePetSource } from "../../core/pets";
+import { Dungeons } from "../../core/dungeons";
+import { describeHouseBonus } from "./house";
 import { Ability, AbilityInfo, AllAbilities, ArmourWeight, CombatStyle } from "../../core/basics";
 import { CharacterSheet } from "../../core/character";
 import { CombatStyles } from "../../core/combat";
@@ -66,6 +70,7 @@ export class CharacterTab implements Tab {
       el("div", "two-col",
         el("div", "panel", el("div", "panel-title", "Combat"), this.combatStats),
         el("div", "panel", el("div", "panel-title", "Skilling and idle"), this.idleStats)),
+      this.petsPanel,
       el("div", "panel danger-zone", el("div", "muted", "Wipes this save and starts over from character creation."), this.newGameBtn));
   }
 
@@ -87,7 +92,30 @@ export class CharacterTab implements Tab {
     this.app.game.newGame();
   }
 
+  private readonly petsPanel = el("div", "panel pets");
+  private petsKey = "";
+
+  private refreshPets(): void {
+    const g = this.app.game;
+    const key = [...g.pets].join();
+    if (key === this.petsKey && this.petsPanel.childElementCount) return;
+    this.petsKey = key;
+    const named = (kind: string, id: string) => kind === "skill" ? SkillInfo.name(Number(id)) : kind === "monster" ? g.content.monsters.get(id)?.name ?? id
+      : Dungeons.find(d => d.id === id)?.name ?? id;
+    const grid = el("div", "card-grid");
+    for (const p of Pets) {
+      const owned = g.pets.has(p.id);
+      grid.append(el("div", "card" + (owned ? " active" : " locked"),
+        el("div", "card-main",
+          el("div", "card-title", owned ? p.name : "???"),
+          el("div", "muted", owned ? p.description : describePetSource(p.source, named)),
+          el("div", owned ? "note" : "muted", p.bonuses.map(describeHouseBonus).join(", ")))));
+    }
+    this.petsPanel.replaceChildren(el("div", "panel-head", el("div", "panel-title", "Pets"), el("span", "muted", `${g.pets.size} of ${Pets.length} found. Every pet you own gives its bonus, always.`)), grid);
+  }
+
   refresh(): void {
+    this.refreshPets();
     const g = this.app.game;
     const c = g.character;
     if (document.activeElement !== this.nameInput) this.nameInput.value = c.name;

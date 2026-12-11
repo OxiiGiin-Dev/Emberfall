@@ -14,9 +14,10 @@ import { ActiveSkillDef, ActiveSkillTrigger, ActiveSkills, FeatDef, FeatInfo, Fe
 import { BoneLevels, RareDropTable } from "./balance";
 import { BossMechanic } from "./bosses";
 import { DungeonDef, Dungeons } from "./dungeons";
+import { PetDef, Pets, SkillPetHours } from "./pets";
 import { MaxSlayerBlocks, SlayerMaster, SlayerMasters, SlayerRewards, slayerRequirement, streakMultiplier } from "./slayer";
 import { Dot, DotInfo, DotKind, SpellBurns, addDot, describeDots, makeDot, nextDotTick, tickDots } from "./dots";
-import { Altar, BuildCost, HouseRegion, HouseTierDef, HouseTiers, RoomDef, Rooms, BuildTierDef, HotspotDef } from "./house";
+import { Altar, BuildCost, HouseBonus, HouseRegion, HouseTierDef, HouseTiers, RoomDef, Rooms, BuildTierDef, HotspotDef } from "./house";
 import { ImbueCost, ImbueEffects, imbueCost, imbuePower, imbuedId, isImbuable } from "./jewellery";
 import { BlessingDef, BonePrayer, BoneXp, EliteChance, EliteUnlockKills, GatherLimits, GatherWindowSeconds, PatchType, PatchTypes, PotionDef, SeedDef } from "./expansion";
 import { GuildDef, RegionDatabase, RegionDef } from "./regions";
@@ -195,6 +196,7 @@ export class EmberfallGame {
     this.dungeonClears.clear();
     this.autoDungeon = true;
     this.masteryXp.clear();
+    this.pets.clear();
     this.slayerTask = null;
     this.slayerPoints = 0;
     this.slayerStreak = 0;
@@ -728,6 +730,7 @@ export class EmberfallGame {
 
     const xp = a.xp * this.xpMultiplier * (1 + (this.guildFor(a.skill)?.xpBonus ?? 0) + this.houseBonus.skillXp[a.skill] + this.masteryXpBonus(a));
     this.gainMastery(a);
+    this.rollPet({ kind: "skill", skill: a.skill }, this.cycleSeconds(a) / (3600 * SkillPetHours));
     const skillLevels = this.skills.addXp(a.skill, xp);
     this.onXpGained.emit(a.skill, xp);
     if (skillLevels > 0) {
@@ -2516,6 +2519,7 @@ export class EmberfallGame {
     this.log(`The ${m.name} is defeated! Loot: ${loot.join(", ")}.`);
     if (m.isBoss) this.say(`${m.name} is defeated! Loot: ${loot.join(", ")}.`);
     if (onTask) this.slayerKill(m);
+    this.rollPet({ kind: "monster", id: m.id }, 0);
     if (this.dungeonRun) this.nextDungeonRoom();
     this.checkQuestProgress();
   }
@@ -3390,24 +3394,26 @@ export class EmberfallGame {
   /** Adds up every build's bonus. Strongbox slots are added to (or taken from) the bank. */
   private recalcHouse(adjustBank: boolean): void {
     const b = EmberfallGame.emptyHouseBonus();
+    const sources: HouseBonus[][] = Pets.filter(p => this.pets.has(p.id)).map(p => p.bonuses);
     for (const r of this.houseRooms) {
       const room = this.roomDef(r.room);
       for (const h of room?.hotspots ?? []) {
         const tier = r.builds[h.id] ?? 0;
-        for (const x of tier > 0 ? h.tiers[tier - 1].bonuses : []) {
-          switch (x.kind) {
-            case "stat": b.stats[x.stat] += x.value; break;
-            case "skillSpeed": b.skillSpeed[x.skill] += x.value; break;
-            case "skillXp": b.skillXp[x.skill] += x.value; break;
-            case "travel": b.travel += x.value; break;
-            case "potion": b.potion += x.value; break;
-            case "prayerDrain": b.prayerDrain += x.value; break;
-            case "growth": b.growth += x.value; break;
-            case "bank": b.bank += x.value; break;
-            case "altar": b.altar = Math.max(b.altar, x.value); break;
-            case "portal": b.portal = true; break;
-          }
-        }
+        if (tier > 0) sources.push(h.tiers[tier - 1].bonuses);
+      }
+    }
+    for (const x of sources.flat()) {
+      switch (x.kind) {
+        case "stat": b.stats[x.stat] += x.value; break;
+        case "skillSpeed": b.skillSpeed[x.skill] += x.value; break;
+        case "skillXp": b.skillXp[x.skill] += x.value; break;
+        case "travel": b.travel += x.value; break;
+        case "potion": b.potion += x.value; break;
+        case "prayerDrain": b.prayerDrain += x.value; break;
+        case "growth": b.growth += x.value; break;
+        case "bank": b.bank += x.value; break;
+        case "altar": b.altar = Math.max(b.altar, x.value); break;
+        case "portal": b.portal = true; break;
       }
     }
     this.houseBonus = b;
@@ -3479,6 +3485,30 @@ export class EmberfallGame {
       this.recalcBoosts();
     }
     if (this.autoAltar && this.activeBlessings.size > 0 && this.altarTier > 0) this.prayAtAltar(true);
+  }
+
+  // ================================================================== pets
+
+  readonly pets = new Set<string>();
+
+  /** Rolls for the pet that matches a source. Skill pets pass their own chance; the others carry theirs. */
+  private rollPet(source: { kind: "skill"; skill: SkillId } | { kind: "monster" | "dungeon"; id: string } | { kind: "slayer" }, skillChance: number): void {
+    let pet: PetDef | undefined;
+    let chance = skillChance;
+    for (const p of Pets) {
+      const s = p.source;
+      if (s.kind !== source.kind || this.pets.has(p.id)) continue;
+      if (s.kind === "skill" && source.kind === "skill" && s.skill === source.skill) { pet = p; break; }
+      if ((s.kind === "monster" || s.kind === "dungeon") && "id" in source && s.id === source.id) { pet = p; chance = s.chance; break; }
+      if (s.kind === "slayer") { pet = p; chance = s.chance; break; }
+    }
+    if (!pet || chance <= 0) return;
+    const luck = Math.max(0.5, 1 + 0.05 * this.mod(Ability.Luck));
+    if (this.rng.nextDouble() >= chance * luck) return;
+    this.pets.add(pet.id);
+    this.recalcHouse(false);
+    this.say(`You have a funny feeling you're being followed... ${pet.name} the pet has joined you! (${pet.description})`);
+    this.touch();
   }
 
   // ================================================================== mastery
@@ -3611,6 +3641,7 @@ export class EmberfallGame {
       got.push(`${this.def(d.unique)?.name} (unique!)`);
     }
     this.say(`${d.name} cleared (${this.dungeonClears.get(d.id)})! The chest holds: ${got.join(", ")}.`);
+    this.rollPet({ kind: "dungeon", id: d.id }, 0);
   }
 
   // ================================================================== slayer
@@ -3697,6 +3728,7 @@ export class EmberfallGame {
     this.slayerPoints += points;
     this.slayerTask = null;
     this.say(`Slayer task complete! +${points} points (streak ${this.slayerStreak}).`);
+    this.rollPet({ kind: "slayer" }, 0);
     if (this.autoSlayer && this.takeSlayerTask(master.id, true)) this.pendingSlayerFight = true;
   }
 
@@ -3891,6 +3923,7 @@ export class EmberfallGame {
       if (!quiet) this.say(`Your ${seed.name.toLowerCase().replace(/ seeds$/, "")} was diseased. Nothing to harvest.`);
     } else {
       gathered = this.harvestCount(seed);
+      this.rollPet({ kind: "skill", skill: SkillId.Farming }, seed.growSeconds / (3600 * SkillPetHours) * 4);
       this.store(seed.product, gathered, null);
       this.harvests++;
       this.gainSkillXp(SkillId.Farming, seed.harvestXp * gathered);
@@ -4196,6 +4229,7 @@ export class EmberfallGame {
     save.prayerPoints = this.prayerPoints;
     save.blessings = [...this.activeBlessings];
     save.autoOffer = this.autoOffer;
+    save.pets = [...this.pets];
     save.mastery = [...this.masteryXp].map(([id, xp]) => ({ id, xp }));
     save.dungeons = { clears: [...this.dungeonClears].map(([id, n]) => ({ id, n })), auto: this.autoDungeon, run: this.dungeonRun ? { ...this.dungeonRun } : null };
     save.slayer = {
@@ -4295,6 +4329,9 @@ export class EmberfallGame {
     for (const id of save.blessings ?? []) if (this.blessingDef(id) && this.activeBlessings.size < this.blessingSlots) this.activeBlessings.add(id);
     this.autoOffer = save.autoOffer ?? true;
     this.loadHouse(save.house);
+    this.pets.clear();
+    for (const id of save.pets ?? []) if (Pets.some(p => p.id === id)) this.pets.add(id);
+    this.recalcHouse(false);
     this.masteryXp.clear();
     for (const x of save.mastery ?? []) if (this.content.activities.get(x.id)) this.masteryXp.set(x.id, Math.max(0, x.xp));
     this.dungeonClears.clear();

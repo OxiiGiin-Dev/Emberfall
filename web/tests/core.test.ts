@@ -148,7 +148,7 @@ describe("skilling", () => {
     expect(game.containerCapacity(rack)).toBe(100);
     expect(game.startActivity("chop_birch")).toBe(true);
     game.tick(3600);
-    expect(rack.total).toBe(100);
+    expect(rack.total).toBe(100); // logs, and maybe a bird's nest
     expect(game.bank.count("birch_logs")).toBe(0);
     expect(game.currentActivity?.id).toBe("chop_birch");
     expect(game.gatheringPaused).toBe(true);
@@ -156,7 +156,7 @@ describe("skilling", () => {
     game.tick(600);
     expect(game.skills.getXp(SkillId.Woodcutting)).toBe(xp);
     expect(game.emptyContainer(SkillId.Woodcutting)).toBe(true);
-    expect(game.bank.count("birch_logs")).toBe(100);
+    expect(game.bank.count("birch_logs") + game.bank.count("birds_nest")).toBe(100);
     expect(game.gatheringPaused).toBe(false);
     game.tick(60);
     expect(rack.total).toBeGreaterThan(0);
@@ -223,7 +223,7 @@ describe("skilling", () => {
     const game = newGame();
     game.bank.add("uncut_lapis", 2);
     game.bank.add("gold_ingot", 1);
-    game.skills.addXp(SkillId.Crafting, XpTable.xpForLevel(10));
+    game.skills.addXp(SkillId.Crafting, XpTable.xpForLevel(60)); // high enough never to ruin anything
     expect(game.startActivity("cut_lapis")).toBe(true);
     game.tick(10);
     expect(game.countAnywhere("lapis")).toBeGreaterThan(0);
@@ -1788,5 +1788,28 @@ describe("mastery", () => {
     (game as unknown as { kills: Map<string, number> }).kills.set("field_rat", 450);
     expect(game.monsterLore(rat)).toBeCloseTo(0.04, 5);
     expect(game.monsterLore(content.monsters.get("elite_field_rat")!)).toBeCloseTo(0.04, 5);
+  });
+});
+
+describe("pets", () => {
+  test("every pet has a source, and owning one gives its bonus (and survives a save)", async () => {
+    const { Pets } = await import("../src/core/pets");
+    expect(Pets.length).toBeGreaterThanOrEqual(20);
+    const game = newGame(51);
+    const speed = game.skillSpeed(SkillId.Mining);
+    game.pets.add("rocky");
+    (game as unknown as { recalcHouse(b: boolean): void }).recalcHouse(false);
+    expect(game.skillSpeed(SkillId.Mining)).toBeCloseTo(speed + 0.03, 5);
+    const copy = roundTrip(game, 5);
+    expect(copy.pets.has("rocky")).toBe(true);
+    expect(copy.skillSpeed(SkillId.Mining)).toBeCloseTo(speed + 0.03, 5);
+  });
+
+  test("skilling long enough finds a pet", () => {
+    const game = newGame(52);
+    box(game, SkillId.Mining).tier = 10;
+    game.startActivity("mine_copper");
+    for (let i = 0; i < 400 && !game.pets.has("rocky"); i++) { game.tick(3600); game.emptyContainer(SkillId.Mining); }
+    expect(game.pets.has("rocky")).toBe(true);
   });
 });

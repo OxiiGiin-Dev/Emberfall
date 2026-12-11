@@ -10,6 +10,7 @@ import { DotInfo, DotKind, SpellBurns } from "../../core/dots";
 import { MonsterAbilityKind } from "../../core/combat";
 import { RareDropTable } from "../../core/balance";
 import { Dungeons } from "../../core/dungeons";
+import { Pets, describePetSource } from "../../core/pets";
 import { MaxSlayerBlocks, SlayerMasters, SlayerRewards } from "../../core/slayer";
 import { describeHouseBonus } from "./house";
 import { Bank } from "../../core/containers";
@@ -249,6 +250,11 @@ export class WikiTab implements Tab {
       h("Boss mechanics"),
       p("The higher bosses each have a mechanic to plan around before the fight: which style to bring, which blessings, which potions and how much food."),
       list(c.monsters.all.filter(m => m.mechanics.length).map(m => `${m.name}: ${m.mechanics.map(x => describeMechanic(x)).join(" ")}`)),
+    ]);
+    this.add("Economy", "pets", "Pets", () => [
+      p("Pets are rare companions. Each skill has one (about one per 40 hours of training it), slayer tasks have one, each dungeon has one and the Cinder Wyrm has one. Every pet you own gives its small bonus all the time. See them on the Character tab."),
+      table(["Pet", "Where", "Bonus"], Pets.map(x => [x.name, describePetSource(x.source, (kind, id) => kind === "skill" ? SkillInfo.name(Number(id)) : kind === "monster" ? c.monsters.get(id)?.name ?? id : Dungeons.find(d => d.id === id)?.name ?? id),
+        x.bonuses.map(describeHouseBonus).join(", ")])),
     ]);
     this.add("Combat", "dungeons", "Dungeons", () => [
       p("A dungeon is a run of rooms fought back to back, ending in a boss that's only found there. There's no rest between rooms, so bring food, potions and prayer. Clear it for a chest of gold and loot, with a small chance of the dungeon's unique. Die or leave and the run ends. With auto on, you go straight back in after each clear."),
