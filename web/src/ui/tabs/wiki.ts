@@ -276,6 +276,7 @@ export class WikiTab implements Tab {
       p(`Every creature is one kind. A boss of the same kind as your task monster counts for ${BossTaskKills} kills toward the task: Malgrith counts on a skeleton task, Skarn on a hill ogre task.`),
       table(["Kind", "Creatures"], CreatureFamilies.map(f => [f, c.monsters.all.filter(m => !m.eliteOf && familyOf(m) === f).map(m => m.name + (m.isBoss ? " (boss)" : "")).join(", ")])),
       h("Slayer-locked creatures and the slayer store"),
+      p("With the Slayer helm unlock (Slayer 55) you can join the Slayer's mask, wax earmuffs and ash respirator into a Slayer helm, which counts as all three."),
       p("Some creatures can only be fought by a trained slayer, task or no task, and some can only be fought while you wear or wield gear from the slayer store (Slayer tab). If it's in your bank it's put on for you when the fight starts; take it off and the fight ends. Salt and holy water only need to be in your bank, and one is used up per kill. None of this applies inside dungeons."),
       table(["Creature", "Slayer", "Trinket"], c.monsters.all.filter(m => !m.eliteOf && (slayerLock(m) || SlayerTrinkets.some(t => t.monsters.includes(m.id))))
         .sort((a, b) => slayerLock(a) - slayerLock(b) || a.level - b.level)

@@ -97,6 +97,11 @@ export function applyBalance(c: GameContent): void {
     abilityBonus: bonus(Ability.Perception, 1), hasSkillRequirement: true, requiredSkill: SkillId.Slayer, requiredSkillLevel: 35,
     description: "A hunter's mask from the slayer masters. +10% damage and +2 to hit against your slayer task.",
   }));
+  c.items.add(new ItemDef({
+    id: "slayer_helm", name: "Slayer helm", icon: "SHm", type: ItemType.Armour, tier: 5, value: 12000, slot: EquipSlot.Head, defense: 12,
+    abilityBonus: bonus(Ability.Perception, 1, Ability.Constitution, 1), hasSkillRequirement: true, requiredSkill: SkillId.Slayer, requiredSkillLevel: 55,
+    description: "The Slayer's mask, wax earmuffs and ash respirator in one. Counts as all three: +10% damage and +2 to hit against your task, and protects against mire witches and the ash of the Wastes.",
+  }));
   c.resource("birds_nest", "Bird's nest", "Nst", 40, "Knocked out of a tree. Search it (click it in the bank) for seeds, and now and then a gem or a trinket.", ItemType.Material);
 
   // Gathering: a little more XP early on.

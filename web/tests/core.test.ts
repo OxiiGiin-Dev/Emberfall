@@ -1724,6 +1724,26 @@ describe("slayer", () => {
     expect(content.items.get("dragonfire_ward")!.slot).toBe(EquipSlot.OffHand);
   });
 
+  test("the Slayer helm joins mask, earmuffs and respirator and counts as each", () => {
+    const game = ready(9);
+    game.skills.addXp(SkillId.Slayer, XpTable.xpForLevel(60));
+    for (const s of [SkillId.Attack, SkillId.Strength, SkillId.Defense, SkillId.Vitality]) game.skills.addXp(s, XpTable.xpForLevel(60));
+    game.bank.add("slayers_mask", 1); game.bank.add("wax_earmuffs", 1); game.bank.add("ash_respirator", 1);
+    expect(game.assembleSlayerHelm()).toBe(false); // not unlocked
+    game.slayerUnlocks.add("slayer_helm");
+    game.equipItem("wax_earmuffs");
+    expect(game.assembleSlayerHelm()).toBe(true);
+    expect(game.equipment.get(EquipSlot.Head)).toBe("slayer_helm");
+    for (const id of ["slayers_mask", "wax_earmuffs", "ash_respirator"]) expect(game.countAnywhere(id)).toBe(0);
+    const earmuffs = SlayerTrinkets.find(t => t.id === "wax_earmuffs")!;
+    expect(game.wearingTrinket(earmuffs)).toBe(true);
+    game.slayerTokens = 5000;
+    expect(game.buySlayerTrinket("ash_respirator")).toBe(false); // the helm covers it
+    placeAt(game, "duskmire_witch");
+    expect(game.startCombat("duskmire_witch")).toBe(true);
+    expect(game.equipment.get(EquipSlot.Head)).toBe("slayer_helm");
+  });
+
   test("bosses of the task's kind count for several kills", () => {
     const game = ready();
     const task = { masterId: "brannoc", monsterId: "barrow_skeleton", left: 30, total: 30 };

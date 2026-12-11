@@ -136,6 +136,9 @@ export const SlayerTrinkets: readonly SlayerTrinket[] = [
 
 
 /** The trinket a monster needs to be fought, if any. */
+/** What goes into a Slayer helm; wearing the helm counts as wearing each of them. */
+export const SlayerHelmParts: readonly string[] = ["slayers_mask", "wax_earmuffs", "ash_respirator"];
+
 export function trinketFor(m: MonsterDef): SlayerTrinket | null {
   const id = m.eliteOf ?? m.id;
   return SlayerTrinkets.find(t => t.monsters.includes(id)) ?? null;
@@ -158,6 +161,8 @@ export const SlayerRewards: readonly SlayerReward[] = [
   { id: "bigger_bounties", name: "Bigger bounties", cost: 250, slayerLevel: 20, repeatable: false, description: "Tasks are 50% longer, and pay 50% more points." },
   { id: "keen_eye", name: "Keen eye", cost: 400, slayerLevel: 30, repeatable: false, description: "+10% drop chance on kills on task." },
   { id: "slayers_mask", name: "Slayer's mask", cost: 600, slayerLevel: 35, repeatable: false, description: "A hunter's mask (head slot): +10% damage and +2 to hit against your task." },
+  { id: "slayer_helm", name: "Slayer helm", cost: 400, slayerLevel: 55, repeatable: false,
+    description: "Learn to join the Slayer's mask, wax earmuffs and ash respirator into one Slayer helm (head slot) that does the job of all three. Assemble it in the slayer store." },
   { id: "elite_hunter", name: "Elite hunter", cost: 800, slayerLevel: 50, repeatable: false, description: "Elites of your task monster turn up three times as often, and count as 3 kills." },
   { id: "boss_bounties", name: "Boss bounties", cost: 1000, slayerLevel: 70, repeatable: false, description: "The Ashen Ranger may assign bosses you've unlocked (3-8 kills)." },
 ];

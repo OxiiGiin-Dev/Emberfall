@@ -16,7 +16,7 @@ import { BossMechanic } from "./bosses";
 import { DungeonDef, Dungeons } from "./dungeons";
 import { PetDef, Pets, SkillPetHours } from "./pets";
 import { TutorialStep, TutorialSteps } from "./tutorial";
-import { BossTaskKills, slayerTokens, MaxSlayerBlocks, SlayerMaster, SlayerMasters, SlayerRewards, SlayerTrinket, SlayerTrinkets, familyOf, slayerLock, slayerRequirement, streakMultiplier, trinketFor } from "./slayer";
+import { BossTaskKills, SlayerHelmParts, slayerTokens, MaxSlayerBlocks, SlayerMaster, SlayerMasters, SlayerRewards, SlayerTrinket, SlayerTrinkets, familyOf, slayerLock, slayerRequirement, streakMultiplier, trinketFor } from "./slayer";
 import { Dot, DotInfo, DotKind, SpellBurns, addDot, describeDots, makeDot, nextDotTick, tickDots } from "./dots";
 import { Altar, BuildCost, HouseBonus, HouseRegion, HouseTierDef, HouseTiers, RoomDef, Rooms, BuildTierDef, HotspotDef } from "./house";
 import { ImbueCost, ImbueEffects, imbueCost, imbuePower, imbuedId, isImbuable } from "./jewellery";
@@ -946,7 +946,8 @@ export class EmberfallGame {
 
   /** Wearing the Slayer's mask while fighting your task. */
   private get maskActive(): boolean {
-    return this.equipment.get(EquipSlot.Head) === "slayers_mask" && !!this.combatTarget && this.isOnTask(this.combatTarget);
+    const head = this.equipment.get(EquipSlot.Head);
+    return (head === "slayers_mask" || head === "slayer_helm") && !!this.combatTarget && this.isOnTask(this.combatTarget);
   }
 
   mod(a: Ability): number {
@@ -3775,15 +3776,51 @@ export class EmberfallGame {
 
   /** Whether a gear trinket is worn or wielded right now (consumables count if you have any). */
   wearingTrinket(t: SlayerTrinket): boolean {
-    return t.consumed ? this.countAnywhere(t.id) > 0 : this.equipment.get(t.slot) === t.id;
+    if (t.consumed) return this.countAnywhere(t.id) > 0;
+    const worn = this.equipment.get(t.slot);
+    return worn === t.id || (worn === "slayer_helm" && SlayerHelmParts.includes(t.id));
+  }
+
+  /** Whether you own a piece (worn, in the bank or storage), counting a Slayer helm for its parts. */
+  ownsSlayerPiece(id: string): boolean {
+    const own = (x: string) => this.countAnywhere(x) > 0 || AllEquipSlots.some(s => this.equipment.get(s) === x);
+    return own(id) || (SlayerHelmParts.includes(id) && own("slayer_helm"));
+  }
+
+  slayerHelmProblem(): string | null {
+    if (!this.slayerUnlocks.has("slayer_helm")) return "Unlock Slayer helm in the rewards shop first.";
+    if (this.skills.level(SkillId.Slayer) < 55) return "Needs Slayer 55.";
+    const missing = SlayerHelmParts.filter(id => this.bank.count(id) <= 0 && this.equipment.get(EquipSlot.Head) !== id);
+    if (missing.length) return "Needs " + missing.map(id => this.def(id)?.name.toLowerCase() ?? id).join(", ") + " in your bank.";
+    return null;
+  }
+
+  /** Joins the mask, earmuffs and respirator into a Slayer helm (worn parts are taken off first). */
+  assembleSlayerHelm(): boolean {
+    const problem = this.slayerHelmProblem();
+    if (problem) {
+      this.say(problem);
+      return false;
+    }
+    const head = this.equipment.get(EquipSlot.Head) ?? "";
+    const wasWorn = SlayerHelmParts.includes(head);
+    if (wasWorn) this.equipment.take(EquipSlot.Head);
+    for (const id of SlayerHelmParts) if (id !== head) this.bank.remove(id, 1);
+    if (wasWorn) this.equipment.set(EquipSlot.Head, { itemId: "slayer_helm", count: 1 });
+    else this.bank.add("slayer_helm", 1);
+    this.clampVitals();
+    this.say("You join the mask, earmuffs and respirator into a Slayer helm.");
+    this.touch();
+    return true;
   }
 
   /** Puts on the trinket a fight needs if it's in your bank. Null if you're ready, otherwise why not. */
   private wearTrinketFor(m: MonsterDef): string | null {
     const t = trinketFor(m);
     if (!t || this.dungeonRun || this.wearingTrinket(t)) return null;
-    if (this.bank.count(t.id) > 0) {
-      const def = this.def(t.id)!;
+    const pieceId = this.bank.count(t.id) > 0 ? t.id : SlayerHelmParts.includes(t.id) && this.bank.count("slayer_helm") > 0 ? "slayer_helm" : "";
+    if (pieceId) {
+      const def = this.def(pieceId)!;
       const problem = this.requirementProblem(def);
       if (problem) return `You can't ${t.slot === EquipSlot.MainHand ? "wield" : "wear"} your ${t.name.toLowerCase()}: ${problem}`;
       if (this.equipItem(t.id)) {
@@ -3796,7 +3833,7 @@ export class EmberfallGame {
 
   slayerTrinketProblem(t: SlayerTrinket): string | null {
     if (this.skills.level(SkillId.Slayer) < t.slayerLevel) return `Needs Slayer ${t.slayerLevel}.`;
-    if (!t.consumed && (this.countAnywhere(t.id) > 0 || this.wearingTrinket(t))) return "You already have one.";
+    if (!t.consumed && this.ownsSlayerPiece(t.id)) return "You already have one.";
     if (this.slayerTokens < t.price) return `Needs ${fmt(t.price)} slayer tokens (you have ${fmt(this.slayerTokens)}).`;
     if (!this.bank.canAdd(t.id)) return "Your bank is full.";
     return null;

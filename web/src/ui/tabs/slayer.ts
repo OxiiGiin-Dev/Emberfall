@@ -24,7 +24,7 @@ export class SlayerTab implements Tab {
     const t = g.slayerTask;
     const key = [JSON.stringify(t), g.slayerPoints, g.slayerTokens, g.slayerStreak, g.skills.level(SkillId.Slayer), g.combatLevel, g.autoSlayer,
       [...g.slayerBlocks].join(), [...g.slayerUnlocks].join(), g.inCombat, g.combatTarget?.id, g.isTraveling, g.region.id,
-      SlayerTrinkets.map(x => g.countAnywhere(x.id)).join()].join("|");
+      SlayerTrinkets.map(x => g.countAnywhere(x.id)).join(), g.ownsSlayerPiece("slayer_helm"), g.bank.count("slayers_mask")].join("|");
     if (key === this.key) return;
     this.key = key;
     this.root.replaceChildren(this.taskPanel(g), this.mastersPanel(g), this.storePanel(g), this.rewardsPanel(g));
@@ -108,6 +108,18 @@ export class SlayerTab implements Tab {
           el("div", "io", `Needed for: ${foes.join(", ")}`),
           el("div", "io", t.consumed ? `Slayer ${t.slayerLevel} · one used per kill · you have ${fmt(have)}`
             : `${t.slot === EquipSlot.MainHand ? "Wielded" : "Worn"} in your ${slotLabel(t.slot).toLowerCase()} slot · Slayer ${t.slayerLevel}${g.def(t.id)?.defense ? ` · +${g.def(t.id)!.defense} defence` : ""}`)),
+        el("div", "card-buttons", b)));
+    }
+    {
+      const owned = g.ownsSlayerPiece("slayer_helm");
+      const problem = g.slayerHelmProblem();
+      const b = button(owned ? "Owned" : "Assemble", () => g.assembleSlayerHelm(), "btn-small");
+      b.disabled = owned || !!problem;
+      grid.append(el("div", "card" + (owned ? " active" : g.slayerUnlocks.has("slayer_helm") ? "" : " locked"),
+        el("div", "card-main", el("div", "card-title", "Slayer helm"),
+          el("div", "muted", "The Slayer's mask, wax earmuffs and ash respirator joined into one head piece that counts as all three."),
+          el("div", "io", "Worn in your head slot · Slayer 55 · +12 defence · needs the Slayer helm unlock (rewards)"),
+          problem && !owned ? el("div", "note", problem) : null),
         el("div", "card-buttons", b)));
     }
     return el("div", "panel", el("div", "panel-head", el("div", "panel-title", "Slayer store"), el("span", "points-label", `${fmt(g.slayerTokens)} tokens`)), grid,
