@@ -5270,6 +5270,8 @@ export class EmberfallGame {
       }
       for (const r of tt.reputation ?? []) if (Factions.some(f => f.id === r.id)) this.reputation.set(r.id, Math.max(0, r.v));
     }
+    // Saves from before attunement: whatever magic you were wearing starts attuned.
+    else for (const d of this.equipment.worn()) if (this.isMagicItem(d) && this.attuned.size < this.attunementSlots) this.attuned.add(d.id);
     this.prayerPoints = clamp(save.prayerPoints ?? this.maxPrayer, 0, this.maxPrayer);
     this.bonfireLeft = Math.max(0, save.bonfireLeft ?? 0);
     if (version < 10) {
