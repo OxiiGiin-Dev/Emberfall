@@ -22,7 +22,7 @@ export class TavernTab implements Tab {
   refresh(): void {
     const g = this.app.game;
     const key = [Math.floor(g.gold / 100), g.combatLevel, g.character.level, g.inspiration, [...g.inspireOn].join(),
-      g.companions.map(c => `${c.id}:${c.level}:${JSON.stringify(c.pack)}:${g.companionProblem(c)}`).join(), g.autoSupply, g.companionsUnpaid, [...g.reputation].map(([k, v]) => `${k}:${Math.floor(v)}`).join(),
+      g.companions.map(c => `${c.id}:${c.level}:${JSON.stringify(c.pack)}:${g.companionProblem(c)}`).join(), g.autoSupply, g.autoRevive, g.pendingRevive, g.companions.map(c => c.down).join(), g.companionsUnpaid, [...g.reputation].map(([k, v]) => `${k}:${Math.floor(v)}`).join(),
       g.attunedWorn.join(), g.equipment.version, g.lastEncounter, g.region.id, g.isTraveling, g.prayerPoints >= 40].join("|");
     if (key === this.key) return;
     this.key = key;
@@ -47,7 +47,8 @@ export class TavernTab implements Tab {
             : el("div", "io", `Starts at level 1 and levels up from your kills (up to your combat level). Wages from ${fmt(companionWage(1))} gold/hour.`),
           el("div", "io", `Needs food${supply ? ` and ${supply.name}` : ""}.${c ? ` Pack: ${pack || "empty"}.` : ""}`),
           status ? el("div", "note bad", status) : null,
-          c ? el("div", "button-row", button("Supply from bank", () => g.resupply(c), "btn-small"), button("Take pack back", () => g.takeBackSupplies(c.id), "btn-small")) : null,
+          c ? el("div", "button-row", button("Supply from bank", () => g.resupply(c), "btn-small"), button("Take pack back", () => g.takeBackSupplies(c.id), "btn-small"),
+            c.down ? button(g.pendingRevive === c.id ? "Reviving next turn" : "Revive (your next turn)", () => g.reviveCompanion(c.id), "btn-small") : null) : null,
           problem && !c && !problem.startsWith("Needs") ? el("div", "note", problem) : null),
         el("div", "card-buttons", b)));
     }
@@ -55,12 +56,17 @@ export class TavernTab implements Tab {
     auto.type = "checkbox";
     auto.checked = g.autoSupply;
     auto.addEventListener("change", () => g.setAutoSupply(auto.checked));
+    const revive = el("input");
+    revive.type = "checkbox";
+    revive.checked = g.autoRevive;
+    revive.addEventListener("change", () => g.setAutoRevive(revive.checked));
     return el("div", "panel",
       el("div", "panel-head", el("div", "panel-title", "Your party"), el("span", "muted", `${g.companions.length}/${g.partySize} companions · ${fmt(Math.round(g.companionWagesPerHour))} gold/hour`)),
       el("div", "muted", "Companions draw wages every hour, fighting or not; if you can't pay, they won't fight. They carry a pack: food to heal themselves, and the archer's arrows (better arrows hit harder), the wizard's arcane sigils and the cleric's bandages. Bandages are sold at most markets."),
       el("label", "muted", auto, " Top their packs up from my bank automatically"),
+      el("label", "muted", revive, " Spend my turn reviving a knocked-out companion automatically"),
       g.companionsUnpaid ? el("div", "note bad", "You can't pay your companions. They won't fight until you have gold.") : null,
-      el("div", "muted", `Companions fight beside you everywhere, dungeons included. Monsters sometimes attack them instead of you; a knocked-out companion is back in a minute, and everyone recovers when you stop fighting. Party size: 1, 2 from combat level 30, 3 from 60 (you can bring ${partySize(g.combatLevel)}).`),
+      el("div", "muted", `Companions fight beside you everywhere, dungeons included. Monsters sometimes attack them instead of you; a knocked-out companion stays down until you spend one of your turns getting them up (a quarter of their HP), and everyone recovers when you stop fighting. Party size: 1, 2 from combat level 30, 3 from 60 (you can bring ${partySize(g.combatLevel)}).`),
       grid);
   }
 

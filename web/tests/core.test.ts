@@ -2111,6 +2111,31 @@ describe("tabletop rules", () => {
     expect(game.bank.count("bronze_arrows")).toBeGreaterThan(0);
   });
 
+  test("knocked-out companions stay down until you spend a turn reviving them", () => {
+    const game = fighter(15, 30);
+    wield(game, "iron_sword");
+    game.gold = 100000;
+    game.bank.add("cooked_trout", 100);
+    game.hireCompanion("sellsword");
+    const brakka = game.companions[0];
+    game.setAutoRevive(false);
+    const lines = collectLog(game);
+    placeAt(game, "goblin_skulker");
+    game.startCombat("goblin_skulker");
+    brakka.down = true;
+    brakka.hp = 0;
+    game.tick(300);
+    expect(brakka.down).toBe(true); // nobody gets them up
+    game.reviveCompanion("sellsword");
+    game.tick(10);
+    expect(brakka.down).toBe(false);
+    expect(lines.some(l => l.startsWith("You spend your turn getting Brakka"))).toBe(true);
+    brakka.down = true;
+    game.setAutoRevive(true);
+    game.tick(10);
+    expect(brakka.down).toBe(false);
+  });
+
   test("markets sell limited stock, restock, and pay extra for their region's goods", () => {
     const game = fighter(14, 30);
     placeAt(game, "field_rat");

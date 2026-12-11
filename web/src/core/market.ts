@@ -85,7 +85,7 @@ export const CompanionSupply: Record<string, { itemIds: string[]; name: string }
 
 /** Companions eat when they drop below this share of HP. */
 export const CompanionEatAt = 0.5;
-/** A knocked-out companion is back in the fight after this many seconds (at half HP). */
-export const CompanionDownSeconds = 60;
+/** A knocked-out companion stays down until you spend a turn reviving them; they get up with this share of their HP. */
+export const CompanionReviveShare = 0.25;
 /** Auto-supply tops a pack up to this many of each supply. */
 export const PackTarget = { food: 20, supply: 100 };

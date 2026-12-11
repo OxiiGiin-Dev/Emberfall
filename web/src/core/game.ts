@@ -24,7 +24,7 @@ import {
   conditionAttackOf, factionRank, isUniqueText, legendaryCount, partySize, typeMultiplier,
 } from "./dnd";
 import {
-  CharismaDiscount, CompanionDownSeconds, CompanionEatAt, CompanionSupply, DemandBonus, MarkUp, Markets, MaxDiscount, PackTarget, RankDiscount,
+  CharismaDiscount, CompanionEatAt, CompanionReviveShare, CompanionSupply, DemandBonus, MarkUp, Markets, MaxDiscount, PackTarget, RankDiscount,
   companionWage, demandOf, marketFor,
 } from "./market";
 import { BossTaskKills, SlayerHelmParts, slayerTokens, MaxSlayerBlocks, SlayerMaster, SlayerMasters, SlayerRewards, SlayerTrinket, SlayerTrinkets, familyOf, slayerLock, slayerRequirement, streakMultiplier, trinketFor } from "./slayer";
@@ -76,7 +76,7 @@ const fmt = (n: number) => Math.round(n).toLocaleString("en-US");
  * containers and workers. DOM-free so it can be unit tested and simulated offline.
  */
 /** A hired companion: level, HP, attack timer, knocked-out timer and their pack of supplies. */
-export interface Companion { id: string; level: number; xp: number; hp: number; timer: number; down: boolean; downTimer: number; pack: Record<string, number> }
+export interface Companion { id: string; level: number; xp: number; hp: number; timer: number; down: boolean; pack: Record<string, number> }
 
 export class EmberfallGame {
   /** You get a feat when you create your character, then one every this many character levels. */
@@ -2113,7 +2113,8 @@ export class EmberfallGame {
     this.dying = false;
     this.deathSuccesses = 0;
     this.deathFailures = 0;
-    for (const c of this.companions) { c.down = false; c.downTimer = 0; c.hp = this.companionMaxHp(c); }
+    for (const c of this.companions) { c.down = false; c.hp = this.companionMaxHp(c); }
+    this.pendingRevive = null;
     this.endCombatBuffs();
     if (reason) this.say(reason);
     this.touch();
@@ -2198,14 +2199,7 @@ export class EmberfallGame {
       this.playerTimer -= step;
       this.monsterTimer -= step;
       this.breathTimer -= step;
-      for (const c of this.companions) {
-        if (!c.down) c.timer -= step;
-        else if ((c.downTimer -= step) <= 0) {
-          c.down = false;
-          c.hp = Math.ceil(this.companionMaxHp(c) / 2);
-          this.log(`${this.companionDef(c.id)!.name} gets back into the fight.`);
-        }
-      }
+      for (const c of this.companions) if (!c.down) c.timer -= step;
       remaining -= step;
       this.regenerate(step);
       this.tickDotsOn(step);
@@ -2315,6 +2309,7 @@ export class EmberfallGame {
       this.deathSave();
       return;
     }
+    if (this.reviveCompanionTurn()) return;
     if (this.playerConditions.has(Condition.Charmed)) {
       this.log(`You're charmed by the ${this.combatTarget!.name} and can't bring yourself to attack.`);
       return;
@@ -3861,6 +3856,10 @@ export class EmberfallGame {
   readonly companions: Companion[] = [];
   /** Companions top their packs up from your bank by themselves. */
   autoSupply = true;
+  /** Spend your turn getting a knocked-out companion back up, without being asked. */
+  autoRevive = true;
+  /** A companion you asked to revive on your next turn. */
+  pendingRevive: string | null = null;
   /** True while you can't pay your companions: they won't fight until you can. */
   companionsUnpaid = false;
   /** Market stock left, by "region:item". Missing means fully stocked. */
@@ -3885,6 +3884,8 @@ export class EmberfallGame {
     this.inspireOn.add("checks");
     this.companions.length = 0;
     this.autoSupply = true;
+    this.autoRevive = true;
+    this.pendingRevive = null;
     this.companionsUnpaid = false;
     this.marketStock.clear();
     this.reputation.clear();
@@ -4220,7 +4221,7 @@ export class EmberfallGame {
     }
     const d = this.companionDef(id)!;
     this.gold -= d.cost;
-    const c: Companion = { id, level: 1, xp: 0, hp: 0, timer: d.every, down: false, downTimer: 0, pack: {} };
+    const c: Companion = { id, level: 1, xp: 0, hp: 0, timer: d.every, down: false, pack: {} };
     c.hp = this.companionMaxHp(c);
     this.companions.push(c);
     this.say(`${d.name} joins your party.`);
@@ -4322,8 +4323,7 @@ export class EmberfallGame {
     if (target.hp <= 0) {
       target.hp = 0;
       target.down = true;
-      target.downTimer = CompanionDownSeconds;
-      this.log(`The ${m.name} hits ${d.name} for ${dmg}. ${d.name} is knocked out for a minute!`);
+      this.log(`The ${m.name} hits ${d.name} for ${dmg}. ${d.name} is knocked out! Someone has to spend a turn getting them back up.`);
     } else {
       this.log(`The ${m.name} hits ${d.name} for ${dmg}.`);
       if (this.autoSupply) this.resupply(target);
@@ -4447,6 +4447,32 @@ export class EmberfallGame {
       if (put >= n) delete c.pack[itemId];
       else c.pack[itemId] = n - put;
     }
+    this.touch();
+  }
+
+  /** On your turn: if a companion is down (and you asked, or auto-revive is on), you spend the turn getting them up instead of attacking. */
+  private reviveCompanionTurn(): boolean {
+    const asked = this.pendingRevive ? this.companions.find(c => c.id === this.pendingRevive && c.down) : undefined;
+    const target = asked ?? (this.autoRevive ? this.companions.find(c => c.down) : undefined);
+    this.pendingRevive = null;
+    if (!target) return false;
+    target.down = false;
+    target.hp = Math.max(1, Math.ceil(this.companionMaxHp(target) * CompanionReviveShare));
+    target.timer = Math.max(target.timer, this.companionDef(target.id)!.every);
+    this.log(`You spend your turn getting ${this.companionDef(target.id)!.name} back on their feet (${target.hp} HP).`);
+    if (this.autoSupply) this.resupply(target);
+    this.companionEat(target);
+    return true;
+  }
+
+  /** Asks you to revive a knocked-out companion on your next turn. */
+  reviveCompanion(id: string): void {
+    if (this.companions.some(c => c.id === id && c.down)) this.pendingRevive = id;
+    this.touch();
+  }
+
+  setAutoRevive(on: boolean): void {
+    this.autoRevive = on;
     this.touch();
   }
 
@@ -5378,6 +5404,7 @@ export class EmberfallGame {
       attuned: [...this.attuned], inspiration: this.inspiration, inspireOn: [...this.inspireOn], identifyCooldown: this.identifyCooldown,
       companions: this.companions.map(c => ({ id: c.id, level: c.level, xp: c.xp, pack: { ...c.pack } })),
       autoSupply: this.autoSupply,
+      autoRevive: this.autoRevive,
       market: [...this.marketStock].map(([k, v]) => ({ k, v })),
       reputation: [...this.reputation].map(([id, v]) => ({ id, v })),
     };
@@ -5509,13 +5536,14 @@ export class EmberfallGame {
       for (const u of tt.inspireOn ?? []) if (["death", "saves", "checks", "identify"].includes(u)) this.inspireOn.add(u as InspireUse);
       this.identifyCooldown = Math.max(0, tt.identifyCooldown ?? 0);
       this.autoSupply = tt.autoSupply ?? true;
+      this.autoRevive = tt.autoRevive ?? true;
       for (const x of tt.market ?? []) if (Markets.some(m => x.k.startsWith(m.regionId + ":"))) this.marketStock.set(x.k, Math.max(0, x.v));
       for (const c of tt.companions ?? []) {
         const d = this.companionDef(c.id);
         if (!d || this.companions.some(x => x.id === c.id)) continue;
         const pack: Record<string, number> = {};
         for (const [id, n] of Object.entries(c.pack ?? {})) if (this.def(id) && n > 0) pack[id] = Math.floor(n);
-        const x: Companion = { id: c.id, level: clamp(Math.floor(c.level), 1, 99), xp: Math.max(0, c.xp), hp: 0, timer: d.every, down: false, downTimer: 0, pack };
+        const x: Companion = { id: c.id, level: clamp(Math.floor(c.level), 1, 99), xp: Math.max(0, c.xp), hp: 0, timer: d.every, down: false, pack };
         x.hp = this.companionMaxHp(x);
         this.companions.push(x);
       }
