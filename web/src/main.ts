@@ -12,6 +12,7 @@ import { SkillsTab } from "./ui/tabs/skills";
 import { HouseTab } from "./ui/tabs/house";
 import { SlayerTab } from "./ui/tabs/slayer";
 import { DungeonsTab } from "./ui/tabs/dungeons";
+import { showAwaySummary } from "./ui/welcome";
 import { ChallengesTab } from "./ui/tabs/challenges";
 import { FarmTab } from "./ui/tabs/farm";
 import { WikiTab } from "./ui/tabs/wiki";
@@ -116,6 +117,7 @@ function loadSave(save: SaveData, imported: boolean): void {
     const away = (Date.now() - at) / 1000;
     const summary = game.applyOfflineProgress(away);
     if (summary) app.addLog(summary, "sys");
+    if (game.lastAway && away > 60) showAwaySummary(game);
     else if (imported) app.addLog("Save loaded.", "sys");
   }
 }

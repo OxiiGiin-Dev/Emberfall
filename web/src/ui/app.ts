@@ -3,6 +3,7 @@ import { AllToolTypes, EquipSlot, SkillId, ToolType, XpTable, isEmpty, slotLabel
 import { ContainerInfo } from "../core/storage";
 import { CombatStyles } from "../core/combat";
 import type { EmberfallGame } from "../core/game";
+import { TutorialSteps } from "../core/tutorial";
 import { Bar, button, clear, el, fmt, setText, toggle, tooltip } from "./dom";
 import {
   UiContext, equipmentMenu, fillSlot, itemTooltip, slotElement, toolbeltMenu, wireSlot,
@@ -70,7 +71,7 @@ export class App implements UiContext {
     }, "btn-danger btn-small");
 
     this.nav = el("nav", "nav");
-    this.main = el("main", "main");
+    this.main = el("main", "main", this.tutorialBar);
     this.root = el("div", "app",
       this.buildTopBar(),
       el("div", "body", this.nav, this.main, this.buildSide()),
@@ -126,8 +127,31 @@ export class App implements UiContext {
     this.dirty = true;
   }
 
+  private readonly tutorialBar = el("div", "panel tutorial-bar hidden");
+  private tutorialKey = "";
+
+  private refreshTutorial(): void {
+    const g = this.game;
+    const step = g.tutorialStep;
+    const key = step ? step.id : "";
+    if (key === this.tutorialKey) return;
+    this.tutorialKey = key;
+    toggle(this.tutorialBar, "hidden", !step);
+    if (!step) return;
+    const index = TutorialSteps.indexOf(step);
+    const reward = [step.gold ? `${step.gold} gold` : "", ...step.items.map(i => `${i.count} ${g.def(i.itemId)?.name.toLowerCase() ?? i.itemId}`)].filter(x => x).join(", ");
+    this.tutorialBar.replaceChildren(
+      el("div", "panel-head",
+        el("div", "panel-title", `Getting started ${index + 1}/${TutorialSteps.length}: ${step.title}`),
+        el("span", "muted grow", reward ? `Reward: ${reward}` : ""),
+        button("Show me", () => this.show(step.tab), "btn-small"),
+        button("Skip the tutorial", () => g.dismissTutorial(), "btn-small")),
+      el("div", "muted", step.hint));
+  }
+
   private refresh(): void {
     const g = this.game;
+    this.refreshTutorial();
     setText(this.nameLabel, `${g.character.name} - Level ${g.character.level}`);
     setText(this.goldLabel, fmt(g.gold) + " gold");
     for (const tab of this.tabs) {

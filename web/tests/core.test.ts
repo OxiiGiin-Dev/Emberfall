@@ -17,6 +17,7 @@ function newGame(seed = 12345): EmberfallGame {
   const game = new EmberfallGame(content, seed);
   game.newGame();
   game.confirmAbilities();
+  game.tutorialDismissed = true; // its rewards would throw off the numbers
   return game;
 }
 
@@ -1811,5 +1812,33 @@ describe("pets", () => {
     game.startActivity("mine_copper");
     for (let i = 0; i < 400 && !game.pets.has("rocky"); i++) { game.tick(3600); game.emptyContainer(SkillId.Mining); }
     expect(game.pets.has("rocky")).toBe(true);
+  });
+});
+
+describe("tutorial and away summary", () => {
+  test("tutorial steps complete in order and pay their rewards", () => {
+    const game = new EmberfallGame(content, 61);
+    game.newGame();
+    expect(game.tutorialStep!.id).toBe("character");
+    game.confirmAbilities();
+    game.tick(1);
+    expect(game.tutorialDone.has("character")).toBe(true);
+    expect(game.gold).toBe(50);
+    expect(game.tutorialStep!.id).toBe("feat");
+    game.dismissTutorial();
+    expect(game.tutorialStep).toBeNull();
+  });
+
+  test("coming back gives a summary of what happened", () => {
+    const game = newGame(62);
+    box(game, SkillId.Mining).tier = 10;
+    game.startActivity("mine_copper");
+    const save = game.toSave(Date.now() - 2 * 3600 * 1000);
+    const back = new EmberfallGame(content, 63);
+    back.load(save);
+    back.applyOfflineProgress(2 * 3600);
+    expect(back.lastAway).not.toBeNull();
+    expect(back.lastAway!.xp[0].skill).toBe(SkillId.Mining);
+    expect(back.lastAway!.items.some(i => i.id === "copper_ore")).toBe(true);
   });
 });

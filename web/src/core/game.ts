@@ -15,6 +15,7 @@ import { BoneLevels, RareDropTable } from "./balance";
 import { BossMechanic } from "./bosses";
 import { DungeonDef, Dungeons } from "./dungeons";
 import { PetDef, Pets, SkillPetHours } from "./pets";
+import { TutorialStep, TutorialSteps } from "./tutorial";
 import { MaxSlayerBlocks, SlayerMaster, SlayerMasters, SlayerRewards, slayerRequirement, streakMultiplier } from "./slayer";
 import { Dot, DotInfo, DotKind, SpellBurns, addDot, describeDots, makeDot, nextDotTick, tickDots } from "./dots";
 import { Altar, BuildCost, HouseBonus, HouseRegion, HouseTierDef, HouseTiers, RoomDef, Rooms, BuildTierDef, HotspotDef } from "./house";
@@ -197,6 +198,8 @@ export class EmberfallGame {
     this.autoDungeon = true;
     this.masteryXp.clear();
     this.pets.clear();
+    this.tutorialDone.clear();
+    this.tutorialDismissed = false;
     this.slayerTask = null;
     this.slayerPoints = 0;
     this.slayerStreak = 0;
@@ -563,6 +566,7 @@ export class EmberfallGame {
       return;
     }
     this.tickHere(deltaSeconds, true);
+    if (this.tutorialStep) this.checkTutorial();
     if (this.pendingSlayerFight) {
       this.pendingSlayerFight = false;
       if (this.slayerTask) this.goAndFight(this.slayerTask.monsterId);
@@ -793,11 +797,14 @@ export class EmberfallGame {
 
   /** Simulates time spent away, up to the offline cap. Returns a readable summary, or null if nothing happened. */
   applyOfflineProgress(secondsAway: number): string | null {
+    this.lastAway = null;
     if (secondsAway < 5) return null;
-    const anyWorker = this.workers.some(w => w.hired && !w.paused && w.activityId);
-    if (!this.currentActivity && !this.inCombat && !anyWorker) return null;
-
     const seconds = Math.min(secondsAway, this.offlineCapSeconds);
+    const levelsBefore = AllSkills.map(s => this.skills.level(s));
+    const killsBefore = new Map(this.kills);
+    const tasksBefore = this.slayerTasksDone;
+    const clearsBefore = [...this.dungeonClears.values()].reduce((t, n) => t + n, 0);
+    const petsBefore = new Set(this.pets);
     const items = new Map<string, number>();
     const xp = new Map<SkillId, number>();
     const offItem = this.onItemGained.on((id, n) => items.set(id, (items.get(id) ?? 0) + n));
@@ -811,7 +818,21 @@ export class EmberfallGame {
       offXp();
     }
 
-    if (items.size === 0 && xp.size === 0) return null;
+    const kills: { id: string; n: number }[] = [];
+    for (const [id, n] of this.kills) if (n > (killsBefore.get(id) ?? 0)) kills.push({ id, n: n - (killsBefore.get(id) ?? 0) });
+    this.lastAway = {
+      seconds, capped: secondsAway > seconds,
+      xp: [...xp].map(([skill, x]) => ({ skill, xp: x, levels: this.skills.level(skill) - levelsBefore[AllSkills.indexOf(skill)] })).sort((a, b) => b.xp - a.xp),
+      items: [...items].map(([id, n]) => ({ id, n })).sort((a, b) => b.n * (this.def(b.id)?.value ?? 0) - a.n * (this.def(a.id)?.value ?? 0)),
+      gold: this.gold - goldBefore, kills: kills.sort((a, b) => b.n - a.n),
+      slayerTasks: this.slayerTasksDone - tasksBefore,
+      dungeonClears: [...this.dungeonClears.values()].reduce((t, n) => t + n, 0) - clearsBefore,
+      pets: [...this.pets].filter(p => !petsBefore.has(p)),
+    };
+    if (items.size === 0 && xp.size === 0) {
+      if (this.lastAway.gold === 0) this.lastAway = null;
+      return null;
+    }
     const parts: string[] = [];
     for (const [s, x] of xp) parts.push(`+${fmt(x)} ${SkillInfo.name(s)} XP`);
     for (const [id, n] of items) parts.push(`${n} x ${this.def(id)?.name ?? id}`);
@@ -3487,6 +3508,54 @@ export class EmberfallGame {
     if (this.autoAltar && this.activeBlessings.size > 0 && this.altarTier > 0) this.prayAtAltar(true);
   }
 
+  // ================================================================== tutorial and away summary
+
+  readonly tutorialDone = new Set<string>();
+  tutorialDismissed = false;
+
+  /** Kills of every monster, all told. */
+  get combatKills(): number {
+    let n = 0;
+    for (const [id, k] of this.kills) if (!this.content.monsters.get(id)?.eliteOf) n += k;
+    return n;
+  }
+
+  get questsTaken(): number {
+    return this.quests.size;
+  }
+
+  /** The first tutorial step not done yet, or null. */
+  get tutorialStep(): TutorialStep | null {
+    if (this.tutorialDismissed) return null;
+    return TutorialSteps.find(s => !this.tutorialDone.has(s.id)) ?? null;
+  }
+
+  /** Marks finished steps (in order) and pays their rewards. */
+  private checkTutorial(): void {
+    let step = this.tutorialStep;
+    let guard = 0;
+    while (step && step.done(this) && guard++ < TutorialSteps.length) {
+      this.tutorialDone.add(step.id);
+      this.gold += step.gold;
+      for (const i of step.items) this.store(i.itemId, i.count, null);
+      const reward = [step.gold ? `${step.gold} gold` : "", ...step.items.map(i => `${i.count} x ${this.def(i.itemId)?.name ?? i.itemId}`)].filter(x => x).join(", ");
+      this.say(`Tutorial: ${step.title} - done!${reward ? ` (+${reward})` : ""}`);
+      step = this.tutorialStep;
+      if (!step) this.say("That's the tutorial finished. The Wiki tab explains everything else. Good luck!");
+    }
+  }
+
+  dismissTutorial(): void {
+    this.tutorialDismissed = true;
+    this.touch();
+  }
+
+  /** What happened during the last offline catch-up, for the welcome-back screen. */
+  lastAway: {
+    seconds: number; capped: boolean; xp: { skill: SkillId; xp: number; levels: number }[]; items: { id: string; n: number }[];
+    gold: number; kills: { id: string; n: number }[]; slayerTasks: number; dungeonClears: number; pets: string[];
+  } | null = null;
+
   // ================================================================== pets
 
   readonly pets = new Set<string>();
@@ -4230,6 +4299,7 @@ export class EmberfallGame {
     save.blessings = [...this.activeBlessings];
     save.autoOffer = this.autoOffer;
     save.pets = [...this.pets];
+    save.tutorial = { done: [...this.tutorialDone], dismissed: this.tutorialDismissed };
     save.mastery = [...this.masteryXp].map(([id, xp]) => ({ id, xp }));
     save.dungeons = { clears: [...this.dungeonClears].map(([id, n]) => ({ id, n })), auto: this.autoDungeon, run: this.dungeonRun ? { ...this.dungeonRun } : null };
     save.slayer = {
@@ -4329,6 +4399,10 @@ export class EmberfallGame {
     for (const id of save.blessings ?? []) if (this.blessingDef(id) && this.activeBlessings.size < this.blessingSlots) this.activeBlessings.add(id);
     this.autoOffer = save.autoOffer ?? true;
     this.loadHouse(save.house);
+    this.tutorialDone.clear();
+    for (const id of save.tutorial?.done ?? []) this.tutorialDone.add(id);
+    // Older saves: anyone past character creation has seen enough of the game to skip the tutorial.
+    this.tutorialDismissed = save.tutorial ? save.tutorial.dismissed : this.character.creationComplete;
     this.pets.clear();
     for (const id of save.pets ?? []) if (Pets.some(p => p.id === id)) this.pets.add(id);
     this.recalcHouse(false);
