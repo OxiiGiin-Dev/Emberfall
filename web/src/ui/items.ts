@@ -93,6 +93,7 @@ export function bankClick(ctx: UiContext, index: number): void {
   if (def.tool !== ToolType.None && !def.isEquippable) g.addToToolbeltFromBank(index);
   else if (def.isEquippable) g.equipFromBank(index);
   else if (def.type === ItemType.Potion) g.drinkPotion(def.id);
+  else if (def.id === "birds_nest") g.searchNests(1);
   else g.examine(def.id);
 }
 
@@ -106,6 +107,10 @@ export function bankMenu(ctx: UiContext, index: number, x: number, y: number): v
   if (def.isEquippable) items.push({ label: def.slot === EquipSlot.MainHand && def.style !== CombatStyle.None ? "Wield" : "Wear", action: () => g.equipFromBank(index) });
   if (def.tool !== ToolType.None) items.push({ label: "Add to toolbelt", action: () => g.addToToolbeltFromBank(index) });
   if (def.type === ItemType.Potion) items.push({ label: "Drink", action: () => g.drinkPotion(def.id) });
+  if (def.id === "birds_nest") {
+    items.push({ label: "Search", action: () => g.searchNests(1) });
+    if (s.count > 1) items.push({ label: `Search all ${fmt(s.count)}`, action: () => g.searchNests(s.count) });
+  }
   if (g.imbueBase(def.id)) items.push({ label: def.imbueOf ? "Re-roll at the altar" : "Imbue at the altar", action: () => ctx.openAltar() });
   items.push({ label: `Sell 1 (${fmt(g.sellPrice(def))} gold)`, action: () => g.sell(index, 1) });
   if (s.count > 1) items.push({ label: `Sell all ${fmt(s.count)} (${fmt(g.sellPrice(def) * s.count)} gold)`, action: () => g.sell(index, s.count) });

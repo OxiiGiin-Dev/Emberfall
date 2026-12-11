@@ -54,13 +54,11 @@ for (const s of AllSkills) {
 
 // ---------------------------------------------------------------- 2. gathering limit: share of an AFK hour you can actually gather
 out.push("", "## Gathering limit for someone gathering one thing all hour (outside guilds)", "");
-out.push("| Skill | Level | Actions possible/hr | Limit/hr (3 refills) | Share of the hour |", "|---|---|---|---|---|");
+out.push("| Skill | Level | Gathering time allowed per hour | Share of the hour |", "|---|---|---|---|");
 for (const s of [SkillId.Mining, SkillId.Woodcutting, SkillId.Fishing, SkillId.Hunter]) for (const L of [10, 50, 90]) {
   const g = fresh(L);
-  const best = content.activities.forSkill(s).filter(a => a.level <= L).sort((x, y) => y.xp / y.seconds - x.xp / x.seconds)[0];
-  const per = 3600 / g.cycleSeconds(best);
-  const limit = 3 * g.gatherLimit(s);
-  out.push(`| ${SkillInfo.name(s)} | ${L} | ${fmt(per)} | ${fmt(limit)} | ${Math.min(100, Math.round((limit / per) * 100))}% |`);
+  const allowed = Math.min(3600, 3 * g.gatherLimit(s));
+  out.push(`| ${SkillInfo.name(s)} | ${L} | ${Math.round(allowed / 60)} min | ${Math.round((allowed / 3600) * 100)}% |`);
 }
 
 // ---------------------------------------------------------------- 3. storage boxes: minutes until full

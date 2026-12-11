@@ -11,6 +11,7 @@ import {
 import { Bank, Equipment, Toolbelt } from "./containers";
 import { GameContent, migrateItemId } from "./content";
 import { ActiveSkillDef, ActiveSkillTrigger, ActiveSkills, FeatDef, FeatInfo, FeatSet, PassiveStat, PassiveStatCount } from "./feats";
+import { BoneLevels } from "./balance";
 import { Altar, BuildCost, HouseRegion, HouseTierDef, HouseTiers, RoomDef, Rooms, BuildTierDef, HotspotDef } from "./house";
 import { ImbueCost, ImbueEffects, imbueCost, imbuePower, imbuedId, isImbuable } from "./jewellery";
 import { BlessingDef, BonePrayer, BoneXp, EliteChance, EliteUnlockKills, GatherLimits, GatherWindowSeconds, PatchType, PatchTypes, PotionDef, SeedDef } from "./expansion";
@@ -65,7 +66,7 @@ export class EmberfallGame {
   static readonly BaseRareFindChance = 1 / 400;
   static readonly BaseGemChance = 1 / 60;
   /** Combat XP per point of damage: 25% to Vitality, the rest split by your training stance. */
-  static readonly XpPerDamage = 16 / 3;
+  static readonly XpPerDamage = 8 / 3;
   /** Share of max HP recovered after each kill. */
   static readonly HealOnKill = 0.10;
   static readonly VampiricShare = 0.08;
@@ -325,6 +326,18 @@ export class EmberfallGame {
     }
   }
 
+  /** Even a clean steal costs a scrape or a bruise now and then: a little damage on every success. */
+  private thievingScrape(a: ActivityDef): void {
+    const dmg = this.rng.next(1, Math.max(1, Math.ceil(a.failDamage / 4)) + 1);
+    this.playerHp -= dmg;
+    this.tryAutoEat();
+    if (this.playerHp <= 0) {
+      this.playerHp = Math.max(1, Math.floor(this.maxHitpoints / 4));
+      this.stunLeft = 15;
+      this.say("Scrapes and bruises add up: you're knocked out for a moment. (Keep food in the bank and auto-eat on.)");
+    }
+  }
+
   /** Damage from Thieving and Agility. If it would knock you out, you lie stunned for 15 seconds instead. */
   private hurtWhileSkilling(a: ActivityDef, what: string): void {
     const dmg = this.rng.next(1, Math.max(1, a.failDamage) + 1);
@@ -342,7 +355,7 @@ export class EmberfallGame {
     const box = this.outputContainer(a);
     if (box && this.containerCapacity(box) - box.total < this.outputCount(a))
       return `Your ${ContainerInfo.name(box.skill).toLowerCase()} is full (${fmt(box.total)}/${fmt(this.containerCapacity(box))}). Bank it to keep ${ContainerInfo.verb(box.skill)}.`;
-    if (a.isGathering && this.hasGatherLimit(a.skill) && this.poolLeft(a.skill) < 1) {
+    if (a.isGathering && this.hasGatherLimit(a.skill) && this.poolLeft(a.skill) <= 0) {
       const where = this.guildFor(a.skill) ? `in the ${this.guildFor(a.skill)!.name}` : "here";
       return `You've gathered all you can ${where} for now: more in ${formatDuration(this.poolRefillSeconds(a.skill))}.`
         + (this.guildFor(a.skill) ? "" : " Guilds have much bigger limits.");
@@ -366,7 +379,7 @@ export class EmberfallGame {
     return this.guild && this.guild.skill === skill ? this.guild : null;
   }
 
-  /** Items you can gather of a skill per 20-minute window: a base for the skill plus 3 per level, times the guild's multiplier. */
+  /** Seconds of gathering allowed per 20-minute window: 10 minutes plus 3 seconds per level, times the guild's multiplier. */
   gatherLimit(skill: SkillId, guild: GuildDef | null = this.guildFor(skill)): number {
     const base = GatherLimits[skill];
     if (base === undefined) return Number.POSITIVE_INFINITY;
@@ -378,7 +391,7 @@ export class EmberfallGame {
     return guild ? `${skill}:${guild.id}` : String(skill);
   }
 
-  /** How many more items you can gather right now before the spots run dry. */
+  /** Seconds of gathering left before the spots run dry. */
   poolLeft(skill: SkillId, guild: GuildDef | null = this.guildFor(skill)): number {
     const key = this.poolKey(skill, guild);
     return this.pools.has(key) ? this.pools.get(key)! : this.gatherLimit(skill, guild);
@@ -387,13 +400,14 @@ export class EmberfallGame {
   /** Seconds until there's at least one item to gather again. */
   poolRefillSeconds(skill: SkillId): number {
     const left = this.poolLeft(skill);
-    return left >= 1 ? 0 : ((1 - left) * GatherWindowSeconds) / this.gatherLimit(skill);
+    return left > 0 ? 0 : ((1 - left) * GatherWindowSeconds) / this.gatherLimit(skill);
   }
 
-  private usePool(skill: SkillId): void {
-    if (!this.hasGatherLimit(skill)) return;
-    const guild = this.guildFor(skill);
-    this.pools.set(this.poolKey(skill, guild), this.poolLeft(skill, guild) - 1);
+  /** Each gathered haul uses the time it took from the pool. */
+  private usePool(a: ActivityDef): void {
+    if (!this.hasGatherLimit(a.skill)) return;
+    const guild = this.guildFor(a.skill);
+    this.pools.set(this.poolKey(a.skill, guild), this.poolLeft(a.skill, guild) - this.cycleSeconds(a));
   }
 
   /** Pools refill fully every 20 minutes; full pools are forgotten. */
@@ -510,6 +524,8 @@ export class EmberfallGame {
       this.progressSeconds = 0;
       this.sessionAttempts = 0;
       this.sessionFails = 0;
+      this.treeLogsLeft = 0;
+      this.treeRespawnLeft = 0;
     }
     this.stopCombat(null);
     this.currentActivity = a;
@@ -578,7 +594,14 @@ export class EmberfallGame {
       deltaSeconds -= stunned;
       if (deltaSeconds <= 0) return;
     }
-    this.progressSeconds += deltaSeconds * this.speedMultiplier(this.currentActivity);
+    if (this.treeRespawnLeft > 0) {
+      const waited = Math.min(this.treeRespawnLeft, deltaSeconds);
+      this.treeRespawnLeft -= waited;
+      deltaSeconds -= waited;
+      if (deltaSeconds <= 0) return;
+    }
+    const speed = this.speedMultiplier(this.currentActivity);
+    this.progressSeconds += deltaSeconds * speed;
     let guard = 0;
     while (this.currentActivity && this.progressSeconds >= this.currentActivity.seconds && guard++ < 200000) {
       if (this.gatheringPaused) {
@@ -587,7 +610,79 @@ export class EmberfallGame {
       }
       this.progressSeconds -= this.currentActivity.seconds;
       this.completeCycle(this.currentActivity);
+      if (this.treeRespawnLeft > 0) {
+        // The tree fell: walking to the next one eats into the time left in this tick.
+        const spare = this.progressSeconds / speed;
+        const waited = Math.min(this.treeRespawnLeft, spare);
+        this.treeRespawnLeft -= waited;
+        this.progressSeconds -= waited * speed;
+      }
     }
+  }
+
+  // ------------------------------------------------------------------ trees and bird's nests
+
+  /** Logs left on the tree you're chopping (hidden from the player), and seconds until you reach the next tree. */
+  private treeLogsLeft = 0;
+  treeRespawnLeft = 0;
+  static readonly TreeRespawnSeconds = 6;
+  static readonly NestChance = 0.005;
+
+  /** Woodcutting a tree (not pulling flax). */
+  isTree(a: ActivityDef): boolean {
+    return a.skill === SkillId.Woodcutting && a.tool === ToolType.Hatchet;
+  }
+
+  /** How many logs a tree gives before it falls: 3-6, plus 1 for every 8 levels above the tree's. */
+  treeLogs(treeLevel: number): number {
+    return this.rng.next(3, 7) + Math.floor(Math.max(0, this.skills.level(SkillId.Woodcutting) - treeLevel) / 8);
+  }
+
+  private chopLog(a: ActivityDef, container: GatherContainer | null): void {
+    if (this.treeLogsLeft <= 0) this.treeLogsLeft = this.treeLogs(a.level);
+    this.rollNest(container);
+    if (--this.treeLogsLeft <= 0) {
+      this.treeRespawnLeft = EmberfallGame.TreeRespawnSeconds;
+      this.log("The tree falls. You move on to the next one.");
+    }
+  }
+
+  private rollNest(container: GatherContainer | null): void {
+    if (this.rng.nextDouble() < EmberfallGame.NestChance * (1 + this.passive(PassiveStat.RareFind))) {
+      this.store("birds_nest", 1, container);
+      this.say("A bird's nest falls out of the tree!");
+    }
+  }
+
+  /** Searches bird's nests from the bank: mostly seeds, sometimes an uncut gem, rarely a piece of jewellery. */
+  searchNests(count = 1): number {
+    const n = Math.min(count, this.bank.count("birds_nest"));
+    const found: string[] = [];
+    for (let i = 0; i < n; i++) {
+      this.bank.remove("birds_nest", 1);
+      const roll = this.rng.nextDouble();
+      let item: string, amount = 1;
+      if (roll < 0.04) {
+        const jewels = ["gold_ring", "gold_amulet", "gold_charm", "lapis_ring", "lapis_amulet", "jade_ring", "jade_charm", "garnet_ring"];
+        item = jewels[this.rng.next(0, jewels.length)];
+      } else if (roll < 0.2) {
+        const r = this.rng.nextDouble();
+        item = r < 0.6 ? "uncut_lapis" : r < 0.85 ? "uncut_jade" : r < 0.96 ? "uncut_garnet" : r < 0.995 ? "uncut_opal" : "uncut_sunstone";
+      } else {
+        const seeds = this.content.seeds;
+        const weights = seeds.map(s => 1 / (s.level + 5));
+        let pick = this.rng.nextDouble() * weights.reduce((t, w) => t + w, 0);
+        let k = 0;
+        while (pick > weights[k] && k < seeds.length - 1) pick -= weights[k++];
+        item = seeds[k].id;
+        amount = this.rng.next(1, 4);
+      }
+      this.store(item, amount, null);
+      found.push(`${amount > 1 ? amount + " x " : ""}${this.def(item)?.name ?? item}`);
+    }
+    if (n > 0) this.say(`You search ${n > 1 ? n + " bird's nests" : "the bird's nest"}: ${found.join(", ")}.`);
+    this.touch();
+    return n;
   }
 
   private completeCycle(a: ActivityDef): void {
@@ -616,10 +711,12 @@ export class EmberfallGame {
         this.store(x.itemId, this.rng.next(x.min, x.max + 1), container);
     }
     if (a.skill === SkillId.Firemaking) this.bonfireLeft = 600;
+    if (this.isTree(a)) this.chopLog(a, container);
+    if (a.skill === SkillId.Thieving) this.thievingScrape(a);
 
     if (container && this.boxProblem(a)) this.say(this.boxProblem(a)!);
     this.actionCounts[a.skill]++;
-    if (a.isGathering) this.usePool(a.skill);
+    if (a.isGathering) this.usePool(a);
     if (a.isGathering) this.rollRareFind(a.skill);
     if (a.skill === SkillId.Mining) this.rollGem();
 
@@ -1912,7 +2009,9 @@ export class EmberfallGame {
     if (!this.inCombat) {
       // Out of combat you recover quickly: 3% of max HP and a prayer point every 4 seconds.
       if (this.playerHp < this.maxHitpoints) {
-        this.outOfCombatRegen += this.maxHitpoints * 0.03 * deltaSeconds;
+        // Thieving keeps you on edge: you heal at the in-combat rate.
+        const rate = this.currentActivity?.skill === SkillId.Thieving ? this.hpRegenPerSecond : this.maxHitpoints * 0.03;
+        this.outOfCombatRegen += rate * deltaSeconds;
         const whole = Math.floor(this.outOfCombatRegen);
         this.outOfCombatRegen -= whole;
         this.playerHp = Math.min(this.maxHitpoints, this.playerHp + whole);
@@ -2279,7 +2378,7 @@ export class EmberfallGame {
     const loot = [`${gold} gold`];
     const luck = Math.max(0.5, 1 + 0.1 * this.mod(Ability.Luck) + this.passive(PassiveStat.DropChance));
     for (const d of m.drops) {
-      if (this.rng.nextDouble() >= d.chance * luck) continue;
+      if (d.chance < 1 && this.rng.nextDouble() >= d.chance * luck) continue;
       const amount = this.rng.next(d.min, d.max + 1);
       this.store(d.itemId, amount, null);
       loot.push(`${amount} x ${this.def(d.itemId)?.name ?? d.itemId}`);
@@ -2755,7 +2854,8 @@ export class EmberfallGame {
 
   /** Bones in the bank that can be offered, cheapest first. */
   get offerableBones(): string[] {
-    return Object.keys(BonePrayer).filter(id => this.bank.count(id) > 0);
+    const lvl = this.skills.level(SkillId.Prayer);
+    return Object.keys(BonePrayer).filter(id => this.bank.count(id) > 0 && lvl >= (BoneLevels[id] ?? 1));
   }
 
   private drainPrayer(seconds: number, context: "combat" | "skilling"): void {
@@ -3165,6 +3265,23 @@ export class EmberfallGame {
   }
 
   /** Harvests a ready patch into the bank. Returns the number of items gathered (0 if it was diseased). */
+  /** Like a tree's hidden log count: a base number of picks, and each pick may not use one up, more often at higher Farming. */
+  harvestCount(seed: SeedDef): number {
+    let lives = this.rng.next(seed.yieldMin, seed.yieldMax + 1);
+    const save = this.harvestSaveChance(seed);
+    let n = 0;
+    while (lives > 0 && n < 500) {
+      n++;
+      if (this.rng.nextDouble() >= save) lives--;
+    }
+    return n;
+  }
+
+  /** Chance a pick doesn't use up the patch: 1.2% per Farming level above the seed's, up to 60%. */
+  harvestSaveChance(seed: SeedDef): number {
+    return clamp(0.012 * (this.skills.level(SkillId.Farming) - seed.level), 0, 0.6);
+  }
+
   harvest(index: number, quiet = false): number {
     const p = this.patches[index];
     const seed = p ? this.seedDef(p.seedId) : null;
@@ -3175,12 +3292,20 @@ export class EmberfallGame {
     if (this.rng.nextDouble() < this.diseaseChance(seed)) {
       if (!quiet) this.say(`Your ${seed.name.toLowerCase().replace(/ seeds$/, "")} was diseased. Nothing to harvest.`);
     } else {
-      const bonus = Math.max(0, Math.floor((this.skills.level(SkillId.Farming) - seed.level) / 15));
-      gathered = this.rng.next(seed.yieldMin, seed.yieldMax + 1) + bonus;
+      gathered = this.harvestCount(seed);
       this.store(seed.product, gathered, null);
       this.harvests++;
       this.gainSkillXp(SkillId.Farming, seed.harvestXp * gathered);
-      if (!quiet) this.say(`You harvest ${gathered} x ${this.def(seed.product)?.name ?? seed.product}.`);
+      let extra = "";
+      if (seed.type === PatchType.Tree) {
+        // Felling a tree you grew yourself: bonus Woodcutting XP, and nests like any tree.
+        const chop = this.content.activities.all.find(x => this.isTree(x) && x.outputs.some(o => o.itemId === seed.product));
+        const wcXp = (chop ? chop.xp : seed.harvestXp) * 1.5 * gathered;
+        this.gainSkillXp(SkillId.Woodcutting, wcXp);
+        for (let i = 0; i < gathered; i++) this.rollNest(null);
+        extra = ` (+${fmt(wcXp * this.xpMultiplier)} Woodcutting XP)`;
+      }
+      if (!quiet) this.say(`You harvest ${gathered} x ${this.def(seed.product)?.name ?? seed.product}${extra}.`);
     }
     if (p.auto && this.bank.count(seed.id) > 0 && this.skills.level(SkillId.Farming) >= seed.level) this.plant(index, seed.id);
     this.touch();

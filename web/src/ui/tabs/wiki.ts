@@ -159,7 +159,7 @@ export class WikiTab implements Tab {
           return out;
         }
         const limit = GatherLimits[skill];
-        if (limit !== undefined) out.push(p(`Gathering limit: ${limit} + 3 per level items, refilling every 20 minutes, outside guilds.`));
+        if (limit !== undefined) out.push(p(`Gathering limit: ${formatDuration(limit)} of gathering + 3 seconds per level in every 20 minutes, outside guilds.`));
         const acts = c.activities.forSkill(skill);
         out.push(table(["Method", "Level", "XP", "Time", "Fails", "Uses", "Gives", "Where"], acts.map(a => [
           a.name + (a.group ? ` (${a.group})` : ""), a.level, a.xp, a.seconds.toFixed(1) + "s",
@@ -189,9 +189,9 @@ export class WikiTab implements Tab {
       ])),
     ]);
     this.add("World", "limits", "Gathering limits", () => [
-      p("The spots in a region only give up so much. Mining, Woodcutting, Fishing and Hunter each have a limit: once you've gathered that many items, gathering pauses until the spots recover. The limit refills steadily and is full again 20 minutes after it runs dry, online or offline. Failed attempts don't count. Farming has no limit."),
-      table(["Skill", "Limit per 20 minutes (outside guilds)", "At level 99"], Object.entries(GatherLimits).map(([k, v]) => [SkillInfo.name(Number(k) as SkillId), `${v} + 3 per level`, v! + 297])),
-      p("Guilds triple the limit and expert areas multiply it by five, with their own separate pool."),
+      p("The spots in a region only give up so much. Mining, Woodcutting, Fishing and Hunter each have a limit measured in time: in every 20 minutes you can gather for 10 minutes plus 3 seconds per level (about 15 minutes at 99). Once it's used up, gathering pauses until the spots recover; the pool refills steadily, online or offline. Failed attempts don't use it. Farming has no limit."),
+      table(["Skill", "Gathering time per 20 minutes", "At level 50", "At level 99"], Object.entries(GatherLimits).map(([k, v]) => [SkillInfo.name(Number(k) as SkillId), `${formatDuration(v!)} + 3s per level`, formatDuration(v! + 150), formatDuration(v! + 297)])),
+      p("Guilds give 1.5x the time and expert areas 2x (enough to gather nonstop at most levels), with their own separate pool."),
     ]);
 
     // ---------------------------------------------------------------- combat
@@ -204,7 +204,7 @@ export class WikiTab implements Tab {
         "Damage: weapon dice + ability modifier + 1 per 10 levels (Strength for melee) + gear power / 4 + bonuses.",
         "Armor Class: 10 + DEX (capped by armour: +3 robes, +2 leather, 0 heavy) + gear defense / 6 + 1 per 10 Defense levels.",
         "Monsters are weak to one style (+25% damage) and some resist another (-25%).",
-        "Combat XP is 5.33 per damage: a quarter goes to Vitality, the rest is split by your training stance.",
+        "Combat XP is 2.67 per damage: a quarter goes to Vitality, the rest is split by your training stance.",
         "Monster abilities: poison, regeneration, enrage, breath attacks (a saving throw halves them), stuns, life drain and multiattack. Saving throws use the ability modifier plus Defense proficiency.",
         "Auto-eat eats food (and healing draughts) from your bank below the threshold you set.",
         "Losing just sends you back to safety. You never lose items.",

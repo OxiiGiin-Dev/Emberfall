@@ -8,6 +8,7 @@ import { QuestObjectiveKind, QuestStatus, TrainingStances } from "../src/core/co
 import { GameContent, legacyItemIds, migrateItemId } from "../src/core/content";
 import { EmberfallGame } from "../src/core/game";
 import { ActiveSkills, PassiveStat } from "../src/core/feats";
+import { PatchType } from "../src/core/expansion";
 
 const content = GameContent.create();
 
@@ -143,10 +144,10 @@ describe("skilling", () => {
     const game = newGame();
     const rack = box(game, SkillId.Woodcutting);
     expect(rack.tier).toBe(1);
-    expect(game.containerCapacity(rack)).toBe(28);
+    expect(game.containerCapacity(rack)).toBe(100);
     expect(game.startActivity("chop_birch")).toBe(true);
     game.tick(3600);
-    expect(rack.total).toBe(28);
+    expect(rack.total).toBe(100);
     expect(game.bank.count("birch_logs")).toBe(0);
     expect(game.currentActivity?.id).toBe("chop_birch");
     expect(game.gatheringPaused).toBe(true);
@@ -154,7 +155,7 @@ describe("skilling", () => {
     game.tick(600);
     expect(game.skills.getXp(SkillId.Woodcutting)).toBe(xp);
     expect(game.emptyContainer(SkillId.Woodcutting)).toBe(true);
-    expect(game.bank.count("birch_logs")).toBe(28);
+    expect(game.bank.count("birch_logs")).toBe(100);
     expect(game.gatheringPaused).toBe(false);
     game.tick(60);
     expect(rack.total).toBeGreaterThan(0);
@@ -163,7 +164,7 @@ describe("skilling", () => {
 
   test("you can't start gathering into a full box", () => {
     const game = newGame();
-    box(game, SkillId.Mining).add("copper_ore", 28);
+    box(game, SkillId.Mining).add("copper_ore", 100);
     expect(game.startActivity("mine_copper")).toBe(false);
     expect(game.runProblem(content.activities.get("mine_copper")!)).toContain("ore cart is full");
     game.depositAll();
@@ -494,7 +495,7 @@ describe("economy, containers and workers", () => {
       last = game.containerCapacity(cart);
     }
     expect(game.nextContainerTier(cart)).toBeNull();
-    expect(last).toBe(700);
+    expect(last).toBe(1000);
   });
 
   test("containers craft from materials", () => {
@@ -519,7 +520,7 @@ describe("economy, containers and workers", () => {
 
   test("workers stop when gold runs out", () => {
     const game = newGame();
-    game.gold = 200;
+    game.gold = 2000;
     expect(game.hireWorker("ashfield", SkillId.Mining)).toBe(true);
     game.tick(3 * 3600);
     expect(game.gold).toBeCloseTo(0, 3);
@@ -1150,18 +1151,19 @@ describe("bank, limits, guilds, recipes, challenges", () => {
     const game = newGame(5);
     box(game, SkillId.Mining).tier = 10;
     const limit = game.gatherLimit(SkillId.Mining);
-    expect(limit).toBe(123);
+    expect(limit).toBe(603); // 10 minutes + 3 seconds per level, in seconds
     expect(game.startActivity("mine_copper")).toBe(true);
     game.tick(3600);
-    expect(game.poolLeft(SkillId.Mining)).toBeLessThan(1);
+    expect(game.poolLeft(SkillId.Mining)).toBeLessThanOrEqual(0);
     expect(game.gatheringPaused).toBe(true);
     expect(game.pauseReason).toContain("gathered all you can");
     const mined = box(game, SkillId.Mining).total;
     const nowLimit = game.gatherLimit(SkillId.Mining);
+    const cycle = game.cycleSeconds(content.activities.get("mine_copper")!);
     game.tick(200);
     expect(box(game, SkillId.Mining).total).toBeGreaterThan(mined);
-    // A sixth of the 20-minute window refills a sixth of the limit (double hauls can add a little more).
-    expect(box(game, SkillId.Mining).total - mined).toBeLessThanOrEqual(Math.ceil(nowLimit / 6) * 1.5);
+    // A sixth of the 20-minute window refills a sixth of the gathering time (double hauls can add a little more).
+    expect(box(game, SkillId.Mining).total - mined).toBeLessThanOrEqual(Math.ceil(nowLimit / 6 / cycle) * 1.5 + 1);
   });
 
   test("guilds need levels (and sometimes quests), and give a bigger limit and more XP", () => {
@@ -1175,7 +1177,7 @@ describe("bank, limits, guilds, recipes, challenges", () => {
     expect(game.isTraveling).toBe(true);
     game.tick(15);
     expect(game.guild?.id).toBe("miners_guild");
-    expect(game.gatherLimit(SkillId.Mining)).toBe(3 * (120 + 3 * 40));
+    expect(game.gatherLimit(SkillId.Mining)).toBe(1.5 * (600 + 3 * 40));
     // Every mining spot works in the guild, even ones from other regions.
     expect(game.availableHere(content.activities.get("mine_copper")!)).toBe(true);
     expect(roundTrip(game, 3).guild?.id).toBe("miners_guild");
@@ -1215,7 +1217,7 @@ describe("bank, limits, guilds, recipes, challenges", () => {
     expect(game.challengesReady).toBeGreaterThan(0);
     const gold = game.gold;
     expect(game.claimChallenge("level_mining_10")).toBe(true);
-    expect(game.gold).toBe(gold + 200);
+    expect(game.gold).toBe(gold + 50);
     expect(game.claimChallenge("level_mining_10")).toBe(false);
     expect(roundTrip(game, 3).claimedChallenges.has("level_mining_10")).toBe(true);
 
@@ -1453,5 +1455,81 @@ describe("unarmed combat", () => {
     expect(game.isUnarmed).toBe(false);
     expect(game.stanceStyle).toBe(CombatStyle.Melee);
     expect(game.armorClass).toBe(ac);
+  });
+});
+
+describe("trees, nests, crops, thieving and bones", () => {
+  test("trees fall after a hidden number of logs, more at higher levels", () => {
+    const game = newGame(4);
+    const lines = collectLog(game);
+    box(game, SkillId.Woodcutting).tier = 10;
+    expect(game.startActivity("chop_birch")).toBe(true);
+    game.tick(300);
+    const falls = lines.filter(l => l.includes("tree falls")).length;
+    const logs = box(game, SkillId.Woodcutting).count("birch_logs");
+    expect(falls).toBeGreaterThan(0);
+    expect(logs / falls).toBeLessThanOrEqual(7);
+    const g99 = newGame(4);
+    g99.skills.addXp(SkillId.Woodcutting, XpTable.xpForLevel(99));
+    let total = 0;
+    for (let i = 0; i < 200; i++) total += g99.treeLogs(1);
+    expect(total / 200).toBeGreaterThan(14);
+  });
+
+  test("bird's nests hold seeds, gems or jewellery", () => {
+    const game = newGame(8);
+    game.bank.add("birds_nest", 200);
+    expect(game.searchNests(200)).toBe(200);
+    expect(game.bank.count("birds_nest")).toBe(0);
+    const seeds = content.seeds.reduce((n, s) => n + game.bank.count(s.id), 0);
+    const gems = ["uncut_lapis", "uncut_jade", "uncut_garnet", "uncut_opal", "uncut_sunstone"].reduce((n, id) => n + game.bank.count(id), 0);
+    expect(seeds).toBeGreaterThan(100);
+    expect(gems).toBeGreaterThan(5);
+  });
+
+  test("crops give more at higher Farming, and farm trees give Woodcutting XP", () => {
+    const seed = content.seeds.find(s => s.id === "potato_seed")!;
+    const low = newGame(2), high = newGame(2);
+    high.skills.addXp(SkillId.Farming, XpTable.xpForLevel(50));
+    let a = 0, b = 0;
+    for (let i = 0; i < 300; i++) { a += low.harvestCount(seed); b += high.harvestCount(seed); }
+    expect(b / a).toBeGreaterThan(1.8);
+
+    const game = newGame(3);
+    game.skills.addXp(SkillId.Farming, XpTable.xpForLevel(60)); // no disease
+    const sapling = content.seeds.find(s => s.type === PatchType.Tree && s.level <= 20)!;
+    game.bank.add(sapling.id, 1);
+    const index = game.patches.findIndex(p => p.type === PatchType.Tree && game.isPatchUnlocked(p));
+    expect(game.plant(index, sapling.id)).toBe(true);
+    const wc = game.skills.getXp(SkillId.Woodcutting);
+    game.tick(sapling.growSeconds * 2);
+    if (game.patches[index].seedId) game.harvest(index);
+    expect(game.skills.getXp(SkillId.Woodcutting)).toBeGreaterThan(wc);
+  });
+
+  test("thieving scrapes you even when it works, and you heal slowly while thieving", () => {
+    const game = newGame(6);
+    game.patches.forEach(p => (p.auto = false));
+    const a = content.activities.forSkill(SkillId.Thieving)[0];
+    expect(game.startActivity(a.id)).toBe(true);
+    let lowest = game.playerHp;
+    for (let i = 0; i < 120; i++) { game.tick(1); lowest = Math.min(lowest, game.playerHp); }
+    expect(lowest).toBeLessThan(game.maxHitpoints);
+  });
+
+  test("monsters with bones always drop them, even with bad luck", () => {
+    const game = newGame(9);
+    wield(game, "bronze_sword");
+    game.bank.add("cooked_perch", 50);
+    expect(game.startCombat("field_rat")).toBe(true);
+    game.tick(600);
+    expect(game.bank.count("bones")).toBe(game.killCount("field_rat"));
+  });
+
+  test("better bones need Prayer levels", () => {
+    expect(content.activities.get("bury_wyrm_bones")!.level).toBe(70);
+    const game = newGame();
+    game.bank.add("big_bones", 5);
+    expect(game.offerableBones).toEqual([]);
   });
 });

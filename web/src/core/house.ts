@@ -67,7 +67,7 @@ export const HouseRegion = "ashfield";
 export const HouseTiers: readonly HouseTierDef[] = [
   { name: "Rundown shack", rooms: 2, level: 1, gold: 1000, materials: [], xp: 0,
     description: "A leaning shack at the edge of Ashfield. The roof mostly keeps the rain out." },
-  { name: "Patched cottage", rooms: 3, level: 10, gold: 5000, materials: [a("wooden_frame", 6), a("brick_wall", 2)], xp: 800,
+  { name: "Patched cottage", rooms: 3, level: 10, gold: 5000, materials: [a("wooden_frame", 4), a("brick_wall", 1)], xp: 800,
     description: "New beams, a brick chimney and a door that shuts." },
   { name: "Timber house", rooms: 4, level: 25, gold: 20000, materials: [a("sturdy_frame", 10), a("brick_wall", 6)], xp: 3000,
     description: "Two storeys of good ash timber." },

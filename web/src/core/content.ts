@@ -56,6 +56,8 @@ export class GameContent {
     c.addRegions();
     addExpansion(c);
     c.challenges = buildChallenges(c);
+    // Challenges were most of the early gold: a quarter of what they first paid.
+    for (const ch of c.challenges) if (ch.reward.gold > 0) ch.reward.gold = Math.max(50, Math.round(ch.reward.gold / 4 / 50) * 50);
 
     c.starterToolbelt.push("bronze_pickaxe", "bronze_hatchet", "small_net");
     c.starterBank.push({ itemId: "cooked_minnow", count: 10 });

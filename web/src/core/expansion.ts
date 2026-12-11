@@ -12,6 +12,7 @@ import {
 import { PassiveMod, PassiveStat, PassiveStats } from "./feats";
 import { addImbuedVariants, addJewelleryAndCapes } from "./jewellery";
 import { addConstruction, constructionGroup } from "./house";
+import { applyBalance } from "./balance";
 
 // ---------------------------------------------------------------------------- definitions
 
@@ -143,6 +144,7 @@ export function addExpansion(c: GameContent): void {
   addGuilds(c);
   assignGroups(c);
   addMoreQuests(c);
+  applyBalance(c);
 }
 
 function addMoreQuests(c: GameContent): void {
@@ -256,13 +258,14 @@ function assignGroups(c: GameContent): void {
 /** Gathering limits refill fully over this many seconds (20 minutes). Farming has no limit. */
 export const GatherWindowSeconds = 1200;
 
+/** Seconds of gathering allowed per 20-minute window at level 0 (each level adds 3 more). Farming has no limit. */
 export const GatherLimits: Partial<Record<SkillId, number>> = {
-  [SkillId.Mining]: 120, [SkillId.Woodcutting]: 140, [SkillId.Fishing]: 130, [SkillId.Hunter]: 100,
+  [SkillId.Mining]: 600, [SkillId.Woodcutting]: 600, [SkillId.Fishing]: 600, [SkillId.Hunter]: 600,
 };
 
 function addGuilds(c: GameContent): void {
   const g = (id: string, name: string, skill: SkillId, regionId: string, expert: boolean, level: number, quest: string | null, description: string) =>
-    c.guilds.push({ id, name, skill, regionId, expert, level, quest, poolMultiplier: expert ? 5 : 3, xpBonus: expert ? 0.1 : 0.05, description });
+    c.guilds.push({ id, name, skill, regionId, expert, level, quest, poolMultiplier: expert ? 2 : 1.5, xpBonus: expert ? 0.1 : 0.05, description });
   g("miners_guild", "Miners' Guild", SkillId.Mining, "cinderwood", false, 40, null,
     "A warren of tunnels under the Cinderwood hills, open to any miner who knows their trade.");
   g("woodcutters_lodge", "Woodcutters' Lodge", SkillId.Woodcutting, "cinderwood", false, 40, null,

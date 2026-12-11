@@ -152,7 +152,7 @@ export class SkillsTab implements Tab {
       }
       return;
     }
-    const left = Math.floor(g.poolLeft(s));
+    const left = Math.max(0, Math.floor(g.poolLeft(s) / 10) * 10);
     const limit = g.gatherLimit(s);
     const guild = g.guildFor(s);
     const guilds = g.content.guilds.filter(x => x.skill === s);
@@ -161,7 +161,7 @@ export class SkillsTab implements Tab {
     this.limitKey = key;
     clear(this.limitBox);
     const where = guild ? `in the ${guild.name}` : "outside guilds";
-    this.limitBox.append(el("div", null, `Gathering limit ${where}: ${fmt(left)} of ${fmt(limit)} left (refills fully every 20 minutes).`));
+    this.limitBox.append(el("div", null, `Gathering limit ${where}: ${formatDuration(left)} of ${formatDuration(limit)} of gathering left (refills fully every 20 minutes).`));
     const row = el("div", "button-row wrap");
     for (const x of guilds) {
       const region = g.content.regions.get(x.regionId)!;

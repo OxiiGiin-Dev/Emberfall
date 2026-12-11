@@ -18,7 +18,7 @@ export const ContainerInfo = {
   skills: [SkillId.Mining, SkillId.Woodcutting, SkillId.Fishing, SkillId.Hunter] as readonly SkillId[],
 
   capacity(tier: number): number {
-    return [0, 28, 50, 80, 120, 170, 230, 300, 400, 520, 700][tier] ?? 0;
+    return [0, 100, 150, 210, 280, 360, 450, 550, 660, 800, 1000][tier] ?? 0;
   },
 
   /** Cost and requirements to build a tier, or null if it doesn't exist (tier 1 is free). */
@@ -161,7 +161,7 @@ export const WorkerInfo = {
 
   /** Gold per hour before discounts. Each region along the road costs about 75% more. */
   wagePerHour(regionIndex: number): number {
-    return Math.round((100 * Math.pow(1.75, regionIndex)) / 5) * 5;
+    return Math.round((800 * Math.pow(2, regionIndex)) / 50) * 50;
   },
 
   /** The best tool tier a region's workers bring with them. */

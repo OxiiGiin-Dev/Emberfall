@@ -4,7 +4,9 @@ import { EmberfallGame } from "../src/core/game";
 import { Ability, AllSkills, SkillCategory, SkillId, SkillInfo, XpTable } from "../src/core/basics";
 const c = GameContent.create();
 const metal = (L: number) => ["bronze","iron","cindersteel","moonsilver","starmetal","emberheart"][L >= 65 ? 5 : L >= 50 ? 4 : L >= 35 ? 3 : L >= 20 ? 2 : L >= 10 ? 1 : 0];
-function run(mId: string, L: number, food = "cooked_sailfish") {
+/** The best fish a player of this level could cook. */
+const foodFor = (L: number) => "cooked_" + (L >= 72 ? "ember_eel" : L >= 50 ? "sailfish" : L >= 38 ? "glowfin" : L >= 24 ? "pike" : L >= 12 ? "perch" : "minnow");
+function run(mId: string, L: number, food = foodFor(L)) {
   const g = new EmberfallGame(c, 11); g.newGame();
   for (const a of [Ability.Strength, Ability.Constitution, Ability.Dexterity]) for (let i=0;i<7;i++) g.increaseAbility(a);
   g.confirmAbilities();
@@ -17,6 +19,6 @@ function run(mId: string, L: number, food = "cooked_sailfish") {
   let deaths = 0; g.onMessage.on(x => { if (x.startsWith("You were defeated")) deaths++; });
   const ok = g.startCombat(mId);
   for (let t = 0; t < 3600; t += 10) { g.tick(10); if (!g.inCombat) g.startCombat(mId); }
-  return `${m.name} (lvl ${m.level}) at combat skills ${L}: ${ok ? "" : "COULD NOT START "}kills ${g.killCount(mId)}, deaths ${deaths}, food ${1000 - g.bank.count(food)}`;
+  return `${m.name} (lvl ${m.level}) at combat skills ${L}: ${ok ? "" : "COULD NOT START "}kills ${g.killCount(mId)}, deaths ${deaths}, food ${1000 - g.bank.count(food)} (${food.replace("cooked_", "")})`;
 }
 for (const m of c.monsters.all.filter(x => x.isBoss)) { console.log(run(m.id, Math.max(5, m.level + Number(process.argv[2] ?? 0)))); }
