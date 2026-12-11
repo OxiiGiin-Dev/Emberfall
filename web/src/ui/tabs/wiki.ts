@@ -140,6 +140,16 @@ export class WikiTab implements Tab {
     });
 
     // ---------------------------------------------------------------- skills
+    this.add("Skills", "mastery", "Mastery", () => [
+      p("Every activity (each rock, tree, recipe, stall and course) has its own mastery level, from 1 to 99, that grows as you repeat it: 20 mastery XP for every second the action takes. Mastery makes that one activity better:"),
+      list([
+        "+0.2% speed per mastery level (+19.8% at 99).",
+        "Gathering: +0.25% chance per level of a double haul. Production: +0.25% chance per level to keep your materials.",
+        "Fewer failures: the fail chance drops by a 150th per level (two thirds fewer at 99).",
+        "+5% XP from mastery 50, and +10% at 99 (mastered).",
+      ]),
+      p("Combat has monster lore instead: +1% damage against a monster for every 100 of it you've killed (elites count), up to +10%."),
+    ]);
     this.add("Skills", "skills", "How skills work", () => [
       p(`There are ${AllSkills.length} skills, each from level 1 to 99 on the classic idle-MMO curve (level 99 takes ${fmt(XpTable.xpForLevel(99))} XP). Reaching 99 lets you claim that skill's mastery cloak.`),
       h("Speed"),

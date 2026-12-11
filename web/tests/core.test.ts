@@ -957,13 +957,14 @@ describe("expansion: skills, failures, elites", () => {
     game.tick(60 * 10);
     const cooked = game.bank.count("cooked_minnow") - 10;
     expect(game.sessionFails).toBeGreaterThan(0);
-    expect(cooked + game.sessionFails).toBe(200 - game.bank.count("raw_minnow"));
+    // Mastery sometimes keeps the fish, so a few cooks can cost nothing.
+    expect(cooked + game.sessionFails).toBeGreaterThanOrEqual(200 - game.bank.count("raw_minnow"));
 
     game.bank.add("birch_logs", 100);
     expect(game.startActivity("burn_birch_logs")).toBe(true);
     game.tick(60);
     expect(game.sessionFails).toBeGreaterThan(0);
-    expect(100 - game.bank.count("birch_logs")).toBe(game.sessionAttempts - game.sessionFails);
+    expect(100 - game.bank.count("birch_logs")).toBeLessThanOrEqual(game.sessionAttempts - game.sessionFails);
     expect(game.bonfireLeft).toBeGreaterThan(0);
   });
 
@@ -1759,5 +1760,33 @@ describe("dungeons", () => {
       weak.tick(3600);
       expect(weak.dungeonRun).toBeNull();
     }
+  });
+});
+
+describe("mastery", () => {
+  test("each activity has its own mastery that speeds it up and saves materials", () => {
+    const game = newGame(41);
+    const a = content.activities.get("mine_copper")!;
+    expect(game.masteryLevel(a)).toBe(1);
+    const speed = game.speedMultiplier(a);
+    box(game, SkillId.Mining).tier = 10;
+    game.startActivity("mine_copper");
+    game.tick(600);
+    expect(game.masteryLevel(a)).toBeGreaterThan(10);
+    expect(game.speedMultiplier(a)).toBeGreaterThan(speed);
+    expect(game.masteryLevel(content.activities.get("mine_tin")!)).toBe(1);
+    game.masteryXp.set(a.id, XpTable.xpForLevel(99));
+    expect(game.masteryXpBonus(a)).toBe(0.1);
+    expect(game.masteryBonusChance(a)).toBeCloseTo(0.2475, 4);
+    expect(roundTrip(game, 2).masteryLevel(a)).toBe(99);
+  });
+
+  test("monster lore: +1% damage per 100 kills of a monster", () => {
+    const game = newGame(42);
+    const rat = content.monsters.get("field_rat")!;
+    expect(game.monsterLore(rat)).toBe(0);
+    (game as unknown as { kills: Map<string, number> }).kills.set("field_rat", 450);
+    expect(game.monsterLore(rat)).toBeCloseTo(0.04, 5);
+    expect(game.monsterLore(content.monsters.get("elite_field_rat")!)).toBeCloseTo(0.04, 5);
   });
 });

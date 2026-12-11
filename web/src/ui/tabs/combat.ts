@@ -153,7 +153,9 @@ export class CombatTab implements Tab {
     for (const row of this.monsterRows) {
       const kills = g.killCount(row.def.id);
       const eliteKills = row.def.eliteId ? g.killCount(row.def.eliteId) : 0;
-      setText(row.kills, (kills > 0 ? `Defeated ${fmt(kills)} times` : "Not yet defeated") + (eliteKills > 0 ? ` (${fmt(eliteKills)} elites)` : ""));
+      const lore = g.monsterLore(row.def);
+      setText(row.kills, (kills > 0 ? `Defeated ${fmt(kills)} times` : "Not yet defeated") + (eliteKills > 0 ? ` (${fmt(eliteKills)} elites)` : "")
+        + (lore > 0 ? ` · lore +${Math.round(lore * 100)}% damage` : ""));
       if (row.elite && row.def.eliteId) {
         const eliteLock = g.lockReason(g.content.monsters.get(row.def.eliteId));
         row.elite.disabled = !!eliteLock || g.huntTarget?.id === row.def.eliteId;

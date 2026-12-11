@@ -194,6 +194,7 @@ export class EmberfallGame {
     this.dungeonRun = null;
     this.dungeonClears.clear();
     this.autoDungeon = true;
+    this.masteryXp.clear();
     this.slayerTask = null;
     this.slayerPoints = 0;
     this.slayerStreak = 0;
@@ -495,7 +496,7 @@ export class EmberfallGame {
   speedMultiplier(a: ActivityDef): number {
     let speed = this.skillSpeed(a.skill);
     if (a.tool !== ToolType.None) speed *= 1 + 0.15 * Math.max(0, this.bestToolTier(a.tool) - a.toolTier);
-    return speed;
+    return speed * (1 + this.masterySpeed(a));
   }
 
   /** Real seconds one cycle of this activity takes for this character. */
@@ -705,10 +706,10 @@ export class EmberfallGame {
       return;
     }
 
-    const conserved = !a.isGathering && a.inputs.length > 0 && this.rng.nextDouble() < this.conservationChance;
+    const conserved = !a.isGathering && a.inputs.length > 0 && this.rng.nextDouble() < Math.min(0.8, this.conservationChance + this.masteryBonusChance(a));
     if (!conserved) for (const input of a.inputs) this.consume(input.itemId, input.count);
 
-    const batches = a.isGathering && this.rng.nextDouble() < this.bonusYieldChance ? 2 : 1;
+    const batches = a.isGathering && this.rng.nextDouble() < this.bonusYieldChance + this.masteryBonusChance(a) ? 2 : 1;
     const container = this.outputContainer(a);
     for (const output of a.outputs) this.store(output.itemId, output.count * batches, container);
     if (a.gold) this.gold += Math.round(this.rng.next(a.gold[0], a.gold[1] + 1) * (1 + this.passive(PassiveStat.GoldFind)));
@@ -725,7 +726,8 @@ export class EmberfallGame {
     if (a.isGathering) this.rollRareFind(a.skill);
     if (a.skill === SkillId.Mining) this.rollGem();
 
-    const xp = a.xp * this.xpMultiplier * (1 + (this.guildFor(a.skill)?.xpBonus ?? 0) + this.houseBonus.skillXp[a.skill]);
+    const xp = a.xp * this.xpMultiplier * (1 + (this.guildFor(a.skill)?.xpBonus ?? 0) + this.houseBonus.skillXp[a.skill] + this.masteryXpBonus(a));
+    this.gainMastery(a);
     const skillLevels = this.skills.addXp(a.skill, xp);
     this.onXpGained.emit(a.skill, xp);
     if (skillLevels > 0) {
@@ -908,7 +910,13 @@ export class EmberfallGame {
     return (1 + this.passive(PassiveStat.DamagePct))
       * (this.feats.has(PassiveStat.KsGlassCannon) ? 1.4 : 1)
       * (this.isActive(ActiveSkills.HuntersMark) ? 1.2 : 1)
-      * (this.maskActive ? 1.1 : 1);
+      * (this.maskActive ? 1.1 : 1)
+      * (1 + (this.combatTarget ? this.monsterLore(this.combatTarget) : 0));
+  }
+
+  /** Monster lore: +1% damage against a monster per 100 of it you've killed (elites count), up to +10%. */
+  monsterLore(m: MonsterDef): number {
+    return Math.min(0.1, Math.floor(this.killCount(m.eliteOf ?? m.id) / 100) * 0.01);
   }
 
   /** Wearing the Slayer's mask while fighting your task. */
@@ -1103,7 +1111,7 @@ export class EmberfallGame {
   failChance(a: ActivityDef): number {
     if (a.failBase <= 0) return 0;
     const over = this.skills.level(a.skill) - a.level;
-    const f = a.failBase * clamp(1 - over / a.failSpan, 0, 1) * Math.max(0.5, 1 - 0.03 * this.mod(Ability.Luck));
+    const f = a.failBase * clamp(1 - over / a.failSpan, 0, 1) * Math.max(0.5, 1 - 0.03 * this.mod(Ability.Luck)) * (1 - this.masteryLevel(a) / 150);
     return clamp(f, 0, 0.95);
   }
 
@@ -3473,6 +3481,48 @@ export class EmberfallGame {
     if (this.autoAltar && this.activeBlessings.size > 0 && this.altarTier > 0) this.prayAtAltar(true);
   }
 
+  // ================================================================== mastery
+
+  /** Mastery XP per activity (recipe, rock, tree, stall...). */
+  readonly masteryXp = new Map<string, number>();
+
+  masteryLevel(a: ActivityDef): number {
+    return Math.min(MaxLevel, XpTable.levelForXp(this.masteryXp.get(a.id) ?? 0));
+  }
+
+  /** +0.2% speed per mastery level. */
+  masterySpeed(a: ActivityDef): number {
+    return 0.002 * this.masteryLevel(a);
+  }
+
+  /** Gathering: chance of a double haul. Production: chance to keep the materials. +0.25% per level. */
+  masteryBonusChance(a: ActivityDef): number {
+    return 0.0025 * this.masteryLevel(a);
+  }
+
+  /** +5% XP from mastery 50, +10% at 99. */
+  masteryXpBonus(a: ActivityDef): number {
+    const l = this.masteryLevel(a);
+    return l >= 99 ? 0.1 : l >= 50 ? 0.05 : 0;
+  }
+
+  /** 20 mastery XP per second the action takes. */
+  private gainMastery(a: ActivityDef): void {
+    const before = this.masteryLevel(a);
+    this.masteryXp.set(a.id, (this.masteryXp.get(a.id) ?? 0) + a.seconds * 20);
+    const after = this.masteryLevel(a);
+    if (after > before && (after % 10 === 0 || after === 50 || after === MaxLevel))
+      this.say(`Mastery ${after} in ${a.name.toLowerCase()}!${after === 50 ? " +5% XP from now on." : after === MaxLevel ? " Mastered: +10% XP." : ""}`);
+  }
+
+  /** Progress to the next mastery level, 0..1. */
+  masteryProgress(a: ActivityDef): number {
+    const l = this.masteryLevel(a);
+    if (l >= MaxLevel) return 1;
+    const xp = this.masteryXp.get(a.id) ?? 0;
+    return (xp - XpTable.xpForLevel(l)) / (XpTable.xpForLevel(l + 1) - XpTable.xpForLevel(l));
+  }
+
   // ================================================================== dungeons
 
   /** The dungeon you're in: which one, and which room you're on. */
@@ -4146,6 +4196,7 @@ export class EmberfallGame {
     save.prayerPoints = this.prayerPoints;
     save.blessings = [...this.activeBlessings];
     save.autoOffer = this.autoOffer;
+    save.mastery = [...this.masteryXp].map(([id, xp]) => ({ id, xp }));
     save.dungeons = { clears: [...this.dungeonClears].map(([id, n]) => ({ id, n })), auto: this.autoDungeon, run: this.dungeonRun ? { ...this.dungeonRun } : null };
     save.slayer = {
       task: this.slayerTask ? { ...this.slayerTask } : null, points: this.slayerPoints, streak: this.slayerStreak, done: this.slayerTasksDone,
@@ -4244,6 +4295,8 @@ export class EmberfallGame {
     for (const id of save.blessings ?? []) if (this.blessingDef(id) && this.activeBlessings.size < this.blessingSlots) this.activeBlessings.add(id);
     this.autoOffer = save.autoOffer ?? true;
     this.loadHouse(save.house);
+    this.masteryXp.clear();
+    for (const x of save.mastery ?? []) if (this.content.activities.get(x.id)) this.masteryXp.set(x.id, Math.max(0, x.xp));
     this.dungeonClears.clear();
     for (const x of save.dungeons?.clears ?? []) if (this.dungeonDef(x.id)) this.dungeonClears.set(x.id, Math.max(0, Math.floor(x.n)));
     this.autoDungeon = save.dungeons?.auto ?? true;

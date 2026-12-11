@@ -390,6 +390,9 @@ input[type="checkbox"] { accent-color: var(--seal); vertical-align: middle; }
 .recipe-tabs:empty { display: none; }
 .limit-box { margin: 6px 0; padding: 6px 10px; border: 1px dashed var(--parchment-edge); border-radius: 4px; background: rgba(255, 250, 235, 0.45); }
 .limit-box:empty { display: none; }
+.mastery-line { font-size: 0.86em; color: var(--gold); margin-top: 3px; }
+.bar-mastery { max-width: 320px; }
+.bar-mastery .bar-fill { background: linear-gradient(90deg, #7a6214, #e3c55a); }
 .extra-box:empty { display: none; }
 .extra-box { margin: 6px 0 10px; padding: 8px 12px; border: 1px solid #c9a974; border-radius: 4px; background: rgba(255, 250, 235, 0.45); }
 .extra-box .section-title { margin-top: 2px; }

@@ -16,6 +16,8 @@ interface ActivityRow {
   stats: HTMLElement;
   note: HTMLElement;
   start: HTMLButtonElement;
+  mastery: HTMLElement;
+  masteryBar: Bar;
 }
 
 /** Skill list on the left, the chosen skill's activities on the right. */
@@ -225,6 +227,8 @@ export class SkillsTab implements Tab {
         stats: el("div", "muted"),
         note: el("div", "note"),
         start: button("Start", () => g.goAndStartActivity(a.id), "btn-primary"),
+        mastery: el("div", "mastery-line"),
+        masteryBar: new Bar("bar-thin bar-mastery"),
       };
       const io = el("div", "io");
       const name = (id: string) => g.def(id)?.name ?? id;
@@ -233,7 +237,7 @@ export class SkillsTab implements Tab {
       if (a.gold) gives.unshift(`${a.gold[0]}-${a.gold[1]} gold`);
       io.appendChild(el("span", null, gives.length ? "Gives " + gives.join(", ") : "XP only"));
       if (a.extras.length) io.appendChild(el("div", "muted", "Sometimes: " + a.extras.map(x => `${name(x.itemId)} (${Math.round(x.chance * 100)}%)`).join(", ")));
-      row.root.append(el("div", "card-main", el("div", "card-title", a.name), row.stats, io, row.note), el("div", "card-buttons", row.start));
+      row.root.append(el("div", "card-main", el("div", "card-title", a.name), row.stats, io, row.mastery, row.masteryBar.root, row.note), el("div", "card-buttons", row.start));
       this.activityRows.push(row);
       this.list.appendChild(row.root);
     }
@@ -248,6 +252,11 @@ export class SkillsTab implements Tab {
     const tool = a.tool ? `needs ${g.content.toolTierName(a.tool, a.toolTier)} or better - ` : "";
     const failText = a.failBase > 0 ? ` - ${fail > 0 ? Math.round(fail * 100) + "% fail" : "never fails"}` : "";
     setText(row.stats, `Level ${a.level} - ${tool}${fmt(a.xp)} xp, ${secs.toFixed(1)}s${failText} - ~${fmt(perHour)}/hr, ${fmt(perHour * a.xp * g.xpMultiplier)} xp/hr`);
+    const ml = g.masteryLevel(a);
+    const bonus = (g.masteryBonusChance(a) * 100).toFixed(1);
+    setText(row.mastery, `Mastery ${ml}${ml >= 99 ? " (mastered)" : ""}: +${(g.masterySpeed(a) * 100).toFixed(1)}% speed, ${bonus}% ${a.isGathering ? "double haul" : "materials kept"}` +
+      `${a.failBase > 0 ? `, ${Math.round((ml / 150) * 100)}% fewer fails` : ""}${g.masteryXpBonus(a) > 0 ? `, +${Math.round(g.masteryXpBonus(a) * 100)}% XP` : ""}`);
+    row.masteryBar.set(g.masteryProgress(a));
     const problem = g.runProblem(a);
     const current = g.currentActivity === a;
     const session = current && g.sessionAttempts > 0 ? ` ${fmt(g.sessionFails)} of ${fmt(g.sessionAttempts)} attempts failed.` : "";

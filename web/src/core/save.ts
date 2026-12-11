@@ -104,6 +104,7 @@ export interface SaveData {
   prayerPoints?: number;
   blessings?: string[];
   autoOffer?: boolean;
+  mastery?: { id: string; xp: number }[];
   dungeons?: { clears: { id: string; n: number }[]; auto: boolean; run: { id: string; room: number } | null };
   slayer?: { task: { masterId: string; monsterId: string; left: number; total: number } | null; points: number; streak: number; done: number;
     blocks: string[]; unlocks: string[]; auto: boolean };
