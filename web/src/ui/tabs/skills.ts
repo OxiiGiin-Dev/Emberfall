@@ -285,6 +285,7 @@ export class SkillsTab implements Tab {
     if (s === SkillId.Agility) text += ` Your Agility adds ${pct(g.agilitySpeedBonus)} speed to every skill.`;
     if (s === SkillId.Prayer) text += ` Bones you offer automatically to keep blessings up give Prayer XP too.`;
     if (s === SkillId.Firemaking && g.bonfireLeft > 0) text += ` Warm from your fire: +3% XP for ${formatDuration(g.bonfireLeft)}.`;
+    if (s === SkillId.Construction) text += " Use what you make on the House tab.";
     if (s === SkillId.Sigilcraft) text += " Spells use one sigil per cast; sigil mantles save some. Imbue jewellery at the altar below.";
     const next = g.content.activities.forSkill(s).find(a => a.level > lvl);
     if (next) {

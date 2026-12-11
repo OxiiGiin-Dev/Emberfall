@@ -913,9 +913,9 @@ describe("quests and bosses", () => {
 });
 
 describe("expansion: skills, failures, elites", () => {
-  test("there are 21 skills and every new one has training", () => {
-    expect(SkillCount).toBe(21);
-    for (const s of [SkillId.Thieving, SkillId.Agility, SkillId.Hunter, SkillId.Herblore, SkillId.Firemaking, SkillId.Sigilcraft, SkillId.Prayer])
+  test("there are 22 skills and every new one has training", () => {
+    expect(SkillCount).toBe(22);
+    for (const s of [SkillId.Thieving, SkillId.Agility, SkillId.Hunter, SkillId.Herblore, SkillId.Firemaking, SkillId.Sigilcraft, SkillId.Prayer, SkillId.Construction])
       expect(content.activities.forSkill(s).length).toBeGreaterThanOrEqual(5);
     expect(content.seeds.length).toBeGreaterThan(20);
     for (const a of content.activities.all) {
@@ -1188,9 +1188,9 @@ describe("bank, limits, guilds, recipes, challenges", () => {
 
   test("production recipes are sorted into tabs", () => {
     const smithing = content.activities.forSkill(SkillId.Smithing);
-    expect(new Set(smithing.map(a => a.group))).toEqual(new Set(["Smelting", "Fishing tools", ...["Bronze", "Iron", "Cindersteel", "Moonsilver", "Starmetal", "Emberheart"].map(m => m + " equipment")]));
+    expect(new Set(smithing.map(a => a.group))).toEqual(new Set(["Smelting", "Fishing tools", "Nails", ...["Bronze", "Iron", "Cindersteel", "Moonsilver", "Starmetal", "Emberheart"].map(m => m + " equipment")]));
     expect(content.activities.get("smith_bronze_sword")!.group).toBe("Bronze equipment");
-    for (const skill of [SkillId.Fletching, SkillId.Crafting, SkillId.Cooking, SkillId.Herblore, SkillId.Prayer])
+    for (const skill of [SkillId.Fletching, SkillId.Crafting, SkillId.Cooking, SkillId.Herblore, SkillId.Prayer, SkillId.Construction])
       for (const a of content.activities.forSkill(skill)) expect(a.group).not.toBe("");
   });
 
@@ -1304,5 +1304,121 @@ describe("jewellery, imbuing and prayer devotion", () => {
     expect(game.bonesOffered).toBeGreaterThan(0);
     expect(game.skills.getXp(SkillId.Prayer)).toBeGreaterThan(xp);
     expect(game.prayerPoints).toBeGreaterThan(0);
+  });
+});
+
+describe("construction and the house", () => {
+  const give = (game: EmberfallGame, items: [string, number][]) => items.forEach(([id, n]) => game.bank.add(id, n));
+
+  test("construction materials come from several skills", () => {
+    expect(content.activities.get("smith_bronze_nails")!.group).toBe("Nails");
+    expect(content.activities.get("craft_fired_brick")!.group).toBe("Building materials");
+    expect(content.activities.get("mine_limestone")!.skill).toBe(SkillId.Mining);
+    expect(content.activities.get("build_wooden_frame")!.inputs.map(i => i.itemId)).toEqual(["plank", "bronze_nails"]);
+    expect(content.activities.get("saw_plank")!.group).toBe("Sawmill");
+  });
+
+  test("buy a shack, upgrade it, build rooms up to the slot limit", () => {
+    const game = newGame();
+    expect(game.hasHouse).toBe(false);
+    expect(game.roomProblem("parlour")).toContain("Buy a house");
+    expect(game.upgradeHouse()).toBe(false);
+    game.gold = 1000;
+    expect(game.upgradeHouse()).toBe(true);
+    expect(game.houseTierDef!.name).toBe("Rundown shack");
+    expect(game.roomSlots).toBe(2);
+    game.gold = 100000;
+    give(game, [["wooden_frame", 50], ["brick_wall", 20]]);
+    expect(game.buildRoom("parlour")).toBe(true);
+    expect(game.buildRoom("parlour")).toBe(false);
+    expect(game.roomProblem("kitchen")).toContain("Construction 5");
+    game.skills.addXp(SkillId.Construction, XpTable.xpForLevel(12));
+    expect(game.buildRoom("kitchen")).toBe(true);
+    expect(game.roomProblem("workshop")).toContain("No free room");
+    expect(game.upgradeHouse()).toBe(true);
+    expect(game.roomSlots).toBe(3);
+    expect(game.buildRoom("workshop")).toBe(true);
+  });
+
+  test("builds give permanent bonuses and survive a save", () => {
+    const game = newGame();
+    game.gold = 1_000_000;
+    game.skills.addXp(SkillId.Construction, XpTable.xpForLevel(40));
+    give(game, [["wooden_frame", 50], ["brick_wall", 20], ["sturdy_frame", 20], ["cushion", 10]]);
+    game.upgradeHouse();
+    game.buildRoom("parlour");
+    const xp = game.passive(PassiveStat.XpPct);
+    expect(game.build(0, "bookshelf")).toBe(true);
+    expect(game.passive(PassiveStat.XpPct)).toBeCloseTo(xp + 0.01, 5);
+    expect(game.build(0, "bookshelf")).toBe(true);
+    expect(game.builtTier(0, "bookshelf")).toBe(2);
+    expect(game.passive(PassiveStat.XpPct)).toBeCloseTo(xp + 0.02, 5);
+
+    const copy = new EmberfallGame(content, 1);
+    copy.load(JSON.parse(JSON.stringify(game.toSave())));
+    expect(copy.houseTier).toBe(0);
+    expect(copy.builtTier(0, "bookshelf")).toBe(2);
+    expect(copy.passive(PassiveStat.XpPct)).toBeCloseTo(xp + 0.02, 5);
+  });
+
+  test("the strongbox adds bank slots, and tearing the room down takes them away", () => {
+    const game = newGame();
+    game.gold = 10_000_000;
+    game.skills.addXp(SkillId.Construction, XpTable.xpForLevel(99));
+    give(game, [["wooden_frame", 50], ["brick_wall", 50], ["sturdy_frame", 50], ["ironwood_frame", 50], ["stone_wall", 50]]);
+    game.upgradeHouse();
+    expect(game.buildRoom("storeroom")).toBe(true);
+    const before = game.bank.capacity;
+    expect(game.build(0, "strongbox")).toBe(true);
+    expect(game.bank.capacity).toBe(before + 10);
+    expect(game.build(0, "strongbox")).toBe(true);
+    expect(game.bank.capacity).toBe(before + 20);
+    game.demolishRoom(0);
+    expect(game.bank.capacity).toBe(before);
+  });
+
+  test("the altar refills prayer and strengthens blessings for a while", () => {
+    const game = newGame();
+    game.gold = 10_000_000;
+    game.skills.addXp(SkillId.Construction, XpTable.xpForLevel(30));
+    give(game, [["wooden_frame", 50], ["brick_wall", 50]]);
+    game.upgradeHouse();
+    expect(game.buildRoom("chapel")).toBe(true);
+    expect(game.altarProblem()).toContain("altar");
+    expect(game.build(0, "altar")).toBe(true);
+    expect(game.altarTier).toBe(1);
+    game.skills.addXp(SkillId.Prayer, XpTable.xpForLevel(20));
+    game.toggleBlessing("rock_skin");
+    const ac = game.armorClass;
+    game.prayerPoints = 1;
+    game.autoAltar = false;
+    expect(game.prayAtAltar()).toBe(true);
+    expect(game.prayerPoints).toBe(game.maxPrayer);
+    expect(game.armorClass).toBeGreaterThanOrEqual(ac);
+    expect(game.passive(PassiveStat.ArmorClass)).toBeCloseTo(2 * 1.1, 5);
+    expect(game.prayAtAltar()).toBe(false);
+    game.tick(20 * 60 + 1);
+    expect(game.altarGraceLeft).toBe(0);
+    expect(game.passive(PassiveStat.ArmorClass)).toBeCloseTo(2, 5);
+    // Away from home you need a portal focus.
+    game.region = content.regions.get("duskmire")!;
+    expect(game.altarProblem()).toContain("Ashfield");
+  });
+
+  test("house bonuses speed skills, shorten travel and add skill XP", () => {
+    const game = newGame();
+    game.gold = 10_000_000;
+    game.skills.addXp(SkillId.Construction, XpTable.xpForLevel(99));
+    give(game, [["wooden_frame", 50], ["brick_wall", 50], ["sturdy_frame", 50], ["stone_wall", 50], ["cushion", 50]]);
+    game.upgradeHouse();
+    game.buildRoom("workshop");
+    game.buildRoom("study");
+    const smith = game.skillSpeed(SkillId.Smithing);
+    game.build(0, "anvil");
+    expect(game.skillSpeed(SkillId.Smithing)).toBeCloseTo(smith + 0.04, 5);
+    const far = content.regions.get("emberdeep")!;
+    const walk = game.travelSecondsTo(far);
+    game.build(1, "map_table");
+    expect(game.travelSecondsTo(far)).toBeCloseTo(walk * 0.94, 3);
   });
 });

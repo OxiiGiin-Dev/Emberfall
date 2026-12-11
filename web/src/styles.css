@@ -396,6 +396,11 @@ input[type="checkbox"] { accent-color: var(--seal); vertical-align: middle; }
 .blessings .list-heading { margin-left: 0; }
 .blessings .blessing-head label { margin-left: auto; }
 .altar .card-grid { margin-top: 8px; }
+.build-cost { font-size: 0.9em; margin-top: 3px; }
+.build-cost .good { color: var(--good); }
+.build-cost .bad { color: var(--bad); }
+.house-tab .room .panel-head .muted { font-style: italic; }
+.card.hotspot { align-items: flex-start; }
 
 /* ---------- combat ---------- */
 
@@ -525,4 +530,5 @@ input[type="checkbox"] { accent-color: var(--seal); vertical-align: middle; }
   .fighters { grid-template-columns: 1fr; }
   .versus { display: none; }
   .wiki-side { position: static; }
+  .house-tab .room .panel-head .muted { flex-basis: 100%; order: 3; }
 }

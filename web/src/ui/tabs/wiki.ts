@@ -4,6 +4,8 @@ import { BonePrayer, BoneXp, EliteChance, EliteUnlockKills, GatherLimits, PatchT
 import { FeatCategories, FeatInfo } from "../../core/feats";
 import { formatDuration } from "../../core/game";
 import { ImbueEffects, imbueCost } from "../../core/jewellery";
+import { Altar, HouseTiers, Rooms } from "../../core/house";
+import { describeHouseBonus } from "./house";
 import { Bank } from "../../core/containers";
 import { ContainerInfo, WorkerInfo } from "../../core/storage";
 import type { App, Tab } from "../app";
@@ -266,6 +268,15 @@ export class WikiTab implements Tab {
     ]);
 
     // ---------------------------------------------------------------- economy
+    this.add("Economy", "house", "Your house", () => [
+      p("Buy a rundown shack in Ashfield for 1,000 gold on the House tab, then upgrade it with Construction. Each tier holds more rooms. Build a room in a free space, then furnish it: every room has three or four things to build, each with five tiers, and each tier gives a permanent bonus that replaces the one below it. You can only have one of each room, so choose what suits how you play; tearing a room down loses its furniture."),
+      p(`The chapel's altar refills your prayer and makes your active blessings stronger for a while (+10% and 10 more minutes per altar tier, up to +50% for an hour). You can only pray there at home in Ashfield Outskirts until you build a portal focus, which lets you pray from anywhere. Tick the altar's auto option and it renews itself whenever the grace ends.`),
+      table(["House", "Rooms", "Construction", "Gold", "Materials"], HouseTiers.map(t => [t.name, t.rooms, t.level, fmt(t.gold), t.materials.map(m => `${m.count} ${name(m.itemId)}`).join(", ") || "-"])),
+      table(["Room", "Construction", "Builds", "Bonuses at tier 5"], Rooms.map(r => [r.name, r.level, r.hotspots.map(h => h.name).join(", "),
+        r.hotspots.map(h => h.tiers[h.tiers.length - 1].bonuses.map(describeHouseBonus).join(", ")).join("; ")])),
+      p(`Each build has five tiers, 12 Construction levels apart. Tier 1 needs wooden frames; higher tiers need sturdy, ironwood, duskwood and glimmer frames, brick and stone wall sections, gilded trim and marble columns. Some builds also need cushions or tapestries. Altar grace at tier 5: +${Math.round(Altar.boost(5) * 100)}% for ${Altar.minutes(5)} minutes.`),
+      p("Construction makes the materials: saw logs into planks, assemble frames (planks and nails), cut limestone and marble into blocks, lay walls, and stitch cushions and tapestries. Smithing forges the nails, Crafting fires bricks and weaves cloth, Mining quarries limestone (level 20) and marble (level 55), and Woodcutting supplies the logs."),
+    ]);
     this.add("Economy", "bank", "Bank", () => [
       p(`Everything you own is in your bank. It starts with ${Bank.DefaultCapacity} slots. Each slot holds one stack of up to ${fmt(Bank.StackLimit)}; more of the same item spills into another slot. Buy 10 more slots at a time with gold on the Bank tab (each purchase costs 35% more), up to ${Bank.MaxCapacity}. Some challenges also reward extra slots. When the bank is full, loot and crafted items are lost and workers stop.`),
     ]);

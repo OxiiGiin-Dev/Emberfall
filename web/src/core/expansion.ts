@@ -11,6 +11,7 @@ import {
 } from "./content";
 import { PassiveMod, PassiveStat, PassiveStats } from "./feats";
 import { addImbuedVariants, addJewelleryAndCapes } from "./jewellery";
+import { addConstruction, constructionGroup } from "./house";
 
 // ---------------------------------------------------------------------------- definitions
 
@@ -132,6 +133,7 @@ export function addExpansion(c: GameContent): void {
   addPrayer(c);
   addSmithing(c);
   addJewelleryAndCapes(c);
+  addConstruction(c);
   addMonsters(c);
   addBosses(c);
   addImbuedVariants(c);
@@ -206,6 +208,7 @@ function assignGroups(c: GameContent): void {
     switch (def.skill) {
       case SkillId.Smithing:
         if (id.startsWith("smelt_")) def.group = "Smelting";
+        else if (id.endsWith("_nails")) def.group = "Nails";
         else if (id.includes("harpoon")) def.group = "Fishing tools";
         else def.group = (metalOf(id)?.name ?? "Other") + " equipment";
         break;
@@ -215,6 +218,7 @@ function assignGroups(c: GameContent): void {
         break;
       case SkillId.Crafting:
         if (id.startsWith("cut_")) def.group = "Gem cutting";
+        else if (id === "craft_fired_brick" || id === "craft_bolt_of_cloth") def.group = "Building materials";
         else if (id.endsWith("_ring") || id.endsWith("_amulet") || id.endsWith("_charm"))
           def.group = id.startsWith("craft_moonsilver_") ? "Moonsilver jewellery" : id.startsWith("craft_emberheart_") ? "Emberheart jewellery" : "Gold jewellery";
         else if (id.endsWith("_staff")) def.group = "Staffs";
@@ -230,6 +234,9 @@ function assignGroups(c: GameContent): void {
         def.group = !p ? "Other" : p.heals > 0 || p.prayer > 0 ? "Restoratives" : p.context === "skilling" ? "Skilling brews" : "Combat potions";
         break;
       }
+      case SkillId.Construction:
+        def.group = constructionGroup(id);
+        break;
       case SkillId.Sigilcraft:
         def.group = id.startsWith("weave_") ? "Mantles" : "Sigils";
         break;

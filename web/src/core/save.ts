@@ -15,7 +15,7 @@ import type { ItemStack } from "./basics";
  * 9 (web only): eight new skills (ids 13-20), farm patches, potions, prayer, elites.
  * 10 (web only): bank slots and stack limits, regional workers, farm patches by type, gathering pools, guilds, challenges.
  */
-export const CurrentSaveVersion = 10;
+export const CurrentSaveVersion = 11;
 
 export interface ContainerSave {
   skill: number;
@@ -103,6 +103,7 @@ export interface SaveData {
   prayerPoints?: number;
   blessings?: string[];
   autoOffer?: boolean;
+  house?: { tier: number; rooms: { room: string; builds: Record<string, number> }[]; graceLeft: number; graceTier: number; autoAltar: boolean };
   bonfireLeft?: number;
   patches?: { seedId: string | null; growLeft: number; auto: boolean }[];
   region?: string;

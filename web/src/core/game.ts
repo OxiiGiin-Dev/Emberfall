@@ -11,6 +11,7 @@ import {
 import { Bank, Equipment, Toolbelt } from "./containers";
 import { GameContent, migrateItemId } from "./content";
 import { ActiveSkillDef, ActiveSkillTrigger, ActiveSkills, FeatDef, FeatInfo, FeatSet, PassiveStat, PassiveStatCount } from "./feats";
+import { Altar, BuildCost, HouseRegion, HouseTierDef, HouseTiers, RoomDef, Rooms, BuildTierDef, HotspotDef } from "./house";
 import { ImbueCost, ImbueEffects, imbueCost, imbuePower, imbuedId, isImbuable } from "./jewellery";
 import { BlessingDef, BonePrayer, BoneXp, EliteChance, EliteUnlockKills, GatherLimits, GatherWindowSeconds, PatchType, PatchTypes, PotionDef, SeedDef } from "./expansion";
 import { GuildDef, RegionDatabase, RegionDef } from "./regions";
@@ -179,6 +180,12 @@ export class EmberfallGame {
     this.autoOffer = true;
     this.prayerPoints = this.maxPrayer;
     this.bonfireLeft = 0;
+    this.houseTier = -1;
+    this.houseRooms.length = 0;
+    this.altarGraceLeft = 0;
+    this.altarGraceTier = 0;
+    this.autoAltar = true;
+    this.recalcHouse(false);
     for (const p of this.patches) Object.assign(p, { seedId: null, growLeft: 0, auto: true });
     this.recalcBoosts();
     this.guild = null;
@@ -523,6 +530,7 @@ export class EmberfallGame {
   tick(deltaSeconds: number): void {
     if (!(deltaSeconds > 0)) return;
     this.bonfireLeft = Math.max(0, this.bonfireLeft - deltaSeconds);
+    this.tickAltar(deltaSeconds);
     this.tickFarm(deltaSeconds);
     this.tickPools(deltaSeconds);
     if (this.isTraveling) {
@@ -615,7 +623,7 @@ export class EmberfallGame {
     if (a.isGathering) this.rollRareFind(a.skill);
     if (a.skill === SkillId.Mining) this.rollGem();
 
-    const xp = a.xp * this.xpMultiplier * (1 + (this.guildFor(a.skill)?.xpBonus ?? 0));
+    const xp = a.xp * this.xpMultiplier * (1 + (this.guildFor(a.skill)?.xpBonus ?? 0) + this.houseBonus.skillXp[a.skill]);
     const skillLevels = this.skills.addXp(a.skill, xp);
     this.onXpGained.emit(a.skill, xp);
     if (skillLevels > 0) {
@@ -760,7 +768,7 @@ export class EmberfallGame {
   /** Total of a stat from your feats, running potions and active blessings. */
   passive(s: PassiveStat): number {
     if (this.equipment.version !== this.gearVersion) this.recalcGear();
-    return this.feats.value(s) + this.boostTotals[s] + this.gearMods[s];
+    return this.feats.value(s) + this.boostTotals[s] + this.gearMods[s] + this.houseBonus.stats[s];
   }
 
   /** Stat bonuses from worn imbued jewellery, recomputed whenever equipment changes. */
@@ -781,7 +789,8 @@ export class EmberfallGame {
   private recalcBoosts(): void {
     this.boostTotals.fill(0);
     for (const id of this.potionBuffs.keys()) for (const m of this.potionDef(id)?.mods ?? []) this.boostTotals[m.stat] += m.value;
-    if (this.prayerPoints > 0) for (const id of this.activeBlessings) for (const m of this.blessingDef(id)?.mods ?? []) this.boostTotals[m.stat] += m.value;
+    const grace = this.altarGraceLeft > 0 ? 1 + Altar.boost(this.altarGraceTier) : 1;
+    if (this.prayerPoints > 0) for (const id of this.activeBlessings) for (const m of this.blessingDef(id)?.mods ?? []) this.boostTotals[m.stat] += m.value * grace;
   }
 
   private static styleDamageStat(style: CombatStyle): PassiveStat {
@@ -951,6 +960,7 @@ export class EmberfallGame {
       if (this.feats.has(PassiveStat.KsMasterArtisan)) speed -= 0.15;
       if (this.isActive(ActiveSkills.ArtisansFocus)) speed += 0.5;
     }
+    speed += this.houseBonus.skillSpeed[skill];
     return Math.max(0.5, speed);
   }
 
@@ -1298,7 +1308,12 @@ export class EmberfallGame {
   }
 
   travelSecondsTo(r: RegionDef): number {
-    return this.content.regions.travelSeconds(this.region, r);
+    return this.content.regions.travelSeconds(this.region, r) * this.travelMultiplier;
+  }
+
+  /** Map table and portal focus: shorter journeys (never below 40% of the walk). */
+  get travelMultiplier(): number {
+    return Math.max(0.4, 1 - this.houseBonus.travel);
   }
 
   /** Sets off for a region. Optionally starts an activity or a fight on arrival. */
@@ -1323,7 +1338,7 @@ export class EmberfallGame {
     this.stopCombat(null);
     this.guild = null;
     this.travelTarget = r;
-    this.travelTotal = this.content.regions.travelSeconds(this.region, r);
+    this.travelTotal = this.travelSecondsTo(r);
     this.travelLeft = this.travelTotal;
     this.afterTravel = after;
     this.say(`You set off for ${r.name} (${Math.round(this.travelTotal)}s).`);
@@ -2225,7 +2240,7 @@ export class EmberfallGame {
   }
 
   private awardCombatXp(skill: SkillId, baseXp: number): void {
-    const xp = baseXp * (this.xpMultiplier + this.passive(PassiveStat.CombatXpPct));
+    const xp = baseXp * (this.xpMultiplier + this.passive(PassiveStat.CombatXpPct) + this.houseBonus.skillXp[skill]);
     const levels = this.skills.addXp(skill, xp);
     this.onXpGained.emit(skill, xp);
     if (levels > 0) this.say(`Level up! ${SkillInfo.name(skill)} is now level ${this.skills.level(skill)}.`);
@@ -2619,7 +2634,7 @@ export class EmberfallGame {
       this.restorePrayer(this.maxPrayer * p.prayer + 5);
       this.log(`You drink a ${p.name.toLowerCase()} (+${Math.round(this.prayerPoints - before)} prayer).`);
     } else {
-      this.potionBuffs.set(id, p.duration);
+      this.potionBuffs.set(id, p.duration * (1 + this.houseBonus.potion));
       this.recalcBoosts();
       if (!quiet) this.say(`You drink the ${p.name.toLowerCase()}.`);
       else this.log(`You drink the ${p.name.toLowerCase()}.`);
@@ -2667,7 +2682,7 @@ export class EmberfallGame {
 
   /** Higher Prayer makes blessings cheaper: -0.5% drain per level. */
   get prayerDrainMultiplier(): number {
-    return 0.5 * (1 - this.skills.level(SkillId.Prayer) / 200);
+    return 0.5 * (1 - this.skills.level(SkillId.Prayer) / 200) * Math.max(0.2, 1 - this.houseBonus.prayerDrain);
   }
 
   /** Prayer points a second used by your active blessings of one kind, while they're in use. */
@@ -2766,6 +2781,252 @@ export class EmberfallGame {
     if (wasEmpty && this.prayerPoints > 0) this.recalcBoosts();
   }
 
+  // ================================================================== house (Construction)
+
+  /** -1 until you buy the shack, then an index into HouseTiers. */
+  houseTier = -1;
+  readonly houseRooms: { room: string; builds: Record<string, number> }[] = [];
+  altarGraceLeft = 0;
+  altarGraceTier = 0;
+  /** Pray at the altar again by itself when its grace runs out (if you can reach it and have a blessing on). */
+  autoAltar = true;
+  private houseBonus = EmberfallGame.emptyHouseBonus();
+  /** Bank slots the strongbox has added so far. */
+  private houseBankSlots = 0;
+
+  private static emptyHouseBonus() {
+    return {
+      stats: new Array<number>(PassiveStatCount).fill(0), skillSpeed: new Array<number>(SkillCount).fill(0),
+      skillXp: new Array<number>(SkillCount).fill(0), travel: 0, potion: 0, prayerDrain: 0, growth: 0, bank: 0, altar: 0, portal: false,
+    };
+  }
+
+  get hasHouse(): boolean {
+    return this.houseTier >= 0;
+  }
+
+  get houseTierDef(): HouseTierDef | null {
+    return this.hasHouse ? HouseTiers[this.houseTier] : null;
+  }
+
+  get nextHouseTier(): HouseTierDef | null {
+    return HouseTiers[this.houseTier + 1] ?? null;
+  }
+
+  get roomSlots(): number {
+    return this.houseTierDef?.rooms ?? 0;
+  }
+
+  roomDef(id: string): RoomDef | null {
+    return Rooms.find(r => r.id === id) ?? null;
+  }
+
+  /** The house's combined bonuses (read-only view for the UI). */
+  get houseBonuses(): Readonly<ReturnType<typeof EmberfallGame.emptyHouseBonus>> {
+    return this.houseBonus;
+  }
+
+  /** Why you can't pay for a build (level, gold, materials in the bank), or null. */
+  buildCostProblem(cost: BuildCost): string | null {
+    if (this.skills.level(SkillId.Construction) < cost.level) return `Needs Construction ${cost.level}.`;
+    if (this.gold < cost.gold) return `Needs ${fmt(cost.gold)} gold.`;
+    const missing = cost.materials.filter(m => this.bank.count(m.itemId) < m.count);
+    if (missing.length) return "Needs " + missing.map(m => `${m.count - this.bank.count(m.itemId)} more ${this.def(m.itemId)?.name.toLowerCase() ?? m.itemId}`).join(", ") + ".";
+    return null;
+  }
+
+  private payBuild(cost: BuildCost): void {
+    this.gold -= cost.gold;
+    for (const m of cost.materials) this.bank.remove(m.itemId, m.count);
+    if (cost.xp > 0) this.gainSkillXp(SkillId.Construction, cost.xp);
+  }
+
+  houseProblem(): string | null {
+    const next = this.nextHouseTier;
+    if (!next) return "Your keep can't get any grander.";
+    return this.buildCostProblem(next);
+  }
+
+  /** Buys the shack, or upgrades the house to its next tier. */
+  upgradeHouse(): boolean {
+    const problem = this.houseProblem();
+    if (problem) {
+      this.say(problem);
+      return false;
+    }
+    const next = this.nextHouseTier!;
+    this.payBuild(next);
+    this.houseTier++;
+    this.say(this.houseTier === 0 ? `You buy a ${next.name.toLowerCase()} in Ashfield. It's yours now, leaks and all.`
+      : `Your house is now a ${next.name.toLowerCase()}, with room for ${next.rooms} rooms.`);
+    this.touch();
+    return true;
+  }
+
+  roomProblem(id: string): string | null {
+    const r = this.roomDef(id);
+    if (!r) return "Unknown room.";
+    if (!this.hasHouse) return "Buy a house first.";
+    if (this.houseRooms.some(x => x.room === id)) return "You already have one.";
+    if (this.houseRooms.length >= this.roomSlots) return "No free room space. Upgrade your house or tear a room down.";
+    return this.buildCostProblem(r);
+  }
+
+  buildRoom(id: string): boolean {
+    const problem = this.roomProblem(id);
+    if (problem) {
+      this.say(problem);
+      return false;
+    }
+    const r = this.roomDef(id)!;
+    this.payBuild(r);
+    this.houseRooms.push({ room: id, builds: {} });
+    this.say(`You build a ${r.name.toLowerCase()}. Now furnish it.`);
+    this.touch();
+    return true;
+  }
+
+  /** Tears a room down. Its builds and their bonuses are lost (nothing is refunded). */
+  demolishRoom(index: number): boolean {
+    const r = this.houseRooms[index];
+    if (!r) return false;
+    this.houseRooms.splice(index, 1);
+    this.recalcHouse(true);
+    this.say(`You tear down the ${this.roomDef(r.room)?.name.toLowerCase() ?? "room"}.`);
+    this.touch();
+    return true;
+  }
+
+  /** Tiers built of a hotspot in a room (0 = nothing yet). */
+  builtTier(index: number, hotspotId: string): number {
+    return this.houseRooms[index]?.builds[hotspotId] ?? 0;
+  }
+
+  hotspotDef(index: number, hotspotId: string): HotspotDef | null {
+    const r = this.houseRooms[index];
+    return r ? this.roomDef(r.room)?.hotspots.find(h => h.id === hotspotId) ?? null : null;
+  }
+
+  nextBuild(index: number, hotspotId: string): BuildTierDef | null {
+    return this.hotspotDef(index, hotspotId)?.tiers[this.builtTier(index, hotspotId)] ?? null;
+  }
+
+  buildProblem(index: number, hotspotId: string): string | null {
+    const next = this.nextBuild(index, hotspotId);
+    if (!next) return this.hotspotDef(index, hotspotId) ? "Fully built." : "Nothing to build there.";
+    return this.buildCostProblem(next);
+  }
+
+  /** Builds (or upgrades) a piece of furniture in one of your rooms. */
+  build(index: number, hotspotId: string): boolean {
+    const problem = this.buildProblem(index, hotspotId);
+    if (problem) {
+      this.say(problem);
+      return false;
+    }
+    const next = this.nextBuild(index, hotspotId)!;
+    this.payBuild(next);
+    this.houseRooms[index].builds[hotspotId] = this.builtTier(index, hotspotId) + 1;
+    this.recalcHouse(true);
+    this.say(`You build a ${next.name.toLowerCase()}.`);
+    this.touch();
+    return true;
+  }
+
+  /** Adds up every build's bonus. Strongbox slots are added to (or taken from) the bank. */
+  private recalcHouse(adjustBank: boolean): void {
+    const b = EmberfallGame.emptyHouseBonus();
+    for (const r of this.houseRooms) {
+      const room = this.roomDef(r.room);
+      for (const h of room?.hotspots ?? []) {
+        const tier = r.builds[h.id] ?? 0;
+        for (const x of tier > 0 ? h.tiers[tier - 1].bonuses : []) {
+          switch (x.kind) {
+            case "stat": b.stats[x.stat] += x.value; break;
+            case "skillSpeed": b.skillSpeed[x.skill] += x.value; break;
+            case "skillXp": b.skillXp[x.skill] += x.value; break;
+            case "travel": b.travel += x.value; break;
+            case "potion": b.potion += x.value; break;
+            case "prayerDrain": b.prayerDrain += x.value; break;
+            case "growth": b.growth += x.value; break;
+            case "bank": b.bank += x.value; break;
+            case "altar": b.altar = Math.max(b.altar, x.value); break;
+            case "portal": b.portal = true; break;
+          }
+        }
+      }
+    }
+    this.houseBonus = b;
+    if (adjustBank) this.bank.capacity = Math.max(Bank.DefaultCapacity, this.bank.capacity + b.bank - this.houseBankSlots);
+    this.houseBankSlots = b.bank;
+    this.recalcBoosts();
+  }
+
+  private loadHouse(h: SaveData["house"]): void {
+    this.houseRooms.length = 0;
+    this.houseTier = h ? clamp(Math.floor(h.tier), -1, HouseTiers.length - 1) : -1;
+    for (const r of h?.rooms ?? []) {
+      const room = this.roomDef(r.room);
+      if (!room || this.houseRooms.some(x => x.room === r.room) || this.houseRooms.length >= this.roomSlots) continue;
+      const builds: Record<string, number> = {};
+      for (const hs of room.hotspots) {
+        const t = Math.floor(r.builds?.[hs.id] ?? 0);
+        if (t > 0) builds[hs.id] = Math.min(t, hs.tiers.length);
+      }
+      this.houseRooms.push({ room: r.room, builds });
+    }
+    this.altarGraceLeft = Math.max(0, h?.graceLeft ?? 0);
+    this.altarGraceTier = clamp(h?.graceTier ?? 0, 0, 5);
+    this.autoAltar = h?.autoAltar ?? true;
+    this.recalcHouse(false); // the saved bank capacity already includes strongbox slots
+  }
+
+  get altarTier(): number {
+    return this.houseBonus.altar;
+  }
+
+  /** Why you can't pray at your altar right now, or null. */
+  altarProblem(): string | null {
+    if (this.altarTier <= 0) return "Build an altar in a chapel first.";
+    if (this.isTraveling) return "You're on the road.";
+    if (!this.houseBonus.portal && this.region.id !== HouseRegion) return "Your house is in Ashfield Outskirts. Go home, or build a portal focus to reach it from anywhere.";
+    if (this.altarGraceLeft > 0) return `The altar's grace is still on you (${formatDuration(this.altarGraceLeft)} left).`;
+    return null;
+  }
+
+  /** Refills prayer and strengthens your blessings for a while. */
+  prayAtAltar(quiet = false): boolean {
+    const problem = this.altarProblem();
+    if (problem) {
+      if (!quiet) this.say(problem);
+      return false;
+    }
+    const tier = this.altarTier;
+    this.prayerPoints = this.maxPrayer;
+    this.altarGraceTier = tier;
+    this.altarGraceLeft = Altar.minutes(tier) * 60;
+    this.recalcBoosts();
+    const text = `You pray at your altar. Prayer restored, and your blessings are ${Math.round(Altar.boost(tier) * 100)}% stronger for ${Altar.minutes(tier)} minutes.`;
+    if (quiet) this.log(text);
+    else this.say(text);
+    this.touch();
+    return true;
+  }
+
+  setAutoAltar(on: boolean): void {
+    this.autoAltar = on;
+    this.touch();
+  }
+
+  private tickAltar(seconds: number): void {
+    if (this.altarGraceLeft > 0) {
+      this.altarGraceLeft = Math.max(0, this.altarGraceLeft - seconds);
+      if (this.altarGraceLeft > 0) return;
+      this.recalcBoosts();
+    }
+    if (this.autoAltar && this.activeBlessings.size > 0 && this.altarTier > 0) this.prayAtAltar(true);
+  }
+
   // ================================================================== imbuing (the Sigilcraft altar)
 
   /** The plain piece an item was made from (itself if it isn't imbued), if it can go on the altar. */
@@ -2847,7 +3108,7 @@ export class EmberfallGame {
 
   /** Luck and Agility make things grow faster. */
   get farmingSpeed(): number {
-    return this.skillSpeed(SkillId.Farming);
+    return this.skillSpeed(SkillId.Farming) * (1 + this.houseBonus.growth);
   }
 
   /** Chance a ready crop is diseased: 30% at the seed's level, falling to 0 over 40 levels. */
@@ -2960,7 +3221,7 @@ export class EmberfallGame {
 
   /** XP outside the activity loop (farming), with the usual multipliers and level-up messages. */
   private gainSkillXp(skill: SkillId, baseXp: number): void {
-    const xp = baseXp * this.xpMultiplier;
+    const xp = baseXp * (this.xpMultiplier + this.houseBonus.skillXp[skill]);
     const levels = this.skills.addXp(skill, xp);
     this.onXpGained.emit(skill, xp);
     if (levels > 0) this.say(`Level up! ${SkillInfo.name(skill)} is now level ${this.skills.level(skill)}.`);
@@ -3194,6 +3455,10 @@ export class EmberfallGame {
     save.prayerPoints = this.prayerPoints;
     save.blessings = [...this.activeBlessings];
     save.autoOffer = this.autoOffer;
+    save.house = {
+      tier: this.houseTier, rooms: this.houseRooms.map(r => ({ room: r.room, builds: { ...r.builds } })),
+      graceLeft: this.altarGraceLeft, graceTier: this.altarGraceTier, autoAltar: this.autoAltar,
+    };
     save.bonfireLeft = this.bonfireLeft;
     save.patches = this.patches.map(p => ({ seedId: p.seedId, growLeft: p.growLeft, auto: p.auto }));
     save.guild = this.guild ? this.guild.id : null;
@@ -3281,6 +3546,7 @@ export class EmberfallGame {
     this.activeBlessings.clear();
     for (const id of save.blessings ?? []) if (this.blessingDef(id) && this.activeBlessings.size < this.blessingSlots) this.activeBlessings.add(id);
     this.autoOffer = save.autoOffer ?? true;
+    this.loadHouse(save.house);
     this.prayerPoints = clamp(save.prayerPoints ?? this.maxPrayer, 0, this.maxPrayer);
     this.bonfireLeft = Math.max(0, save.bonfireLeft ?? 0);
     if (version < 10) {
