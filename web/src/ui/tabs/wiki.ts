@@ -1,8 +1,9 @@
 import { AbilityInfo, AllAbilities, AllSkills, FailKind, SkillCategory, SkillId, SkillInfo, XpTable } from "../../core/basics";
 import { CombatStyles, Dice } from "../../core/combat";
-import { BoneXp, EliteChance, EliteUnlockKills, GatherLimits, PatchTypes, describeMod } from "../../core/expansion";
+import { BonePrayer, BoneXp, EliteChance, EliteUnlockKills, GatherLimits, PatchTypes, describeMod } from "../../core/expansion";
 import { FeatCategories, FeatInfo } from "../../core/feats";
 import { formatDuration } from "../../core/game";
+import { ImbueEffects, imbueCost } from "../../core/jewellery";
 import { Bank } from "../../core/containers";
 import { ContainerInfo, WorkerInfo } from "../../core/storage";
 import type { App, Tab } from "../app";
@@ -138,7 +139,7 @@ export class WikiTab implements Tab {
       h("Failure"),
       p("Most methods can fail. The chance is highest at the method's level requirement and falls to nothing over the next 30 to 40 levels (Luck shaves a little off). A failed gather wastes the time; failed production ruins its inputs (burnt fish, cracked ingots); a fire that fizzles keeps its log; a caught thief is stunned for 3 seconds and hurt; an Agility fall hurts. Failures give no XP. Each method shows its current fail chance on the Skills tab."),
       h("Gathering"),
-      p("Mining, Woodcutting, Fishing and Hunter put everything they gather into that skill's storage box, and stop when it's full until you bank it. They also have an hourly gathering limit (see Gathering limits)."),
+      p("Mining, Woodcutting, Fishing and Hunter put everything they gather into that skill's storage box, and stop when it's full until you bank it. They also have a gathering limit that refills every 20 minutes (see Gathering limits). Farming has no limit."),
       h("Recipe tabs"),
       p("Production skills sort their recipes into tabs, such as Smelting, Bronze equipment and Iron equipment for Smithing."),
     ]);
@@ -156,7 +157,7 @@ export class WikiTab implements Tab {
           return out;
         }
         const limit = GatherLimits[skill];
-        if (limit !== undefined) out.push(p(`Gathering limit: ${limit} + 3 per level items an hour, outside guilds.`));
+        if (limit !== undefined) out.push(p(`Gathering limit: ${limit} + 3 per level items, refilling every 20 minutes, outside guilds.`));
         const acts = c.activities.forSkill(skill);
         out.push(table(["Method", "Level", "XP", "Time", "Fails", "Uses", "Gives", "Where"], acts.map(a => [
           a.name + (a.group ? ` (${a.group})` : ""), a.level, a.xp, a.seconds.toFixed(1) + "s",
@@ -186,8 +187,8 @@ export class WikiTab implements Tab {
       ])),
     ]);
     this.add("World", "limits", "Gathering limits", () => [
-      p("The spots in a region only give up so much. Each gathering skill has an hourly limit: once you've gathered that many items, gathering pauses until the spots recover. They refill continuously at the hourly rate, online or offline. Failed attempts don't count."),
-      table(["Skill", "Limit an hour (outside guilds)", "At level 99"], Object.entries(GatherLimits).map(([k, v]) => [SkillInfo.name(Number(k) as SkillId), `${v} + 3 per level`, v! + 297])),
+      p("The spots in a region only give up so much. Mining, Woodcutting, Fishing and Hunter each have a limit: once you've gathered that many items, gathering pauses until the spots recover. The limit refills steadily and is full again 20 minutes after it runs dry, online or offline. Failed attempts don't count. Farming has no limit."),
+      table(["Skill", "Limit per 20 minutes (outside guilds)", "At level 99"], Object.entries(GatherLimits).map(([k, v]) => [SkillInfo.name(Number(k) as SkillId), `${v} + 3 per level`, v! + 297])),
       p("Guilds triple the limit and expert areas multiply it by five, with their own separate pool."),
     ]);
 
@@ -228,13 +229,23 @@ export class WikiTab implements Tab {
       ])),
     ]);
     this.add("Combat", "spells", "Spells and sigils", () => [
-      p("Wield a staff to fight with magic. Pick a spell on the Combat tab. Every spell except Ember Bolt costs mana and uses one sigil from your bank per cast; without either, you cast Ember Bolt instead. Make sigils with Sigilcraft from mined sigilstone."),
+      p("Wield a staff to fight with magic. Pick a spell on the Combat tab. Every cast uses one sigil from your bank, and every spell but Ember Bolt costs mana too. If you can't afford your chosen spell you cast Ember Bolt (arcane sigils) instead, and when you run out of those you stop fighting. New characters start with 200 arcane sigils. Make more with Sigilcraft from mined sigilstone."),
       table(["Spell", "Magic", "Mana", "Damage", "Sigil"], c.spells.all.map(s => [s.name, s.level, s.mana, s.damageText(), s.sigil ? name(s.sigil) : "-"])),
+    ]);
+    this.add("Combat", "ammo", "Arrows, sigils and saving them", () => [
+      p("Every arrow you shoot and every sigil a spell uses is gone. Wear a quiver (made with Fletching) or a sigil mantle (made with Sigilcraft) in your cape slot for a chance that each one isn't used up. The Archery and Magic mastery cloaks save the most. Only one cape at a time, so a mastery cloak from another skill saves nothing."),
+      table(["Cape", "Made with", "Wear", "Saves"], c.items.all.filter(d => d.ammoSave > 0).map(d => {
+        const recipe = c.activities.all.find(x => x.outputs.some(o => o.itemId === d.id));
+        return [d.name, recipe ? `${SkillInfo.name(recipe.skill)} ${recipe.level}` : "Level 99 cloak", `${SkillInfo.name(d.requiredSkill)} ${d.requiredSkillLevel}`, Math.round(d.ammoSave * 100) + "%"];
+      })),
     ]);
     this.add("Combat", "prayer", "Prayer and blessings", () => [
       p(`Monsters drop bones. Bury them anywhere, or offer them at the Ashfield chapel shrine (Prayer 10) for 3.5x the XP. Bone XP: ${Object.entries(BoneXp).map(([k, v]) => `${name(k)} ${v}`).join(", ")}.`),
-      p("Your prayer points are 10 + your Prayer level. Switch blessings on from the Combat tab. They drain points every second you're fighting, and work while you have points. Points come back out of combat (one every 4 seconds) or from prayer restore potions."),
-      table(["Blessing", "Prayer", "Drain per second", "Effect"], c.blessings.map(b => [b.name, b.level, b.drain, b.mods.map(m => describeMod(m)).join(", ")])),
+      p("Blessings are passive auras. Switch them on from the Combat tab or the Prayer skill page. You can keep one on at Prayer 1, plus one more every 20 levels (five at Prayer 80)."),
+      p("Your prayer points are 10 + your Prayer level. Combat blessings only use points while you fight, and skilling blessings only while you train a non-combat skill (not while a full box or empty spots have paused you). The higher your Prayer, the less they use: half the listed rate at level 1, a quarter at 99."),
+      p("When prayer drops below 30%, it tops itself up from your bank: first any prayer potion you've ticked Keep up, then bones, cheapest first (if \"Offer bones\" is ticked). Each bone offered this way gives its normal burying XP, so keeping blessings on trains Prayer, online or offline. Prayer also comes back slowly while you rest (no activity): a point every 4 seconds."),
+      table(["Bones", "Prayer restored", "Prayer XP"], Object.entries(BonePrayer).map(([k, v]) => [name(k), v, BoneXp[k] ?? 0])),
+      table(["Blessing", "Prayer", "When", "Drain per second (before level)", "Effect"], c.blessings.map(b => [b.name, b.level, b.context === "combat" ? "Combat" : "Skilling", b.drain, b.mods.map(m => describeMod(m)).join(", ")])),
     ]);
     this.add("Combat", "potions", "Potions", () => [
       p("Brew potions with Herblore from a herb, a vial (shaped from clay with Crafting) and usually a Hunter ingredient. Effect potions last 5 minutes; tick Keep up on the Combat tab to re-drink one whenever it runs out. Healing draughts are eaten automatically like food."),
@@ -242,6 +253,16 @@ export class WikiTab implements Tab {
         x.name, x.level, [name(x.herb), "vial", x.secondary ? name(x.secondary) : ""].filter(y => y).join(", "),
         x.heals > 0 ? `Heals ${x.heals}` : x.prayer > 0 ? "Restores 25% prayer + 5" : x.mods.map(m => describeMod(m)).join(", ") + (x.context === "skilling" ? " (skilling)" : ""),
       ])),
+    ]);
+
+    this.add("Combat", "imbuing", "Jewellery and imbuing", () => [
+      p("Crafting makes rings, amulets and pocket charms from a bar and (usually) a cut gem, in three settings: gold, moonsilver (+1 to every bonus) and emberheart (+2). Each setting has its own recipe tab."),
+      p(`On the Sigilcraft skill page, the altar imbues a ring, amulet or charm from your bank with one random effect out of ${ImbueEffects.length}. Re-rolling an imbued piece costs the same and always lands on a different effect. Imbue power is the gem's tier (2 for plain pieces), +2 in moonsilver and +4 in emberheart; it sets the cost and the strength.`),
+      table(["Name", "Effect at power 11", "Per point of power"], ImbueEffects.map(e => [e.title, describeMod({ stat: e.stat, value: e.perPower * 11 }), `+${(e.perPower * 100).toFixed(1)}%`])),
+      table(["Power", "Sigilcraft", "Sigils", "Gold", "XP"], [2, 3, 4, 5, 6, 7, 8, 9, 10, 11].map(pw => {
+        const k = imbueCost(pw);
+        return [pw, k.level, `${k.sigils} ${name(k.sigil)}`, fmt(k.gold), fmt(k.xp)];
+      })),
     ]);
 
     // ---------------------------------------------------------------- economy

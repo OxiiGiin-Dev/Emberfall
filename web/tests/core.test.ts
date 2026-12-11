@@ -1026,17 +1026,52 @@ describe("expansion: skills, failures, elites", () => {
     expect(game.toHit(CombatStyle.Melee)).toBe(hit);
   });
 
-  test("spells use sigils, and fall back to Ember Bolt without them", () => {
+  test("spells use sigils, fall back to Ember Bolt, and stop when there are none", () => {
     const game = newGame();
     wield(game, "birch_staff");
-    game.skills.addXp(SkillId.Magic, XpTable.xpForLevel(10));
-    expect(game.selectSpell("arcane_darts")).toBe(true);
+    game.skills.addXp(SkillId.Magic, XpTable.xpForLevel(22));
+    expect(game.selectSpell("frost_lance")).toBe(true);
     expect(game.activeSpell!.id).toBe("ember_bolt");
-    game.bank.add("arcane_sigil", 3);
-    expect(game.activeSpell!.id).toBe("arcane_darts");
+    game.bank.add("frost_sigil", 3);
+    expect(game.activeSpell!.id).toBe("frost_lance");
+    // New characters start with arcane sigils for Ember Bolt.
+    const arcane = game.bank.count("arcane_sigil");
+    expect(arcane).toBe(200);
+    game.bank.remove("arcane_sigil", arcane - 5);
     expect(game.startCombat("field_rat")).toBe(true);
-    game.tick(60);
+    game.tick(600);
+    expect(game.bank.count("frost_sigil")).toBe(0);
     expect(game.bank.count("arcane_sigil")).toBe(0);
+    expect(game.inCombat).toBe(false);
+    expect(game.activeSpell).toBeNull();
+    expect(game.startCombat("field_rat")).toBe(false);
+  });
+
+  test("quivers and sigil mantles save ammo; the mastery cloaks save more", () => {
+    const quiver = content.items.get("drakescale_quiver")!;
+    expect(quiver.slot).toBe(EquipSlot.Cape);
+    expect(quiver.ammoSave).toBe(0.5);
+    expect(content.items.get("cape_magic")!.ammoSave).toBe(0.6);
+    expect(content.activities.get("weave_arcane_mantle")!.skill).toBe(SkillId.Sigilcraft);
+    expect(content.activities.get("fletch_hide_quiver")!.group).toBe("Quivers");
+
+    const shoot = (cape: string | null) => {
+      const game = newGame(7);
+      game.skills.addXp(SkillId.Archery, XpTable.xpForLevel(99));
+      game.skills.addXp(SkillId.Vitality, XpTable.xpForLevel(60));
+      game.bank.add("cooked_perch", 200);
+      wield(game, "birch_shortbow");
+      wield(game, "bronze_arrows", 1000);
+      if (cape) wield(game, cape);
+      expect(game.startCombat("field_rat")).toBe(true);
+      game.tick(600);
+      return { used: 1000 - game.equipment.getStack(EquipSlot.Ammo).count, saved: game.ammoSaved };
+    };
+    const plain = shoot(null);
+    expect(plain.saved).toBe(0);
+    const caped = shoot("cape_archery");
+    expect(caped.saved / (caped.saved + caped.used)).toBeGreaterThan(0.5);
+    expect(caped.saved / (caped.saved + caped.used)).toBeLessThan(0.7);
   });
 
   test("prayer: bones drop, bury for XP, and blessings drain points in combat", () => {
@@ -1111,7 +1146,7 @@ describe("bank, limits, guilds, recipes, challenges", () => {
     expect(loaded.bank.capacity).toBeGreaterThanOrEqual(100);
   });
 
-  test("gathering stops at the hourly limit and refills over time", () => {
+  test("gathering stops at the limit and refills over 20 minutes", () => {
     const game = newGame(5);
     box(game, SkillId.Mining).tier = 10;
     const limit = game.gatherLimit(SkillId.Mining);
@@ -1123,9 +1158,9 @@ describe("bank, limits, guilds, recipes, challenges", () => {
     expect(game.pauseReason).toContain("gathered all you can");
     const mined = box(game, SkillId.Mining).total;
     const nowLimit = game.gatherLimit(SkillId.Mining);
-    game.tick(600);
+    game.tick(200);
     expect(box(game, SkillId.Mining).total).toBeGreaterThan(mined);
-    // Ten minutes refills a sixth of the hourly limit (double hauls can add a little more).
+    // A sixth of the 20-minute window refills a sixth of the limit (double hauls can add a little more).
     expect(box(game, SkillId.Mining).total - mined).toBeLessThanOrEqual(Math.ceil(nowLimit / 6) * 1.5);
   });
 
@@ -1194,5 +1229,80 @@ describe("bank, limits, guilds, recipes, challenges", () => {
   test("the new quests are all valid", () => {
     expect(content.quests.all.length).toBeGreaterThanOrEqual(30);
     for (const q of content.quests.all) expect(content.regions.byDisplayName(q.area)).not.toBeNull();
+  });
+});
+
+describe("jewellery, imbuing and prayer devotion", () => {
+  test("farming has no gathering limit", () => {
+    const game = newGame();
+    expect(game.hasGatherLimit(SkillId.Farming)).toBe(false);
+    expect(game.hasGatherLimit(SkillId.Mining)).toBe(true);
+  });
+
+  test("there are charms and moonsilver and emberheart settings, in their own recipe tabs", () => {
+    for (const id of ["gold_charm", "lapis_charm", "moonsilver_ring", "moonsilver_garnet_amulet", "emberheart_sunstone_ring", "emberheart_opal_charm"])
+      expect(content.items.get(id)).toBeTruthy();
+    expect(content.activities.get("craft_moonsilver_garnet_amulet")!.group).toBe("Moonsilver jewellery");
+    expect(content.activities.get("craft_lapis_charm")!.group).toBe("Gold jewellery");
+    expect(content.items.get("emberheart_sunstone_ring")!.bonus(Ability.Strength)).toBe(4);
+  });
+
+  test("imbuing rolls a random effect, re-rolls to a different one, and the effect works when worn", () => {
+    const game = newGame(3);
+    game.gold = 100000;
+    game.bank.add("garnet_ring", 1);
+    const cost = game.imbueCostFor("garnet_ring")!;
+    expect(cost.sigil).toBe("frost_sigil");
+    game.bank.add("frost_sigil", 500);
+    expect(game.imbueProblem("garnet_ring")).toContain("Sigilcraft");
+    game.skills.addXp(SkillId.Sigilcraft, XpTable.xpForLevel(40));
+    expect(game.imbueProblem("garnet_ring")).toBeNull();
+    const first = game.imbue("garnet_ring")!;
+    expect(first).toContain("garnet_ring__");
+    expect(game.bank.count("garnet_ring")).toBe(0);
+    expect(game.bank.count(first)).toBe(1);
+    expect(game.bank.count("frost_sigil")).toBe(500 - cost.sigils);
+    const second = game.imbue(first)!;
+    expect(second).not.toBe(first);
+    expect(game.def(second)!.imbueOf).toBe("garnet_ring");
+
+    const swift = "garnet_ring__swift";
+    game.character.addXp(XpTable.xpForLevel(40));
+    game.bank.add(swift, 1);
+    const before = game.passive(PassiveStat.AttackSpeed);
+    expect(game.equipItem(swift)).toBe(true);
+    expect(game.passive(PassiveStat.AttackSpeed)).toBeCloseTo(before + 0.05, 5);
+    expect(game.unequip(EquipSlot.Ring)).toBe(true);
+    expect(game.passive(PassiveStat.AttackSpeed)).toBeCloseTo(before, 5);
+  });
+
+  test("blessing slots grow with Prayer", () => {
+    const game = newGame();
+    expect(game.blessingSlots).toBe(1);
+    expect(game.toggleBlessing("thick_skin")).toBe(true);
+    game.skills.addXp(SkillId.Prayer, XpTable.xpForLevel(10));
+    expect(game.toggleBlessing("steady_hands")).toBe(false);
+    game.skills.addXp(SkillId.Prayer, XpTable.xpForLevel(40));
+    expect(game.blessingSlots).toBe(3);
+    expect(game.toggleBlessing("steady_hands")).toBe(true);
+  });
+
+  test("skilling blessings drain only while skilling, and bones are offered automatically", () => {
+    const game = newGame();
+    game.skills.addXp(SkillId.Prayer, XpTable.xpForLevel(20));
+    expect(game.toggleBlessing("earthly_bounty")).toBe(true);
+    game.prayerPoints = game.maxPrayer;
+    const full = game.prayerPoints;
+    game.tick(120);
+    expect(game.prayerPoints).toBe(full);
+    game.bank.add("bones", 50);
+    const xp = game.skills.getXp(SkillId.Prayer);
+    game.bank.add("birch_logs", 1000);
+    expect(game.startActivity("fletch_shafts")).toBe(true);
+    game.tick(1800);
+    expect(game.bank.count("bones")).toBeLessThan(50);
+    expect(game.bonesOffered).toBeGreaterThan(0);
+    expect(game.skills.getXp(SkillId.Prayer)).toBeGreaterThan(xp);
+    expect(game.prayerPoints).toBeGreaterThan(0);
   });
 });

@@ -1019,7 +1019,7 @@ export interface Metal {
   xpPerBar: number;
 }
 
-interface Gem {
+export interface Gem {
   key: string;
   name: string;
   tier: number;
@@ -1034,7 +1034,7 @@ interface Gem {
   amuletAbilityB: Ability;
 }
 
-const Gems: readonly Gem[] = [
+export const Gems: readonly Gem[] = [
   { key: "lapis", name: "Lapis", tier: 3, cutLevel: 1, cutXp: 48, value: 60, weight: 50, ringAbility: Ability.Wisdom, ringBonus: 1, amuletAbilityA: Ability.Intelligence, amuletAbilityB: Ability.Wisdom },
   { key: "jade", name: "Jade", tier: 4, cutLevel: 20, cutXp: 66, value: 120, weight: 30, ringAbility: Ability.Perception, ringBonus: 1, amuletAbilityA: Ability.Dexterity, amuletAbilityB: Ability.Agility },
   { key: "garnet", name: "Garnet", tier: 5, cutLevel: 35, cutXp: 84, value: 250, weight: 15, ringAbility: Ability.Strength, ringBonus: 1, amuletAbilityA: Ability.Strength, amuletAbilityB: Ability.Endurance },

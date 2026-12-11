@@ -11,7 +11,8 @@ import {
 import { Bank, Equipment, Toolbelt } from "./containers";
 import { GameContent, migrateItemId } from "./content";
 import { ActiveSkillDef, ActiveSkillTrigger, ActiveSkills, FeatDef, FeatInfo, FeatSet, PassiveStat, PassiveStatCount } from "./feats";
-import { BlessingDef, EliteChance, EliteUnlockKills, GatherLimits, PatchType, PatchTypes, PotionDef, SeedDef } from "./expansion";
+import { ImbueCost, ImbueEffects, imbueCost, imbuePower, imbuedId, isImbuable } from "./jewellery";
+import { BlessingDef, BonePrayer, BoneXp, EliteChance, EliteUnlockKills, GatherLimits, GatherWindowSeconds, PatchType, PatchTypes, PotionDef, SeedDef } from "./expansion";
 import { GuildDef, RegionDatabase, RegionDef } from "./regions";
 import { ChallengeDef, ChallengeKind, describeReward } from "./challenges";
 import { ContainerSave, CurrentSaveVersion, QuestSave, SaveData, WorkerSave, newSave } from "./save";
@@ -64,7 +65,6 @@ export class EmberfallGame {
   static readonly BaseGemChance = 1 / 60;
   /** Combat XP per point of damage: 25% to Vitality, the rest split by your training stance. */
   static readonly XpPerDamage = 16 / 3;
-  static readonly ArrowRecoverChance = 0.25;
   /** Share of max HP recovered after each kill. */
   static readonly HealOnKill = 0.10;
   static readonly VampiricShare = 0.08;
@@ -176,6 +176,7 @@ export class EmberfallGame {
     this.potionBuffs.clear();
     this.autoPotions.clear();
     this.activeBlessings.clear();
+    this.autoOffer = true;
     this.prayerPoints = this.maxPrayer;
     this.bonfireLeft = 0;
     for (const p of this.patches) Object.assign(p, { seedId: null, growLeft: 0, auto: true });
@@ -358,7 +359,7 @@ export class EmberfallGame {
     return this.guild && this.guild.skill === skill ? this.guild : null;
   }
 
-  /** Items an hour you can gather of a skill: a base for the skill plus 3 per level, times the guild's multiplier. */
+  /** Items you can gather of a skill per 20-minute window: a base for the skill plus 3 per level, times the guild's multiplier. */
   gatherLimit(skill: SkillId, guild: GuildDef | null = this.guildFor(skill)): number {
     const base = GatherLimits[skill];
     if (base === undefined) return Number.POSITIVE_INFINITY;
@@ -379,7 +380,7 @@ export class EmberfallGame {
   /** Seconds until there's at least one item to gather again. */
   poolRefillSeconds(skill: SkillId): number {
     const left = this.poolLeft(skill);
-    return left >= 1 ? 0 : ((1 - left) * 3600) / this.gatherLimit(skill);
+    return left >= 1 ? 0 : ((1 - left) * GatherWindowSeconds) / this.gatherLimit(skill);
   }
 
   private usePool(skill: SkillId): void {
@@ -388,13 +389,13 @@ export class EmberfallGame {
     this.pools.set(this.poolKey(skill, guild), this.poolLeft(skill, guild) - 1);
   }
 
-  /** Pools refill at their hourly limit; full pools are forgotten. */
+  /** Pools refill fully every 20 minutes; full pools are forgotten. */
   private tickPools(seconds: number): void {
     for (const [key, value] of [...this.pools]) {
       const [skillText, guildId] = key.split(":");
       const guild = guildId ? this.content.guilds.find(g => g.id === guildId) ?? null : null;
       const limit = this.gatherLimit(Number(skillText) as SkillId, guild);
-      const next = value + (limit * seconds) / 3600;
+      const next = value + (limit * seconds) / GatherWindowSeconds;
       if (next >= limit) this.pools.delete(key);
       else this.pools.set(key, next);
     }
@@ -537,7 +538,7 @@ export class EmberfallGame {
 
   private tickHere(deltaSeconds: number, workers: boolean): void {
     if (!this.inCombat) {
-      if (this.currentActivity && (this.hasSkillingSkill || this.autoPotions.size > 0 || this.potionBuffs.size > 0)) {
+      if (this.currentActivity && (this.hasSkillingSkill || this.autoPotions.size > 0 || this.potionBuffs.size > 0 || this.prayerDrainFor("skilling") > 0)) {
         // Small steps so skilling buffs and potions last the right time offline too.
         let left = deltaSeconds;
         while (left > 0 && this.currentActivity) {
@@ -545,6 +546,7 @@ export class EmberfallGame {
           this.tickActiveSkills(step);
           this.useSkillingSkills();
           this.keepPotionsUp("skilling");
+          if (!this.gatheringPaused) this.drainPrayer(step, "skilling");
           this.tickPlayer(step);
           left -= step;
         }
@@ -757,7 +759,18 @@ export class EmberfallGame {
 
   /** Total of a stat from your feats, running potions and active blessings. */
   passive(s: PassiveStat): number {
-    return this.feats.value(s) + this.boostTotals[s];
+    if (this.equipment.version !== this.gearVersion) this.recalcGear();
+    return this.feats.value(s) + this.boostTotals[s] + this.gearMods[s];
+  }
+
+  /** Stat bonuses from worn imbued jewellery, recomputed whenever equipment changes. */
+  private gearMods: number[] = new Array(PassiveStatCount).fill(0);
+  private gearVersion = -1;
+
+  private recalcGear(): void {
+    this.gearVersion = this.equipment.version;
+    this.gearMods.fill(0);
+    for (const d of this.equipment.worn()) for (const m of d.mods ?? []) this.gearMods[m.stat] += m.value;
   }
 
   passiveInt(s: PassiveStat): number {
@@ -1838,6 +1851,7 @@ export class EmberfallGame {
 
   private fightProblem(): string | null {
     if (this.style === CombatStyle.Ranged && this.equipment.isEmpty(EquipSlot.Ammo)) return "You need arrows in your ammo slot to fight with a bow.";
+    if (this.style === CombatStyle.Magic && !this.activeSpell) return "You need sigils in your bank to cast spells. Ember Bolt uses arcane sigils.";
     return null;
   }
 
@@ -1871,7 +1885,8 @@ export class EmberfallGame {
         this.outOfCombatRegen -= whole;
         this.playerHp = Math.min(this.maxHitpoints, this.playerHp + whole);
       }
-      this.restorePrayer(deltaSeconds / 4);
+      // Prayer only comes back by itself while you rest (no activity).
+      if (!this.currentActivity) this.restorePrayer(deltaSeconds / 4);
       return;
     }
 
@@ -1901,7 +1916,7 @@ export class EmberfallGame {
       remaining -= step;
       this.regenerate(step);
       this.tickPoison(step);
-      this.drainPrayer(step);
+      this.drainPrayer(step, "combat");
       if (!this.inCombat) break;
 
       if (this.playerTimer <= 0) {
@@ -2004,6 +2019,10 @@ export class EmberfallGame {
       this.stopCombat("You've run out of arrows. You retreat.");
       return;
     }
+    if (style === CombatStyle.Magic && !this.activeSpell) {
+      this.stopCombat("You've run out of sigils. You retreat.");
+      return;
+    }
     if (style === CombatStyle.Magic) this.castSpell();
     else this.weaponAttack(style, "", true);
     this.spiritualWeaponStrike();
@@ -2083,23 +2102,35 @@ export class EmberfallGame {
     this.dealDamage(CombatStyle.Magic, dmg);
   }
 
-  /** Uses one arrow (a quarter are recovered). False if the quiver is empty. */
+  /** Chance an arrow (Ranged) or sigil (Magic) isn't used up, from the cape you wear. */
+  ammoSaveChance(style: CombatStyle): number {
+    const cape = this.def(this.equipment.getStack(EquipSlot.Cape).itemId);
+    return cape && cape.ammoStyle === style ? cape.ammoSave : 0;
+  }
+
+  /** Arrows and sigils your cape has saved since you loaded the game. */
+  ammoSaved = 0;
+
+  /** Uses one arrow, unless your quiver saves it. False if the ammo slot is empty. */
   private spendArrow(): boolean {
     const ammo = this.equipment.getStack(EquipSlot.Ammo);
     if (isEmpty(ammo)) return false;
-    if (this.rng.nextDouble() >= EmberfallGame.ArrowRecoverChance) {
+    if (this.rng.nextDouble() < this.ammoSaveChance(CombatStyle.Ranged)) this.ammoSaved++;
+    else {
       const left = ammo.count - 1;
       this.equipment.set(EquipSlot.Ammo, left > 0 ? stack(ammo.itemId, left) : EmptyStack);
     }
     return true;
   }
 
-  /** The spell you'll cast: your chosen one if you know it and can afford it, otherwise the free cantrip. */
+  /** The spell you'll cast: your chosen one if you know it and can afford it, otherwise Ember Bolt. Null when you can't afford even that. */
   get activeSpell(): SpellDef | null {
+    const cantrip = this.content.spells.cantrip;
     let chosen = this.content.spells.get(this.selectedSpellId);
-    if (!chosen || this.skills.level(SkillId.Magic) < chosen.level) chosen = this.content.spells.cantrip;
-    if (chosen && this.mana < chosen.mana) chosen = this.content.spells.cantrip;
-    if (chosen && chosen.sigil && this.countAnywhere(chosen.sigil) <= 0) chosen = this.content.spells.cantrip;
+    if (!chosen || this.skills.level(SkillId.Magic) < chosen.level) chosen = cantrip;
+    if (chosen && this.mana < chosen.mana) chosen = cantrip;
+    if (chosen && chosen.sigil && this.countAnywhere(chosen.sigil) <= 0) chosen = cantrip;
+    if (chosen && chosen.sigil && this.countAnywhere(chosen.sigil) <= 0) return null;
     return chosen;
   }
 
@@ -2120,7 +2151,10 @@ export class EmberfallGame {
     const t = this.combatTarget!;
     if (!spell) return;
     this.mana -= spell.mana;
-    if (spell.sigil) this.consume(spell.sigil, 1);
+    if (spell.sigil) {
+      if (this.rng.nextDouble() < this.ammoSaveChance(CombatStyle.Magic)) this.ammoSaved++;
+      else this.consume(spell.sigil, 1);
+    }
 
     const attackBonus = this.toHit(CombatStyle.Magic) + this.buffAttackBonus();
     const flat = this.damageBonus(CombatStyle.Magic);
@@ -2606,10 +2640,7 @@ export class EmberfallGame {
     for (const id of this.autoPotions) {
       const p = this.potionDef(id);
       if (!p || p.heals > 0 || this.bank.count(id) <= 0) continue;
-      if (p.prayer > 0) {
-        if (context === "combat" && this.activeBlessings.size > 0 && this.prayerPoints < this.maxPrayer * 0.25) this.drinkPotion(id, true);
-        continue;
-      }
+      if (p.prayer > 0) continue; // drunk by refillPrayer when prayer runs low
       if (p.context === context && !this.potionBuffs.has(id)) this.drinkPotion(id, true);
     }
   }
@@ -2624,21 +2655,58 @@ export class EmberfallGame {
     return this.content.blessings.find(b => b.id === id) ?? null;
   }
 
-  /** Prayer points used per second in combat by your active blessings. */
-  get prayerDrain(): number {
-    let d = 0;
-    for (const id of this.activeBlessings) d += this.blessingDef(id)?.drain ?? 0;
-    return d;
+  /** Offer bones from the bank automatically when prayer runs low. */
+  autoOffer = true;
+  /** Bones offered automatically since the game loaded. */
+  bonesOffered = 0;
+
+  /** Blessings you can keep on at once: 1, plus 1 per 20 Prayer levels (5 at level 80). */
+  get blessingSlots(): number {
+    return Math.min(5, 1 + Math.floor(this.skills.level(SkillId.Prayer) / 20));
   }
 
-  /** Switches a blessing on or off. Null if it worked, otherwise why not. */
+  /** Higher Prayer makes blessings cheaper: -0.5% drain per level. */
+  get prayerDrainMultiplier(): number {
+    return 0.5 * (1 - this.skills.level(SkillId.Prayer) / 200);
+  }
+
+  /** Prayer points a second used by your active blessings of one kind, while they're in use. */
+  prayerDrainFor(context: "combat" | "skilling"): number {
+    let d = 0;
+    for (const id of this.activeBlessings) {
+      const b = this.blessingDef(id);
+      if (b && b.context === context) d += b.drain;
+    }
+    return d * this.prayerDrainMultiplier;
+  }
+
+  /** What your blessings are using right now. */
+  get prayerDrain(): number {
+    if (this.inCombat) return this.prayerDrainFor("combat");
+    if (this.currentActivity && !this.gatheringPaused) return this.prayerDrainFor("skilling");
+    return 0;
+  }
+
+  /** Why a blessing can't be switched on, or null. */
+  blessingProblem(id: string): string | null {
+    const b = this.blessingDef(id);
+    if (!b) return "Unknown blessing.";
+    if (this.activeBlessings.has(id)) return null;
+    if (this.skills.level(SkillId.Prayer) < b.level) return `${b.name} needs Prayer level ${b.level}.`;
+    if (this.activeBlessings.size >= this.blessingSlots)
+      return `You can keep ${this.blessingSlots} blessing${this.blessingSlots > 1 ? "s" : ""} on at Prayer ${this.skills.level(SkillId.Prayer)}. Switch one off first.`;
+    return null;
+  }
+
+  /** Switches a blessing on or off. */
   toggleBlessing(id: string): boolean {
     const b = this.blessingDef(id);
     if (!b) return false;
     if (this.activeBlessings.has(id)) this.activeBlessings.delete(id);
     else {
-      if (this.skills.level(SkillId.Prayer) < b.level) {
-        this.say(`${b.name} needs Prayer level ${b.level}.`);
+      const problem = this.blessingProblem(id);
+      if (problem) {
+        this.say(problem);
         return false;
       }
       this.activeBlessings.add(id);
@@ -2648,12 +2716,46 @@ export class EmberfallGame {
     return true;
   }
 
-  private drainPrayer(seconds: number): void {
-    if (this.activeBlessings.size === 0 || this.prayerPoints <= 0) return;
-    this.prayerPoints = Math.max(0, this.prayerPoints - this.prayerDrain * seconds);
+  setAutoOffer(on: boolean): void {
+    this.autoOffer = on;
+    this.touch();
+  }
+
+  /** Bones in the bank that can be offered, cheapest first. */
+  get offerableBones(): string[] {
+    return Object.keys(BonePrayer).filter(id => this.bank.count(id) > 0);
+  }
+
+  private drainPrayer(seconds: number, context: "combat" | "skilling"): void {
+    const d = this.prayerDrainFor(context);
+    if (d <= 0) return;
+    if (this.prayerPoints < this.maxPrayer * 0.3) this.refillPrayer();
+    if (this.prayerPoints <= 0) return;
+    this.prayerPoints = Math.max(0, this.prayerPoints - d * seconds);
+    if (this.prayerPoints < this.maxPrayer * 0.3) this.refillPrayer();
     if (this.prayerPoints <= 0) {
-      this.log("You've run out of prayer points. Your blessings fade until you rest or drink a prayer restore.");
+      this.log("You've run out of prayer points. Your blessings fade until you rest, offer bones or drink a prayer restore.");
       this.recalcBoosts();
+    }
+  }
+
+  /** Tops prayer up from the bank: kept-up prayer potions first, then bones (if auto-offer is on). */
+  private refillPrayer(): void {
+    const low = () => this.prayerPoints < this.maxPrayer * 0.3;
+    for (const id of this.autoPotions) {
+      if (!low()) return;
+      const p = this.potionDef(id);
+      if (p && p.prayer > 0 && this.bank.count(id) > 0) this.drinkPotion(id, true);
+    }
+    if (!this.autoOffer) return;
+    let guard = 0;
+    while (low() && guard++ < 20) {
+      const bone = this.offerableBones[0];
+      if (!bone) return;
+      this.bank.remove(bone, 1);
+      this.restorePrayer(BonePrayer[bone]);
+      this.bonesOffered++;
+      this.gainSkillXp(SkillId.Prayer, BoneXp[bone] ?? 0);
     }
   }
 
@@ -2662,6 +2764,61 @@ export class EmberfallGame {
     const wasEmpty = this.prayerPoints <= 0;
     this.prayerPoints = Math.min(this.maxPrayer, this.prayerPoints + points);
     if (wasEmpty && this.prayerPoints > 0) this.recalcBoosts();
+  }
+
+  // ================================================================== imbuing (the Sigilcraft altar)
+
+  /** The plain piece an item was made from (itself if it isn't imbued), if it can go on the altar. */
+  imbueBase(itemId: string): ItemDef | null {
+    const d = this.def(itemId);
+    if (!d || !isImbuable(d)) return null;
+    return d.imbueOf ? this.def(d.imbueOf) : d;
+  }
+
+  imbueCostFor(itemId: string): ImbueCost | null {
+    const base = this.imbueBase(itemId);
+    return base ? imbueCost(imbuePower(base)) : null;
+  }
+
+  /** Why you can't imbue (or re-roll) one of these from your bank right now, or null. */
+  imbueProblem(itemId: string): string | null {
+    const base = this.imbueBase(itemId);
+    const cost = this.imbueCostFor(itemId);
+    if (!base || !cost) return "Only rings, amulets and charms can be imbued.";
+    if (this.bank.count(itemId) <= 0) return "Put it in your bank first.";
+    if (this.skills.level(SkillId.Sigilcraft) < cost.level) return `Needs Sigilcraft ${cost.level}.`;
+    if (this.gold < cost.gold) return `Needs ${fmt(cost.gold)} gold.`;
+    if (this.bank.count(cost.sigil) < cost.sigils) return `Needs ${cost.sigils} ${this.def(cost.sigil)!.name.toLowerCase()}s.`;
+    return null;
+  }
+
+  /** Imbues a piece from the bank with a random effect (a different one, if it's already imbued). Returns the new item's id. */
+  imbue(itemId: string): string | null {
+    const problem = this.imbueProblem(itemId);
+    if (problem) {
+      this.say(problem);
+      return null;
+    }
+    const base = this.imbueBase(itemId)!;
+    const cost = this.imbueCostFor(itemId)!;
+    const current = this.def(itemId)!.imbueEffect;
+    const options = ImbueEffects.filter(e => e.id !== current);
+    const effect = options[this.rng.next(0, options.length)];
+    const newId = imbuedId(base.id, effect.id);
+    this.bank.remove(itemId, 1);
+    if (!this.bank.canAdd(newId, 1)) {
+      this.bank.add(itemId, 1);
+      this.say("Your bank is full. Make a slot free first.");
+      return null;
+    }
+    this.bank.add(newId, 1);
+    this.gold -= cost.gold;
+    this.bank.remove(cost.sigil, cost.sigils);
+    this.gainSkillXp(SkillId.Sigilcraft, cost.xp);
+    const made = this.def(newId)!;
+    this.say(`The altar flares. You now have a ${made.name}: ${made.description.split("Imbued: ")[1] ?? ""}`);
+    this.touch();
+    return newId;
   }
 
   // ================================================================== farming
@@ -3036,6 +3193,7 @@ export class EmberfallGame {
     save.autoPotions = [...this.autoPotions];
     save.prayerPoints = this.prayerPoints;
     save.blessings = [...this.activeBlessings];
+    save.autoOffer = this.autoOffer;
     save.bonfireLeft = this.bonfireLeft;
     save.patches = this.patches.map(p => ({ seedId: p.seedId, growLeft: p.growLeft, auto: p.auto }));
     save.guild = this.guild ? this.guild.id : null;
@@ -3121,7 +3279,8 @@ export class EmberfallGame {
     this.autoPotions.clear();
     for (const id of save.autoPotions ?? []) if (this.potionDef(id)) this.autoPotions.add(id);
     this.activeBlessings.clear();
-    for (const id of save.blessings ?? []) if (this.blessingDef(id)) this.activeBlessings.add(id);
+    for (const id of save.blessings ?? []) if (this.blessingDef(id) && this.activeBlessings.size < this.blessingSlots) this.activeBlessings.add(id);
+    this.autoOffer = save.autoOffer ?? true;
     this.prayerPoints = clamp(save.prayerPoints ?? this.maxPrayer, 0, this.maxPrayer);
     this.bonfireLeft = Math.max(0, save.bonfireLeft ?? 0);
     if (version < 10) {

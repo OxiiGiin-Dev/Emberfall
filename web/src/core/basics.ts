@@ -241,8 +241,8 @@ export const SkillInfo = {
       case SkillId.Farming: return "Plant seeds in your farm patches (Farm tab). They grow in real time, even offline. Disease ruins crops less as you level.";
       case SkillId.Herblore: return "Brew potions from herbs, vials and hunter ingredients: combat tonics, skilling brews, healing and prayer restores.";
       case SkillId.Firemaking: return "Burn logs. Each fire also warms you: +3% XP for 10 minutes.";
-      case SkillId.Sigilcraft: return "Inscribe sigilstone into spell sigils. Every spell except Ember Bolt uses one sigil per cast.";
-      case SkillId.Prayer: return "Bury or offer the bones monsters drop. Prayer levels unlock blessings you can keep up in combat while you have prayer points.";
+      case SkillId.Sigilcraft: return "Inscribe sigilstone into spell sigils (every spell uses one per cast), weave sigil mantles, and imbue jewellery at the altar.";
+      case SkillId.Prayer: return "Bury or offer the bones monsters drop. Prayer unlocks blessings for combat and skilling, and more blessing slots every 20 levels.";
       case SkillId.Attack: return "Melee accuracy. Raises your melee proficiency (attack rolls) and lets you wield better swords.";
       case SkillId.Strength: return "Melee power. Raises your melee damage.";
       case SkillId.Vitality: return "Your hit points: +5 maximum HP per level. Always gets 25% of the XP from every fight.";
@@ -422,6 +422,15 @@ export class ItemDef {
   requiredSkillLevel = 1;
   /** Extra Defense level needed (robes and leathers). 0 = none. */
   requiredDefenseLevel = 0;
+
+  /** Cape-slot items: chance that an arrow (Ranged) or sigil (Magic) isn't used up. */
+  ammoSave = 0;
+  ammoStyle = CombatStyle.None;
+  /** Stat bonuses while worn (imbued jewellery). Stats are PassiveStat values. */
+  mods: { stat: number; value: number }[] | null = null;
+  /** Imbued jewellery: the plain piece it was made from, and the effect it rolled. */
+  imbueOf = "";
+  imbueEffect = "";
 
   constructor(init?: Partial<ItemDef>) {
     if (init) Object.assign(this, init);

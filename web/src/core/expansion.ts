@@ -9,7 +9,8 @@ import type { GameContent } from "./content";
 import {
   Metals, Regions, a, bonus, breath, deliver, drain, drop, enrage, kill, makeBoss, multiattack, poison, reach, regenerate, stun, weaponDice,
 } from "./content";
-import { PassiveMod, PassiveStat } from "./feats";
+import { PassiveMod, PassiveStat, PassiveStats } from "./feats";
+import { addImbuedVariants, addJewelleryAndCapes } from "./jewellery";
 
 // ---------------------------------------------------------------------------- definitions
 
@@ -90,10 +91,17 @@ export interface BlessingDef {
   id: string;
   name: string;
   level: number;
-  /** Prayer points drained per second in combat. */
+  /** Prayer points drained per second while in use (before Prayer level makes it cheaper). */
   drain: number;
   mods: PassiveMod[];
+  /** Combat blessings drain while you fight; skilling blessings while you train a non-combat skill. */
+  context: "combat" | "skilling";
 }
+
+/** Prayer points restored by offering one bone from the bank (cheapest bones are offered first). */
+export const BonePrayer: Record<string, number> = {
+  bones: 4, big_bones: 8, heavy_bones: 14, giant_bones: 22, ancient_bones: 32, wyrm_bones: 50,
+};
 
 /** Prayer XP per bone. */
 export const BoneXp: Record<string, number> = {
@@ -123,8 +131,10 @@ export function addExpansion(c: GameContent): void {
   addHerblore(c);
   addPrayer(c);
   addSmithing(c);
+  addJewelleryAndCapes(c);
   addMonsters(c);
   addBosses(c);
+  addImbuedVariants(c);
   addMonsterDrops(c);
   addElites(c);
   applyFailRates(c);
@@ -200,11 +210,13 @@ function assignGroups(c: GameContent): void {
         else def.group = (metalOf(id)?.name ?? "Other") + " equipment";
         break;
       case SkillId.Fletching:
-        def.group = id.includes("shafts") ? "Arrow shafts" : id.endsWith("_arrows") ? "Arrows" : id.includes("bow") ? "Bows" : "Tools";
+        def.group = id.includes("shafts") ? "Arrow shafts" : id.endsWith("_arrows") ? "Arrows" : id.endsWith("_quiver") ? "Quivers"
+          : id.includes("bow") ? "Bows" : "Tools";
         break;
       case SkillId.Crafting:
         if (id.startsWith("cut_")) def.group = "Gem cutting";
-        else if (id.endsWith("_ring") || id.endsWith("_amulet")) def.group = "Jewellery";
+        else if (id.endsWith("_ring") || id.endsWith("_amulet") || id.endsWith("_charm"))
+          def.group = id.startsWith("craft_moonsilver_") ? "Moonsilver jewellery" : id.startsWith("craft_emberheart_") ? "Emberheart jewellery" : "Gold jewellery";
         else if (id.endsWith("_staff")) def.group = "Staffs";
         else if (out && out.weight === ArmourWeight.Light) def.group = "Robes";
         else if (out && out.weight === ArmourWeight.Medium) def.group = "Leather";
@@ -218,6 +230,9 @@ function assignGroups(c: GameContent): void {
         def.group = !p ? "Other" : p.heals > 0 || p.prayer > 0 ? "Restoratives" : p.context === "skilling" ? "Skilling brews" : "Combat potions";
         break;
       }
+      case SkillId.Sigilcraft:
+        def.group = id.startsWith("weave_") ? "Mantles" : "Sigils";
+        break;
       case SkillId.Prayer:
         def.group = id.startsWith("offer_") ? "Shrine offerings" : "Burying";
         break;
@@ -231,6 +246,9 @@ function assignGroups(c: GameContent): void {
 }
 
 /** Hourly gathering limit outside guilds: a base for the skill plus 3 per level. */
+/** Gathering limits refill fully over this many seconds (20 minutes). Farming has no limit. */
+export const GatherWindowSeconds = 1200;
+
 export const GatherLimits: Partial<Record<SkillId, number>> = {
   [SkillId.Mining]: 120, [SkillId.Woodcutting]: 140, [SkillId.Fishing]: 130, [SkillId.Hunter]: 100,
 };
@@ -603,7 +621,7 @@ function describeMod(m: PassiveMod): string {
     case PassiveStat.HpRegenPct: return pct(m.value) + " HP regeneration";
     case PassiveStat.HealOnKill: return pct(m.value) + " of max HP per kill";
     case PassiveStat.DamagePct: return pct(m.value) + " damage";
-    default: return PassiveStat[m.stat];
+    default: return PassiveStats.describe(m.stat, m.value);
   }
 }
 
@@ -619,7 +637,8 @@ function addPrayer(c: GameContent): void {
     addToRegions(c, "offer_" + id, "ashfield");
   }
 
-  const B = (id: string, name: string, level: number, drain: number, mods: PassiveMod[]): BlessingDef => ({ id, name, level, drain, mods });
+  const B = (id: string, name: string, level: number, drain: number, mods: PassiveMod[]): BlessingDef => ({ id, name, level, drain, mods, context: "combat" });
+  const K = (id: string, name: string, level: number, drain: number, mods: PassiveMod[]): BlessingDef => ({ id, name, level, drain, mods, context: "skilling" });
   const S = PassiveStat;
   c.blessings.push(
     B("thick_skin", "Thick Skin", 1, 0.05, [mod(S.ArmorClass, 1)]),
@@ -641,7 +660,16 @@ function addPrayer(c: GameContent): void {
     B("divine_protection", "Divine Protection", 60, 0.3, [mod(S.DamageReduction, 0.15)]),
     B("divine_favour", "Divine Favour", 70, 0.25, [mod(S.DamagePct, 0.1), mod(S.HealOnKill, 0.05)]),
     B("avatar_of_light", "Avatar of Light", 85, 0.5, [mod(S.AccuracyAll, 3), mod(S.ArmorClass, 3), mod(S.DamagePct, 0.1)]),
+    K("steady_hands", "Steady Hands", 5, 0.03, [mod(S.ProductionSpeed, 0.04)]),
+    K("keen_senses", "Keen Senses", 12, 0.03, [mod(S.RareFind, 0.15)]),
+    K("earthly_bounty", "Earthly Bounty", 20, 0.05, [mod(S.YieldChance, 0.04)]),
+    K("diligence", "Diligence", 32, 0.06, [mod(S.XpPct, 0.04)]),
+    K("swift_hands", "Swift Hands", 38, 0.08, [mod(S.GatherSpeed, 0.06)]),
+    K("frugal_spirit", "Frugal Spirit", 50, 0.1, [mod(S.SaveMaterials, 0.05)]),
+    K("patrons_favour", "Patron's Favour", 65, 0.15, [mod(S.XpPct, 0.06), mod(S.GatherSpeed, 0.05), mod(S.ProductionSpeed, 0.05)]),
+    K("divine_inspiration", "Divine Inspiration", 80, 0.25, [mod(S.XpPct, 0.1), mod(S.YieldChance, 0.06)]),
   );
+  c.blessings.sort((x, y) => x.level - y.level);
 }
 
 function addSmithing(c: GameContent): void {

@@ -102,6 +102,7 @@ export interface SaveData {
   autoPotions?: string[];
   prayerPoints?: number;
   blessings?: string[];
+  autoOffer?: boolean;
   bonfireLeft?: number;
   patches?: { seedId: string | null; growLeft: number; auto: boolean }[];
   region?: string;

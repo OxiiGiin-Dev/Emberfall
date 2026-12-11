@@ -2,6 +2,7 @@ import { AbilityInfo, ActivityDef, AllSkills, MaxLevel, SkillCategory, SkillId, 
 import { EmberfallGame, formatDuration } from "../../core/game";
 import type { App, Tab } from "../app";
 import { Bar, button, clear, el, fmt, pct, setText, toggle } from "../dom";
+import { AltarPanel, BlessingPanel } from "../prayer";
 
 interface SkillRow {
   root: HTMLButtonElement;
@@ -40,9 +41,14 @@ export class SkillsTab implements Tab {
   private readonly groupBySkill = new Map<SkillId, string>();
   private readonly limitBox = el("div", "limit-box");
   private limitKey = "";
+  private readonly blessings: BlessingPanel;
+  private readonly altar: AltarPanel;
+  private readonly extraBox = el("div", "extra-box");
 
   constructor(private readonly app: App) {
     const g = app.game;
+    this.blessings = new BlessingPanel(g);
+    this.altar = new AltarPanel(g);
     const side = el("div", "panel skill-list", el("div", "panel-title", "Skills"));
     let category: SkillCategory | null = null;
     for (const s of AllSkills) {
@@ -72,8 +78,17 @@ export class SkillsTab implements Tab {
 
     this.root.append(side, el("div", "panel grow",
       el("div", "panel-head", this.title, el("label", "muted", this.showAllBox, " Show all")),
-      this.desc, this.xpBar.root, this.summary, this.limitBox, this.capeBox, this.groupRow, this.list));
-    void g;
+      this.desc, this.xpBar.root, this.summary, this.limitBox, this.capeBox, this.extraBox, this.groupRow, this.list));
+  }
+
+  /** Opens a skill's page (used by "Imbue at the altar"). */
+  selectSkill(s: SkillId): void {
+    this.selected = s;
+    this.app.markDirty();
+  }
+
+  frame(): void {
+    if (this.selected === SkillId.Prayer) this.blessings.frame();
   }
 
   refresh(): void {
@@ -95,6 +110,11 @@ export class SkillsTab implements Tab {
     if (lvl >= MaxLevel) this.xpBar.set(1, `${fmt(xp)} xp (max level)`);
     else this.xpBar.set(g.skills.progress(s), `${fmt(xp - XpTable.xpForLevel(lvl))} / ${fmt(XpTable.xpForLevel(lvl + 1) - XpTable.xpForLevel(lvl))} xp`);
     setText(this.summary, this.summaryText(g, s));
+
+    const extra = s === SkillId.Prayer ? this.blessings.root : s === SkillId.Sigilcraft ? this.altar.root : null;
+    if (this.extraBox.firstChild !== extra) this.extraBox.replaceChildren(...(extra ? [extra] : []));
+    if (s === SkillId.Prayer) this.blessings.refresh();
+    if (s === SkillId.Sigilcraft) this.altar.refresh();
 
     clear(this.capeBox);
     if (g.canClaimSkillcape(s)) this.capeBox.appendChild(button(`Claim the ${SkillInfo.name(s)} mastery cloak`, () => g.claimSkillcape(s), "btn-primary"));
@@ -141,7 +161,7 @@ export class SkillsTab implements Tab {
     this.limitKey = key;
     clear(this.limitBox);
     const where = guild ? `in the ${guild.name}` : "outside guilds";
-    this.limitBox.append(el("div", null, `Gathering limit ${where}: ${fmt(left)} of ${fmt(limit)} left (refills ${fmt(limit)} an hour).`));
+    this.limitBox.append(el("div", null, `Gathering limit ${where}: ${fmt(left)} of ${fmt(limit)} left (refills fully every 20 minutes).`));
     const row = el("div", "button-row wrap");
     for (const x of guilds) {
       const region = g.content.regions.get(x.regionId)!;
@@ -263,9 +283,9 @@ export class SkillsTab implements Tab {
     const gov = SkillInfo.governingAbility(s);
     let text = `Governed by ${AbilityInfo.shortName(gov)} (${AbilityInfo.formatModifier(g.mod(gov))}). Speed ${pct(g.skillSpeed(s) - 1)}.`;
     if (s === SkillId.Agility) text += ` Your Agility adds ${pct(g.agilitySpeedBonus)} speed to every skill.`;
-    if (s === SkillId.Prayer) text += ` Prayer points ${Math.floor(g.prayerPoints)} / ${g.maxPrayer}. Switch blessings on from the Combat tab.`;
+    if (s === SkillId.Prayer) text += ` Bones you offer automatically to keep blessings up give Prayer XP too.`;
     if (s === SkillId.Firemaking && g.bonfireLeft > 0) text += ` Warm from your fire: +3% XP for ${formatDuration(g.bonfireLeft)}.`;
-    if (s === SkillId.Sigilcraft) text += " Spells use one sigil per cast.";
+    if (s === SkillId.Sigilcraft) text += " Spells use one sigil per cast; sigil mantles save some. Imbue jewellery at the altar below.";
     const next = g.content.activities.forSkill(s).find(a => a.level > lvl);
     if (next) {
       const remaining = XpTable.xpForLevel(next.level) - g.skills.getXp(s);

@@ -3,6 +3,7 @@ declare module "bun:test" {
   interface Matchers {
     toBe(expected: unknown): void;
     toBeNull(): void;
+    toBeTruthy(): void;
     toBeCloseTo(expected: number, digits?: number): void;
     toBeGreaterThan(n: number): void;
     toBeGreaterThanOrEqual(n: number): void;

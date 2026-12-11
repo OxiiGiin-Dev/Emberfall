@@ -88,6 +88,12 @@ export class App implements UiContext {
     this.main.appendChild(tab.root);
   }
 
+  openAltar(): void {
+    const skills = this.tabs.find(t => t.id === "skills") as (Tab & { selectSkill?(s: SkillId): void }) | undefined;
+    skills?.selectSkill?.(SkillId.Sigilcraft);
+    this.show("skills");
+  }
+
   show(id: string): void {
     const tab = this.tabs.find(t => t.id === id);
     if (!tab) return;

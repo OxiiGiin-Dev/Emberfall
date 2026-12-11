@@ -151,6 +151,8 @@ export class Bank {
 /** Worn equipment: one stack per EquipSlot (a stack only matters for ammo). */
 export class Equipment {
   private readonly items = new Array<ItemStack>(EquipSlotCount).fill(EmptyStack);
+  /** Goes up whenever a different item is worn or taken off (not when an arrow stack shrinks). */
+  version = 0;
 
   constructor(private readonly db: ItemDatabase, private readonly migrate: IdMigrator = identity) {}
 
@@ -172,16 +174,20 @@ export class Equipment {
 
   set(slot: EquipSlot, s: ItemStack): void {
     if (slot === EquipSlot.None) return;
-    this.items[slot] = isEmpty(s) ? EmptyStack : s;
+    const next = isEmpty(s) ? EmptyStack : s;
+    if (next.itemId !== this.items[slot].itemId) this.version++;
+    this.items[slot] = next;
   }
 
   take(slot: EquipSlot): ItemStack {
     const s = this.items[slot];
+    if (!isEmpty(s)) this.version++;
     this.items[slot] = EmptyStack;
     return s;
   }
 
   clear(): void {
+    this.version++;
     this.items.fill(EmptyStack);
   }
 

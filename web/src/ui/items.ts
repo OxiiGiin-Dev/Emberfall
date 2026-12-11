@@ -10,6 +10,8 @@ import { DragPayload, MenuItem, el, fmt, makeDraggable, makeDropTarget, openMenu
 /** What the inventory needs to know about the rest of the UI. */
 export interface UiContext {
   game: EmberfallGame;
+  /** Shows the Sigilcraft altar (Skills tab). */
+  openAltar(): void;
 }
 
 export function weightName(w: ArmourWeight): string {
@@ -37,6 +39,8 @@ export function itemTooltip(game: EmberfallGame, def: ItemDef, count = 1): HTMLE
   }
   if (def.tool !== ToolType.None) lines.push(`Tool: ${toolName(def.tool)}, tier ${def.toolTier} (can go on your toolbelt)`);
   if (def.heals > 0) lines.push(`Heals ${def.heals}`);
+  if (def.ammoSave > 0) lines.push(`${Math.round(def.ammoSave * 100)}% chance to save each ${def.ammoStyle === CombatStyle.Magic ? "sigil" : "arrow"}`);
+  if (def.imbueOf) lines.push("Imbued: " + (def.description.split("Imbued: ")[1] ?? "").replace(/\.$/, ""));
   if (def.weight === ArmourWeight.Heavy) lines.push("Heavy: no DEX bonus to AC, -1 to spell attacks and save DC.");
   else if (def.weight === ArmourWeight.Medium) lines.push("Medium: DEX bonus to AC capped at +2.");
   for (const l of lines) box.appendChild(el("div", "tip-line", l));
@@ -49,7 +53,7 @@ export function itemTooltip(game: EmberfallGame, def: ItemDef, count = 1): HTMLE
     const problem = def.isEquippable || def.tool !== ToolType.None ? game.requirementProblem(def) : null;
     box.appendChild(el("div", "tip-line " + (problem ? "bad" : "good"), "Requires " + req.join(" and ")));
   }
-  if (def.description) box.appendChild(el("div", "tip-desc", def.description));
+  if (def.description) box.appendChild(el("div", "tip-desc", def.description.split(" Imbued: ")[0]));
   box.appendChild(el("div", "tip-value", `Sells for ${fmt(game.sellPrice(def))} gold each`));
   return box;
 }
@@ -102,6 +106,7 @@ export function bankMenu(ctx: UiContext, index: number, x: number, y: number): v
   if (def.isEquippable) items.push({ label: def.slot === EquipSlot.MainHand && def.style !== CombatStyle.None ? "Wield" : "Wear", action: () => g.equipFromBank(index) });
   if (def.tool !== ToolType.None) items.push({ label: "Add to toolbelt", action: () => g.addToToolbeltFromBank(index) });
   if (def.type === ItemType.Potion) items.push({ label: "Drink", action: () => g.drinkPotion(def.id) });
+  if (g.imbueBase(def.id)) items.push({ label: def.imbueOf ? "Re-roll at the altar" : "Imbue at the altar", action: () => ctx.openAltar() });
   items.push({ label: `Sell 1 (${fmt(g.sellPrice(def))} gold)`, action: () => g.sell(index, 1) });
   if (s.count > 1) items.push({ label: `Sell all ${fmt(s.count)} (${fmt(g.sellPrice(def) * s.count)} gold)`, action: () => g.sell(index, s.count) });
   items.push({ label: "Examine", action: () => g.examine(def.id) });

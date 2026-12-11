@@ -1,11 +1,11 @@
 import { CombatStyle, SkillId } from "../../core/basics";
 import { CombatStyles, MonsterDef, TrainingStances } from "../../core/combat";
 import { ActiveSkills } from "../../core/feats";
-import { describeMod } from "../../core/expansion";
 import { formatDuration } from "../../core/game";
 import type { RegionDef } from "../../core/regions";
 import type { App, Tab } from "../app";
 import { Bar, button, clear, el, fmt, setText, toggle } from "../dom";
+import { BlessingPanel } from "../prayer";
 
 interface MonsterRow {
   def: MonsterDef;
@@ -51,13 +51,12 @@ export class CombatTab implements Tab {
   private readonly potionRow = el("div", "button-row wrap");
   private potionKey: string | null = null;
   private readonly potionViews: { id: string; drink: HTMLButtonElement; auto: HTMLInputElement; root: HTMLElement }[] = [];
-  private readonly blessingRow = el("div", "button-row wrap");
-  private blessingKey: string | null = null;
-  private readonly blessingButtons = new Map<string, HTMLButtonElement>();
-  private readonly prayerBar = new Bar("bar-prayer");
+  private readonly blessings: BlessingPanel;
+  private readonly ammoInfo = el("div", "muted");
 
   constructor(private readonly app: App) {
     const g = app.game;
+    this.blessings = new BlessingPanel(g);
     const list = el("div", "panel monster-list");
     for (const region of g.content.regions.all) {
       const here = el("span", "here-tag");
@@ -101,7 +100,7 @@ export class CombatTab implements Tab {
     }
 
     for (const spell of g.content.spells.all) {
-      const b = button(`${spell.name} ${spell.isCantrip ? "(free)" : spell.mana + "mp"}`, () => g.selectSpell(spell.id), "btn-small");
+      const b = button(spell.name, () => g.selectSpell(spell.id), "btn-small");
       b.title = `Magic ${spell.level}. ${spell.damageText()}. ${spell.description}`;
       this.spellButtons.set(spell.id, b);
       this.spellRow.appendChild(b);
@@ -117,8 +116,8 @@ export class CombatTab implements Tab {
       el("div", "section-title", "Training stance"), this.stanceRow, this.stanceInfo,
       el("div", "section-title", "Abilities (from your feats)"), this.skillRow,
       el("div", "section-title", "Potions"), this.potionRow,
-      el("div", "panel-head blessing-head", el("div", "section-title", "Blessings (Prayer)"), this.prayerBar.root), this.blessingRow,
-      el("div", "section-title", "Spells (wield a staff to cast)"), this.spellRow,
+      this.blessings.root,
+      el("div", "section-title", "Spells (wield a staff to cast; each cast uses a sigil)"), this.spellRow, this.ammoInfo,
       el("div", "section-title", "Battle log"), this.feed));
 
     g.onCombatLog.on(line => this.addFeed(line));
@@ -173,12 +172,16 @@ export class CombatTab implements Tab {
       const spell = g.content.spells.get(id)!;
       toggle(b, "selected", g.selectedSpellId === id);
       b.disabled = g.skills.level(SkillId.Magic) < spell.level;
-      setText(b, `${spell.name} ${spell.isCantrip ? "(free)" : spell.mana + "mp"}${spell.sigil ? ` · ${fmt(g.countAnywhere(spell.sigil))} sigils` : ""}`);
+      setText(b, `${spell.name} ${spell.isCantrip ? "(no mana)" : spell.mana + "mp"}${spell.sigil ? ` · ${fmt(g.countAnywhere(spell.sigil))} sigils` : ""}`);
     }
     this.refreshStances();
     this.refreshSkills();
     this.refreshPotions();
-    this.refreshBlessings();
+    this.blessings.refresh();
+    const saveRanged = g.ammoSaveChance(CombatStyle.Ranged), saveMagic = g.ammoSaveChance(CombatStyle.Magic);
+    setText(this.ammoInfo, saveRanged > 0 ? `Your cape saves ${Math.round(saveRanged * 100)}% of the arrows you shoot.`
+      : saveMagic > 0 ? `Your cape saves ${Math.round(saveMagic * 100)}% of the sigils your spells use.`
+      : "Arrows and sigils are used up as you fight. A quiver (Fletching) or sigil mantle (Sigilcraft) in your cape slot saves some.");
   }
 
   private refreshPotions(): void {
@@ -205,27 +208,6 @@ export class CombatTab implements Tab {
       v.auto.checked = g.autoPotions.has(v.id);
       v.drink.disabled = g.bank.count(v.id) <= 0;
     }
-  }
-
-  private refreshBlessings(): void {
-    const g = this.app.game;
-    const lvl = g.skills.level(SkillId.Prayer);
-    const shown = g.content.blessings.filter(b => b.level <= lvl);
-    const next = g.content.blessings.find(b => b.level > lvl);
-    const key = shown.map(b => b.id).join(",");
-    if (key !== this.blessingKey) {
-      this.blessingKey = key;
-      this.blessingRow.replaceChildren();
-      this.blessingButtons.clear();
-      for (const b of shown) {
-        const btn = button(b.name, () => g.toggleBlessing(b.id), "btn-small");
-        btn.title = `${b.mods.map(m => describeMod(m)).join(", ")}. Drains ${b.drain} prayer per second in combat.`;
-        this.blessingButtons.set(b.id, btn);
-        this.blessingRow.appendChild(btn);
-      }
-      if (next) this.blessingRow.appendChild(el("span", "muted", `Next: ${next.name} at Prayer ${next.level}.`));
-    }
-    for (const [id, b] of this.blessingButtons) toggle(b, "selected", g.activeBlessings.has(id));
   }
 
   private refreshStances(): void {
@@ -284,7 +266,7 @@ export class CombatTab implements Tab {
     else this.monsterHp.set(0, "");
     this.monsterSwing.set(g.monsterSwingProgress);
 
-    this.prayerBar.set(g.prayerPoints / g.maxPrayer, `Prayer ${Math.floor(g.prayerPoints)} / ${g.maxPrayer}${g.activeBlessings.size ? ` (-${g.prayerDrain.toFixed(2)}/s)` : ""}`);
+    this.blessings.frame();
     const parts: string[] = [];
     if (m && m.eliteOf) parts.push("ELITE");
     if (g.isPoisoned) parts.push("Poisoned");

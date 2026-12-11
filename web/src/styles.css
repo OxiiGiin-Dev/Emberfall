@@ -191,7 +191,7 @@ html, body {
 .btn-danger { color: var(--bad); border-color: #a5654f; }
 .btn-small { padding: 3px 10px; font-size: 0.9em; }
 .btn-square { width: 26px; padding: 3px 0; }
-.btn.selected, .tab-btn.selected { border-color: var(--rubric); color: #fbeedd; background: linear-gradient(180deg, var(--leather-2), var(--leather)); }
+.btn.selected, .tab-btn.selected, .btn.selected:hover:not(:disabled) { border-color: var(--rubric); color: #fbeedd; background: linear-gradient(180deg, var(--leather-2), var(--leather)); }
 .btn-elite { border-color: var(--brass); color: #6e4a0e; font-weight: 700; }
 .btn-elite:hover:not(:disabled) { border-color: var(--rubric); }
 
@@ -390,6 +390,12 @@ input[type="checkbox"] { accent-color: var(--seal); vertical-align: middle; }
 .recipe-tabs:empty { display: none; }
 .limit-box { margin: 6px 0; padding: 6px 10px; border: 1px dashed var(--parchment-edge); border-radius: 4px; background: rgba(255, 250, 235, 0.45); }
 .limit-box:empty { display: none; }
+.extra-box:empty { display: none; }
+.extra-box { margin: 6px 0 10px; padding: 8px 12px; border: 1px solid #c9a974; border-radius: 4px; background: rgba(255, 250, 235, 0.45); }
+.extra-box .section-title { margin-top: 2px; }
+.blessings .list-heading { margin-left: 0; }
+.blessings .blessing-head label { margin-left: auto; }
+.altar .card-grid { margin-top: 8px; }
 
 /* ---------- combat ---------- */
 
